@@ -511,6 +511,12 @@ export class Parser extends ScannerErrorReporter {
   identifierTexts: string[];
   identifierCount: number;
   nodeCount: number;
+  /**
+   * Nodes tsgo's parser creates here and rewinds, which this one only counts: the identifier of a
+   * possible type predicate and the missing argument of an element access that has one. They are in
+   * `nodeCount` for the checkers' association (`checker-association.ts`), but not in the tree.
+   */
+  countedNodes: number;
   /** Start positions of parenthesized arrow function candidates that turned out not to be arrows. */
   notParenthesizedArrow: Set<number>;
   /** Pairs of [start, end) statement indexes that may need reparsing for top-level await. */
@@ -579,6 +585,7 @@ export class Parser extends ScannerErrorReporter {
     this.identifierTexts = [];
     this.identifierCount = 0;
     this.nodeCount = 0;
+    this.countedNodes = 0;
     this.notParenthesizedArrow = new Set<number>();
     this.possibleAwaitSpans = [];
     this.reparseList = [];
@@ -827,6 +834,7 @@ export class Parser extends ScannerErrorReporter {
   // Source files
 
   parseSourceFileWorker(): SourceFile {
+    this.countedNodes = 0;
     const isDeclarationFile = isDeclarationFileName(this.fileName);
     if (isDeclarationFile) this.contextFlags |= NodeFlags.Ambient;
     const pos = this.nodePos();
@@ -887,7 +895,7 @@ export class Parser extends ScannerErrorReporter {
     result.scriptKind = this.scriptKind;
     result.flags |= this.sourceFlags;
     result.identifierTexts = this.identifierTexts;
-    result.nodeCount = this.nodeCount;
+    result.nodeCount = this.nodeCount + this.countedNodes;
     result.textCount = this.identifierCount;
     result.identifierCount = this.identifierCount;
     // JSDoc of TypeScript files is parsed on first use.
@@ -3937,22 +3945,17 @@ export class Parser extends ScannerErrorReporter {
   }
 
   parseTypeOrTypePredicate(): TypeNode {
-    // `x is T`: parse the identifier of a type predicate and rewind when `is` does not follow it,
-    // as tsgo does. The rewound identifier still counts as a node the parser created, which the
-    // checkers' association weighs (`checker-association.ts`).
+    // `x is T`: the identifier is parsed only once `is` is known to follow it.
     if (this.isIdentifier()) {
-      const state = this.beginSpeculation();
-      const pos = this.nodePos();
-      const id = this.parseIdentifier(IdentifierUse.Name);
-      const predicate = this.token() === SyntaxKind.IsKeyword && !this.hasPrecedingLineBreak();
-      if (predicate) {
+      if (this.lookAhead(nextTokenIsIsKeywordOnSameLine)) {
+        const pos = this.nodePos();
+        const id = this.parseIdentifier(IdentifierUse.Name);
         this.nextToken();
-        const result = this.finishNode(new TypePredicateNode(undefined, id, this.parseType()), pos);
-        this.endSpeculation(state);
-        return result;
+        return this.finishNode(new TypePredicateNode(undefined, id, this.parseType()), pos);
       }
-      this.rewind(state);
-      this.endSpeculation(state);
+      // tsgo parses the identifier here and rewinds it. Its node count, which the checkers'
+      // association weighs (`checker-association.ts`), counts that node: count it, do not create it.
+      this.countedNodes++;
     }
     return this.parseType();
   }
@@ -5613,19 +5616,22 @@ export class Parser extends ScannerErrorReporter {
     expression: Expression,
     questionDotToken: Token | undefined,
   ): Expression {
-    // The missing argument is created first and dropped when there is one, as tsgo does: creating it
-    // clears the error flag of an error before the argument (`i[01]`), so the argument doesn't get
-    // it, and it counts as a node the parser created (the checkers' association weighs that,
-    // `checker-association.ts`).
-    let argumentExpression: Expression = this.createMissingIdentifier();
+    let argumentExpression: Expression;
     if (this.token() === SyntaxKind.CloseBracketToken) {
-      // The error is reported at the element access the missing argument belongs to.
+      // The missing argument is created before the error, so the error marks the element access.
+      argumentExpression = this.createMissingIdentifier();
       this.parseErrorAt(
         this.nodePos(),
         this.nodePos(),
         Diagnostics.An_element_access_expression_should_take_an_argument,
       );
     } else {
+      // tsgo creates the missing argument first and drops it when there is one. Finishing that node takes the
+      // error flag of an error before the argument (`i[01]`), so the argument doesn't get it, and it counts
+      // as a node in the count the checkers' association weighs, so count it without creating it.
+      this.identifierCount++;
+      this.hasParseError = false;
+      this.countedNodes++;
       const argument = this.parseExpressionAllowIn();
       if (
         argument.kind === SyntaxKind.StringLiteral ||
@@ -7428,6 +7434,10 @@ function nextTokenCanFollowExportModifier(p: Parser): boolean {
 
 function nextTokenIsClassKeywordOnSameLine(p: Parser): boolean {
   return p.nextToken() === SyntaxKind.ClassKeyword && !p.hasPrecedingLineBreak();
+}
+
+function nextTokenIsIsKeywordOnSameLine(p: Parser): boolean {
+  return p.nextToken() === SyntaxKind.IsKeyword && !p.hasPrecedingLineBreak();
 }
 
 function nextTokenIsFunctionKeywordOnSameLine(p: Parser): boolean {
