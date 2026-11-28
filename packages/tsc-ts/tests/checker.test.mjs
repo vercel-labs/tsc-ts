@@ -550,6 +550,41 @@ const cases = [
     ],
   },
   {
+    // The type arguments of a type reference are checked before its type and constraints, as tsgo's
+    // checkTypeReferenceNode does. Checking the array's constraint first reaches the 100-frame instantiation
+    // limit at the union reference and reports TS5115 there; after, it reaches it at the array reference.
+    name: 'type arguments checked before the type reference',
+    source: [
+      'interface Internals {',
+      '  output: unknown;',
+      '  input: unknown;',
+      '  optin?: "optional" | "defaulted" | undefined;',
+      '}',
+      'interface Type<out O = unknown> extends Internals {',
+      '  output: O;',
+      '}',
+      'interface SomeType {',
+      '  _zod: Internals;',
+      '}',
+      'type Output<T extends SomeType> = T extends any ? T["_zod"]["output"] : never;',
+      'interface UnionInternals<T extends readonly SomeType[]> extends Internals {',
+      '  output: Output<T[number]>;',
+      '  optin: T[number]["_zod"]["optin"] extends "optional" | "defaulted" ? "optional" | "defaulted" : undefined;',
+      '}',
+      'interface ArrayInternals<T extends SomeType> extends Type<T["_zod"]["output"][]> {}',
+      'interface Union<T extends readonly SomeType[]> {',
+      '  _zod: UnionInternals<T>;',
+      '}',
+      'interface Arr<T extends SomeType> {',
+      '  _zod: ArrayInternals<T>;',
+      '}',
+      'type S = Union<[Arr<S>]>;',
+    ],
+    expected: [
+      "/input.ts 5115 756 6 Instantiations of the following types appear infinitely circular: 'Type', 'Array', 'Output'.",
+    ],
+  },
+  {
     name: 'implicit any from the widened return and yield types of functions',
     options: 'strictNullChecks=false',
     source: [
