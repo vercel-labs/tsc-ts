@@ -2,18 +2,25 @@
  * Checking on several threads (`--checkers N`).
  *
  * In scriptc builds the main thread starts N checker threads and only collects their results
- * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Every checker creates its own
- * checker over the program and takes files until none are left (`planSchedule`): the costliest files first,
- * and groups of files that share costly declarations as a whole (`checkGroups`), then a range of
- * neighboring files of its own, then the end of other checkers' ranges where that makes them finish
- * earlier (`takePosition`). Checkers beyond tsgo's four stop when the process's memory nears its
- * limit, and checkers 1-3 when it is about to run out; the others take over their files
- * (`retires`). The threads send back the semantic
- * diagnostics of their files (and under `noEmit` with declarations, their declaration diagnostics)
- * and their global diagnostics, and the main thread reports them like a single checker would. Which
- * checker checks a file does not change its diagnostics. When the program emits, each checker also
- * emits the files it checks, right after checking each one, as tsgo emits on its checkers, and sends
- * back what it wrote (`checkersEmit`).
+ * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Checking a file is not
+ * independent of the files its checker checked before it: a checker caches the types it resolves, and
+ * where an infinitely circular instantiation (TS5115) is reported depends on that state. So every
+ * file's checker, and its place in that checker's order, are fixed before checking starts: the files
+ * are spread over the checkers from the program's import graph (`checkerAssociation`), and each
+ * checker checks its own files in program order (`planStaticSchedule`, `takePosition`). No checker
+ * takes a file from another while checking, and checkers do not share results, so a run reports the
+ * same diagnostics every time, whatever order the checkers finish in. The threads send back the
+ * semantic diagnostics of their files (and under `noEmit` with declarations, their declaration
+ * diagnostics) and their global diagnostics, and the main thread reports them like a single checker
+ * would. When the program emits, each checker also emits the files it checks, right after checking
+ * each one, as tsgo emits on its checkers, and sends back what it wrote (`checkersEmit`).
+ *
+ * Emitting without checking reports no diagnostics, so those threads keep the schedule that balances
+ * their work (`planSchedule`): the costliest files first, groups of files that share costly
+ * declarations as a whole (`checkGroups`), then a range of neighboring files of its own, then the end
+ * of other checkers' ranges where that makes them finish earlier (`takePosition`). Checkers beyond
+ * tsgo's four stop when the process's memory nears its limit, and checkers 1-3 when it is about to
+ * run out; the others take over their files (`retires`).
  *
  * In scriptc builds, threads share one program: the main thread computes the program's lazy caches,
  * publishes it with `@scriptc/threads` (the program becomes immutable and immortal, and threads
@@ -53,6 +60,7 @@ import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
 import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
+import { checkerAssociation } from './checker-association.js';
 import {
   forbiddenWords,
   isForbidden,
@@ -824,7 +832,8 @@ function isExternalModuleFile(file: SourceFile): boolean {
 /**
  * The shared schedule (an Int32Array over a SharedArrayBuffer). Header: [0] the cursor of the
  * shared queue, [1] a lock, [2] the number of leading positions of the order that every checker
- * takes from the shared queue first, or -1 when the whole order is one shared queue, [3] the number
+ * takes from the shared queue first, -1 when the whole order is one shared queue, or `staticSchedule`
+ * when each checker takes only its own range (`planStaticSchedule`), [3] the number
  * of checkers, [4] the number of positions with costs (0 for none), [5] the number of libraries, [6]
  * the words of a set of libraries, [7] the number of library references. Then, for each checker, the
  * start and end of its range of positions; with costs, for each position the text length of its file
@@ -847,6 +856,14 @@ function isExternalModuleFile(file: SourceFile): boolean {
  * Without costs, it takes the back half of the largest remaining range.
  */
 const scheduleHeader = 8;
+
+/**
+ * The `heavy` header word of a static schedule (`planStaticSchedule`): every checker checks only its
+ * own range, in order, and takes nothing from another checker. Whether a generic type explodes into
+ * infinitely circular instantiations (TS5115) depends on what a checker resolved before it reached
+ * the type, so which checker checks a file, and in which order, is part of the diagnostics.
+ */
+export const staticSchedule = -3;
 
 export function newSchedule(count: number, positions = 0, libraries = 0, references = 0): SharedArrayBuffer {
   const words = (libraries + 31) >> 5;
@@ -989,6 +1006,7 @@ export function takePosition(
   const reserved = reservedBy(index);
   if (reserved.length > 0) return reserved.shift()!;
   const heavy = Atomics.load(schedule, 2);
+  if (heavy === staticSchedule) return takeOwnPosition(schedule, index);
   if (heavy < 0) {
     const k = Atomics.add(schedule, 0, 1);
     return k < length ? k : -1;
@@ -1024,6 +1042,15 @@ export function takePosition(
   Atomics.store(schedule, own + 1, hi);
   markResolved(schedule, plan, index, lo);
   Atomics.store(schedule, 1, 0);
+  return lo;
+}
+
+/** The next position of checker `index`'s own range in a static schedule, or -1 when it has none left. */
+function takeOwnPosition(schedule: Int32Array, index: number): number {
+  const own = scheduleHeader + 2 * index;
+  const lo = Atomics.load(schedule, own);
+  if (lo >= Atomics.load(schedule, own + 1)) return -1;
+  Atomics.store(schedule, own, lo + 1);
   return lo;
 }
 
@@ -1237,6 +1264,11 @@ export class CheckPlan {
      * `order[k]` is `-1 - u`.
      */
     readonly units: number[] = [],
+    /**
+     * Whether each checker takes only its own range, in order (`planStaticSchedule`), and no other
+     * checker takes from it: the positions of each checker's files, in program order.
+     */
+    readonly staticOrder: boolean = false,
   ) {}
 }
 
@@ -1454,11 +1486,12 @@ function unitLength(file: SourceFile, units: readonly number[], u: number): numb
 }
 
 /**
- * Plans checking with `count` checkers: the order to check files in, the costliest files and the
- * groups (`checkGroups`; at least `count` entries, and every file costing more than a 32nd of a
- * checker's share), costliest first, from the shared queue; then the others split, in program
- * order, into one range of about equal cost per checker, each costliest first. With `inRanges`, the
- * statement ranges of large declaration files (`rangeUnits`) replace them in the shared queue.
+ * Plans emitting with `count` checkers (checking uses `planStaticSchedule`, whose order a run's
+ * diagnostics depend on): the order to emit files in, the costliest files and the groups
+ * (`checkGroups`; at least `count` entries, and every file costing more than a 32nd of a checker's
+ * share), costliest first, from the shared queue; then the others split, in program order, into one
+ * range of about equal cost per checker, each costliest first. With `inRanges`, the statement ranges
+ * of large declaration files (`rangeUnits`) replace them in the shared queue.
  */
 export function planSchedule(
   checked: CheckedProgram,
@@ -1566,6 +1599,33 @@ export function planSchedule(
         `checkers: group of ${group.length}: ${group.map((i) => files[i]!.fileName.split('/').slice(-2).join('/')).join(' ')}\n`,
       );
   return new CheckPlan(planned, heavyCount, ranges, lengths, libraries, libraryCosts, references, groupAt, units);
+}
+
+/**
+ * Plans checking with `count` checkers where every file's checker is fixed before checking starts
+ * (`checkerAssociation`): the positions are the checked files in checker order, each checker's files
+ * in program order, and each checker takes only its own range (`takePosition`). A checker's caches
+ * decide where it reports an infinitely circular instantiation, so a file's diagnostics can depend on
+ * what its checker checked before it; the association and the order here depend only on the program,
+ * so every run reports the same diagnostics.
+ */
+export function planStaticSchedule(checked: CheckedProgram, count: number, costs = costOrder(checked)): CheckPlan {
+  const files = checked.program.getSourceFiles();
+  const association = checkerAssociation(checked.program, count);
+  const checkedFile: boolean[] = [];
+  for (let i = 0; i < files.length; i++) checkedFile.push(false);
+  for (const i of costs.order) checkedFile[i] = true;
+  const members: number[][] = [];
+  for (let c = 0; c < association.count; c++) members.push([]);
+  for (let i = 0; i < files.length; i++) if (checkedFile[i]!) members[association.checkers[i]!]!.push(i);
+  const order: number[] = [];
+  const ranges: number[] = [];
+  for (let c = 0; c < count; c++) {
+    const start = order.length;
+    for (const i of members[c] ?? []) order.push(i);
+    ranges.push(start, order.length);
+  }
+  return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
 }
 
 /** With TSC_TS_CHECKERS_TRACE: the single-threaded checker's statistics, like a checker thread's. */
@@ -1786,7 +1846,10 @@ export function checkFromQueue(
       ? new DeclarationSignatureWriter(writer, options)
       : undefined;
   const plan = schedulePlan(counter);
-  const retirement = retirementMemory(index);
+  // A checker in a static schedule never hands its files to another: whether a file's checker had
+  // resolved a type before it reached the file is part of the file's diagnostics.
+  const staticOrder = Atomics.load(counter, 2) === staticSchedule;
+  const retirement = staticOrder ? 0 : retirementMemory(index);
   let memoryReadAt = 0;
   let more = false;
   let left: number[] = [];
@@ -2240,7 +2303,12 @@ export function startParallelCheck(
   }
   const orderStart = performance.now();
   const costs = costOrder(checked);
-  let plan = planSchedule(checked, count, costs, checking);
+  // Checking fixes each file's checker before the checkers start, so that its diagnostics do not
+  // depend on the order the checkers finish in; emitting alone does not report diagnostics, so it
+  // keeps the schedule that balances the checkers' work.
+  const planFor = (checkers: number): CheckPlan =>
+    checking ? planStaticSchedule(checked, checkers, costs) : planSchedule(checked, checkers, costs, false);
+  let plan = planFor(count);
   const signals = checkSignals(checked, plan, costs, count, config);
   if (config !== undefined) config.signals = signals;
   const fewer =
@@ -2249,8 +2317,9 @@ export function startParallelCheck(
       : decideCheck(config, signals, checkDecisionOf(config, signals, program, shared));
   if (fewer < count) {
     count = fewer;
-    plan = planSchedule(checked, count, costs, checking);
+    plan = planFor(count);
   }
+  const staticOrder = plan.staticOrder;
   const order = plan.order;
   const units = plan.units;
   const counter = scheduleOf(plan, count);
@@ -2377,8 +2446,11 @@ export function startParallelCheck(
   // Whether checker threads share results (shared-results.ts), which the run's configuration decides;
   // the emit threads of parallel-emit.ts have no configuration and never share (count 1).
   const sharesResults = config === undefined ? shareThreads === true : config.share;
+  // Sharing hands a file's declarations to the checker that checks a later file, which changes what
+  // that checker resolved before it, and so can change its diagnostics: a check that fixes each
+  // file's checker does not share.
   const sharing =
-    sharesResults && shared && !mainChecks && count > 1 && count <= maxSharingCheckers
+    sharesResults && shared && !mainChecks && !staticOrder && count > 1 && count <= maxSharingCheckers
       ? threadSharingOf(count, order, units, files.length, config !== undefined && config.bounded)
       : undefined;
   if (sharing !== undefined) {

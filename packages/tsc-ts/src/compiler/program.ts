@@ -469,6 +469,16 @@ export class Program implements OutputPathsHost {
     return this.processed.addedFiles;
   }
 
+  /**
+   * The modules the loader resolved for `file`, whether or not they resolved to a file: the edges of
+   * the checkers' import graph (`checkerAssociation`).
+   */
+  resolvedModulesOf(file: SourceFile): ResolvedModule[] {
+    const modules: ResolvedModule[] = [];
+    this.processed.resolvedModules.get(file.path)?.forEach((module) => modules.push(module));
+    return modules;
+  }
+
   /** The specifier of the implicit JSX runtime import of `file`, if any. */
   jsxRuntimeImportSpecifier(path: string): Node | undefined {
     return this.processed.jsxRuntimeImports.get(path)?.specifier;
