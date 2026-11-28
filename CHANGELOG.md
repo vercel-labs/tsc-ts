@@ -4,10 +4,6 @@
 
 <!-- release:start -->
 
-### Fixes
-
-- **`--checkers` diagnostics:** with more than one checker, files were taken from a shared queue in whatever order the checkers finished, so which checker checked a file, and which files it had checked before, differed from run to run. A checker caches the types it resolves, and TS5115 (`Instantiations of the following types appear infinitely circular`) names the types on the instantiation stack of the checker that reached the limit, so on some projects the reported diagnostics, their text and their order changed between runs. Files are now assigned to checkers before checking starts, from the program's import graph, and each checker checks its files in program order, so a run reports the same diagnostics every time.
-
 ## 0.1.5
 
 ### Highlights
