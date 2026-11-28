@@ -2448,9 +2448,16 @@ export function startParallelCheck(
   const sharesResults = config === undefined ? shareThreads === true : config.share;
   // Sharing hands a file's declarations to the checker that checks a later file, which changes what
   // that checker resolved before it, and so can change its diagnostics: a check that fixes each
-  // file's checker does not share.
+  // file's checker does not share, unless the run pins sharing on, which is the caller's decision.
+  const pinnedSharing =
+    config === undefined ? shareThreads === true : config.share && config.shareSource === Source.Pinned;
   const sharing =
-    sharesResults && shared && !mainChecks && !staticOrder && count > 1 && count <= maxSharingCheckers
+    sharesResults &&
+    (!staticOrder || pinnedSharing) &&
+    shared &&
+    !mainChecks &&
+    count > 1 &&
+    count <= maxSharingCheckers
       ? threadSharingOf(count, order, units, files.length, config !== undefined && config.bounded)
       : undefined;
   if (sharing !== undefined) {
