@@ -3937,12 +3937,22 @@ export class Parser extends ScannerErrorReporter {
   }
 
   parseTypeOrTypePredicate(): TypeNode {
-    // `x is T`: the identifier is parsed only once `is` is known to follow it.
-    if (this.isIdentifier() && this.lookAhead(nextTokenIsIsKeywordOnSameLine)) {
+    // `x is T`: parse the identifier of a type predicate and rewind when `is` does not follow it,
+    // as tsgo does. The rewound identifier still counts as a node the parser created, which the
+    // checkers' association weighs (`checker-association.ts`).
+    if (this.isIdentifier()) {
+      const state = this.beginSpeculation();
       const pos = this.nodePos();
       const id = this.parseIdentifier(IdentifierUse.Name);
-      this.nextToken();
-      return this.finishNode(new TypePredicateNode(undefined, id, this.parseType()), pos);
+      const predicate = this.token() === SyntaxKind.IsKeyword && !this.hasPrecedingLineBreak();
+      if (predicate) {
+        this.nextToken();
+        const result = this.finishNode(new TypePredicateNode(undefined, id, this.parseType()), pos);
+        this.endSpeculation(state);
+        return result;
+      }
+      this.rewind(state);
+      this.endSpeculation(state);
     }
     return this.parseType();
   }
@@ -5603,20 +5613,19 @@ export class Parser extends ScannerErrorReporter {
     expression: Expression,
     questionDotToken: Token | undefined,
   ): Expression {
-    let argumentExpression: Expression;
+    // The missing argument is created first and dropped when there is one, as tsgo does: creating it
+    // clears the error flag of an error before the argument (`i[01]`), so the argument doesn't get
+    // it, and it counts as a node the parser created (the checkers' association weighs that,
+    // `checker-association.ts`).
+    let argumentExpression: Expression = this.createMissingIdentifier();
     if (this.token() === SyntaxKind.CloseBracketToken) {
-      // The missing argument is created before the error, so the error marks the element access.
-      argumentExpression = this.createMissingIdentifier();
+      // The error is reported at the element access the missing argument belongs to.
       this.parseErrorAt(
         this.nodePos(),
         this.nodePos(),
         Diagnostics.An_element_access_expression_should_take_an_argument,
       );
     } else {
-      // tsgo creates the missing argument first and drops it when there is one. Finishing that node takes the
-      // error flag of an error before the argument (`i[01]`), so the argument doesn't get it.
-      this.identifierCount++;
-      this.hasParseError = false;
       const argument = this.parseExpressionAllowIn();
       if (
         argument.kind === SyntaxKind.StringLiteral ||
@@ -7419,10 +7428,6 @@ function nextTokenCanFollowExportModifier(p: Parser): boolean {
 
 function nextTokenIsClassKeywordOnSameLine(p: Parser): boolean {
   return p.nextToken() === SyntaxKind.ClassKeyword && !p.hasPrecedingLineBreak();
-}
-
-function nextTokenIsIsKeywordOnSameLine(p: Parser): boolean {
-  return p.nextToken() === SyntaxKind.IsKeyword && !p.hasPrecedingLineBreak();
 }
 
 function nextTokenIsFunctionKeywordOnSameLine(p: Parser): boolean {
