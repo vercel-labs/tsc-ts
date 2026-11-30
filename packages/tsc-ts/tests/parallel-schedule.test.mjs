@@ -25,6 +25,7 @@ const { ParseQueue } = await load('compiler/parallel-parse.js');
 const {
   autoCheckers,
   checkFromQueue,
+  CheckPlan,
   checkGroups,
   checkOrder,
   checkersFittingMemory,
@@ -37,6 +38,7 @@ const {
   retirementMemory,
   retires,
   scheduleOf,
+  staticSchedule,
   takePosition,
   textLengths,
   unpackResult,
@@ -657,4 +659,22 @@ test('a checker checks the statement ranges it takes, and tells which found diag
     const back = unpackResult(structuredClone(packResult(result, c.program)), c.program, new Map());
     assert.deepEqual([back.units, back.reportingUnits], [result.units, result.reportingUnits]);
   }
+});
+
+test('a static schedule gives each checker only its own range, in order, and never steals', () => {
+  // planStaticSchedule lays out the checked files grouped by checker, each checker's files in program
+  // order: three files for checker 0 and three for checker 1 here.
+  const plan = new CheckPlan([0, 1, 2, 3, 4, 5], staticSchedule, [0, 3, 3, 6], [], [], [], 0, [], [], true);
+  const schedule = new Int32Array(scheduleOf(plan, 2));
+  const taken = [];
+  for (let k = takePosition(schedule, plan.order.length, 0); k >= 0; k = takePosition(schedule, plan.order.length, 0))
+    taken.push(k);
+  // Its range is done even though positions 3-5 are left: another checker's files are not its own.
+  assert.deepEqual(taken, [0, 1, 2]);
+  assert.equal(takePosition(schedule, plan.order.length, 0), -1);
+  assert.deepEqual(
+    [0, 1, 2].map(() => takePosition(schedule, plan.order.length, 1)),
+    [3, 4, 5],
+  );
+  assert.equal(takePosition(schedule, plan.order.length, 1), -1);
 });
