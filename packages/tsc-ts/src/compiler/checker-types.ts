@@ -385,10 +385,13 @@ export function cachedTypePairKey(a: number, b: number, bits: number): number {
 export class TypeAlias {
   readonly symbol: Symbol;
   readonly typeArguments: Type[];
+  /** `aliasKey`'s string for this alias, built once: it is on the instantiation hot path. */
+  key: string | undefined;
 
   constructor(symbol: Symbol, typeArguments: Type[]) {
     this.symbol = symbol;
     this.typeArguments = typeArguments;
+    this.key = undefined;
   }
 }
 
