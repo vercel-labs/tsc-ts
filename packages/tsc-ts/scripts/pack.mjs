@@ -182,9 +182,11 @@ function check({ main, platform }) {
     const version = run('npx', ['tsc-ts', '--version'], { cwd: dir, stdio: 'pipe' }).stdout.trim();
     console.log(`npx tsc-ts --version: ${version}`);
     if (process.platform === 'linux') {
-      // The launcher's first run writes the executable again with one write (bin/tsc-ts.js).
+      // The launcher's first run is a compile, so it writes the command line executable again with one
+      // write (bin/tsc-ts.js); without that executable it falls back to the API one.
       const installed = join(dir, 'node_modules', packageName(hostPlatform()), 'lib');
-      const size = String(statSync(join(installed, executableName())).size);
+      const written = join(installed, cliExecutableName());
+      const size = String(statSync(existsSync(written) ? written : join(installed, executableName())).size);
       const marker = readFileSync(join(installed, '.tsc-ts-written'), 'utf8');
       if (marker !== size) throw new Error(`.tsc-ts-written holds ${marker}, the executable is ${size} bytes`);
       console.log('executable written once: ok');
