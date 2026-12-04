@@ -473,11 +473,16 @@ function checkTypeNodeWorker(c: Checker, node: Node): void {
     case SyntaxKind.ImportType: {
       // `const` in `x as const` is not checked as a type: its type is the type of `x`.
       if (isConstTypeReference(node) && isAssertionExpression(node.parent!)) break;
+      // tsgo checks a type reference's type arguments, and an import type's argument, before the reference's
+      // type and constraints (checkTypeReferenceNode, checkImportType); the order the checker builds types
+      // in decides where a recursive instantiation stops.
+      if (node.kind === SyntaxKind.ImportType) checkTypeNode(c, (node as ImportTypeNode).argument);
+      else node.forEachChild(c.typeNodeVisitor);
       const type = getTypeFromTypeNode(c, node);
       checkTypeArgumentConstraintsOfReference(c, node, type);
       checkDeprecatedTypeReference(c, node, type);
       if (node.kind === SyntaxKind.ImportType) checkImportAttributes(c, node);
-      break;
+      return;
     }
     case SyntaxKind.IndexedAccessType:
       // The indexed access type itself, not the substitution type of a conditional type's true branch.
