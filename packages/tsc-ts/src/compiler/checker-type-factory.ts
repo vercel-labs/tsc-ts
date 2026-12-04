@@ -103,7 +103,13 @@ export function typeListKey(types: readonly Type[]): string {
 }
 
 export function aliasKey(alias: TypeAlias | undefined): string {
-  return alias === undefined ? '' : '@' + getSymbolId(alias.symbol) + ':' + typeListKey(alias.typeArguments);
+  if (alias === undefined) return '';
+  let key = alias.key;
+  if (key === undefined) {
+    key = '@' + getSymbolId(alias.symbol) + ':' + typeListKey(alias.typeArguments);
+    alias.key = key;
+  }
+  return key;
 }
 
 function unionKey(types: Type[], origin: Type | undefined, alias: TypeAlias | undefined): string {

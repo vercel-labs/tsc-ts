@@ -220,6 +220,7 @@ export function instantiateTypeWithAlias(
   }
   const depth = c.activeMapperDepth | 0;
   const mapperId = mapper.id | 0;
+  let aliasCacheKey: string | undefined = undefined;
   let index = (depth - 1) | 0;
   while (index >= 0 && c.activeMapperIds[index]! !== mapperId) index = (index - 1) | 0;
   if (index === -1) {
@@ -245,8 +246,11 @@ export function instantiateTypeWithAlias(
       const cache = c.activeMapperCaches[index];
       if (cache !== undefined) cached = cache.get(type.id);
     } else {
+      // The alias cache is keyed by the type and the alias; the key is built once, here, for the
+      // lookup and the store below, since it is a string allocation on the hottest checker path.
+      aliasCacheKey = type.id + aliasKey(alias);
       const cache = c.activeMapperAliasCaches[index];
-      if (cache !== undefined) cached = cache.get(type.id + aliasKey(alias));
+      if (cache !== undefined) cached = cache.get(aliasCacheKey);
     }
     if (cached !== undefined) return cached;
   }
@@ -288,7 +292,7 @@ export function instantiateTypeWithAlias(
       cache = new Map<string, Type>();
       c.activeMapperAliasCaches[index] = cache;
     }
-    cache.set(type.id + aliasKey(alias), result);
+    cache.set(aliasCacheKey!, result);
   }
   c.instantiationDepth--;
   return result;
