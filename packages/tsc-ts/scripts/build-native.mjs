@@ -76,7 +76,8 @@ const sharePrice = values['with-share-price'];
 // one that names its output builds the command line alone (the profile describes it); the shipped build builds both,
 // in parallel, so CI's wall time barely moves.
 const outputGiven = tokens.some((token) => token.kind === 'option' && token.name === 'output');
-const single = sharePrice || outputGiven || values['profile-generate'] !== undefined || values['profile-use'] !== undefined;
+const single =
+  sharePrice || outputGiven || values['profile-generate'] !== undefined || values['profile-use'] !== undefined;
 
 // SCRIPTC selects another scriptc executable than the installed one.
 const require = createRequire(join(root, 'package.json'));
@@ -148,11 +149,12 @@ try {
   for (const child of running) child.kill();
   throw error;
 }
-for (const result of results) if (result.status !== 0) {
-  // A failed build ends its sibling too, rather than leaving it compiling into the same directory.
-  for (const child of running) if (child.exitCode === null) child.kill();
-  process.exit(result.status ?? 1);
-}
+for (const result of results)
+  if (result.status !== 0) {
+    // A failed build ends its sibling too, rather than leaving it compiling into the same directory.
+    for (const child of running) if (child.exitCode === null) child.kill();
+    process.exit(result.status ?? 1);
+  }
 if (useProfile) {
   for (const [i, result] of results.entries()) {
     const report = parseProfileReport(result.stderr);

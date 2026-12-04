@@ -18,7 +18,7 @@ test('the price patch applies to the sources it ships with', () => {
   try {
     const source = readFileSync(join(packageRoot, 'src', 'compiler', 'parallel-check.ts'), 'utf8');
     const entry = writeSharePriceSources(packageRoot, join(dir, 'share-price'));
-    assert.ok(entry.endsWith(join('src', 'main.ts')), entry);
+    assert.ok(entry.endsWith(join('src', 'cli-main.ts')), entry);
     assert.match(
       readFileSync(join(dir, 'share-price', 'src', 'compiler', 'parallel-check.ts'), 'utf8'),
       /TSC_TS_SHARE_PRICE/,

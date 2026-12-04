@@ -39,10 +39,8 @@
     "bench": "node scripts/bench.mjs",
     "refresh-profile": "node scripts/refresh-profile.mjs"
   },
-  "dependencies": {
-    "@scriptc/experimental": "0.4.8"
-  },
   "devDependencies": {
+    "@scriptc/experimental": "0.4.8",
     "@scriptc/threads": "0.4.8",
     "@scriptc/types": "^0.4.8",
     "@tsc-ts/tsgo": "*"

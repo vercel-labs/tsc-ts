@@ -31,7 +31,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { cliExecutableName, executableName, hostDescription, hostPlatform, packageName, platforms } from '../bin/platforms.js';
+import {
+  cliExecutableName,
+  executableName,
+  hostDescription,
+  hostPlatform,
+  packageName,
+  platforms,
+} from '../bin/platforms.js';
 
 const root = resolve(import.meta.dirname, '..');
 const repo = resolve(root, '../..');
@@ -83,9 +90,7 @@ function packPlatform() {
   const dir = join(out, platform.name);
   const lib = join(dir, 'lib');
   mkdirSync(lib, { recursive: true });
-  const binaries = values.binary
-    ? { api: resolve(values.binary), cli: resolve(values.binary) }
-    : build();
+  const binaries = values.binary ? { api: resolve(values.binary), cli: resolve(values.binary) } : build();
   const executable = join(lib, executableName());
   copyFileSync(binaries.api, executable);
   chmodSync(executable, 0o755);

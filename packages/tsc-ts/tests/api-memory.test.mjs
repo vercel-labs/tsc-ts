@@ -12,8 +12,7 @@ import { tempDir } from './temp.mjs';
 import { tscTs, tscTsMissing } from './toolchain.mjs';
 
 const native = process.env.TSC_TS_BIN !== undefined;
-const skip =
-  !native ? 'needs the native tsc-ts on Linux' : process.platform !== 'linux' ? 'reads /proc' : tscTsMissing;
+const skip = !native ? 'needs the native tsc-ts on Linux' : process.platform !== 'linux' ? 'reads /proc' : tscTsMissing;
 
 // A project large enough that a program's memory is visible: files of interfaces that reference the next file's
 // types through maps, records and unions, so the program builds and checks a real type graph.
