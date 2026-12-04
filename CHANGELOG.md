@@ -4,11 +4,6 @@
 
 <!-- release:start -->
 
-### Fixes
-
-- **`--checkers` diagnostics:** with more than one checker, files were taken from a shared queue in whatever order the checkers finished, so which checker checked a file, and which files it had checked before, differed from run to run. A checker caches the types it resolves, and TS5115 (`Instantiations of the following types appear infinitely circular`) names the types on the instantiation stack of the checker that reached the limit, so on some projects the reported diagnostics, their text and their order changed between runs. Files are now assigned to checkers before checking starts, from the program's import graph, and each checker checks its files in program order, so a run reports the same diagnostics every time.
-- **TS5115 at the instantiation limit:** a type reference was resolved, and its type arguments were checked against the type parameters' constraints, before its type argument nodes were checked. On a recursive generic type the checker therefore reached the 100-frame instantiation limit at another node, and `Instantiations of the following types appear infinitely circular` named the same types in a different order than tsgo. A type reference now checks its type arguments first, as tsgo's `checkTypeReferenceNode` does, and the import type's argument first, as `checkImportType` does.
-
 ## 0.1.5
 
 ### Highlights

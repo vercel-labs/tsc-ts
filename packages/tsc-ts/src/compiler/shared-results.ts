@@ -1262,11 +1262,11 @@ export class Translator {
     const n = reader.refCount;
     // An instantiation's refs end with the return types of its signatures, which are built after it.
     const count = kind === RecordKind.Instantiation ? Math.min(n, 1 + f[reader.fields]!) : n;
-    const refs = new Array<Type>(count);
+    const refs: Type[] = [];
     for (let i = 0; i < count; i++) {
       const t = store.types.get(f[reader.refAt + i]!);
       if (t === undefined) return this.abandon();
-      refs[i] = t;
+      refs.push(t);
     }
     let aliasSymbol: Symbol | undefined = undefined;
     let aliasRefs: Type[] = noTypes;
@@ -1281,11 +1281,11 @@ export class Translator {
         if (aliasSymbol === undefined) return this.abandon();
       }
       const aliasCount = reader.aliasRefCount;
-      const types = new Array<Type>(aliasCount);
+      const types: Type[] = [];
       for (let i = 0; i < aliasCount; i++) {
         const t = store.types.get(f[reader.aliasRefAt + i]!);
         if (t === undefined) return this.abandon();
-        types[i] = t;
+        types.push(t);
       }
       aliasRefs = types;
     }

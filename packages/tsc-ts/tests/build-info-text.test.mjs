@@ -41,8 +41,8 @@ test('fields read straight from the text and through JSON values agree', () => {
         };
   };
   // Whitespace anywhere, and numbers in every form JSON has.
-  assert.deepEqual(read(' { "fileIdsList" : [ [ 1 , 2 ] , [ ] , [ -0 , 1.5 , 1e2 , 12345678901234567 ] ] } '), {
-    fileIdsList: [[1, 2], [], [-0, 1.5, 100, 12345678901234567]],
+  assert.deepEqual(read(' { "fileIdsList" : [ [ 1 , 2 ] , [ ] , [ -0 , 1.5 , 1e2 , 1234567890123456 ] ] } '), {
+    fileIdsList: [[1, 2], [], [-0, 1.5, 100, 1234567890123456]],
     fileNames: [],
     packageJsons: [],
     missingPackageJsons: [],

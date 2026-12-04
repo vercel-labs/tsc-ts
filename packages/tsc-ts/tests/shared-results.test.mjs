@@ -28,7 +28,6 @@ const counts = [2, 31, 32, 33, 63, 64, 65, 100, 128, 129, maxSharingCheckers];
 
 // The record kinds and header bits (shared-results.ts), which compiled code has no names for.
 const UNION = 12;
-const LITERAL = 1;
 const ANONYMOUS_OBJECT = 22;
 const COMPLETE_OBJECT = 23;
 const PROPERTY = 24;
