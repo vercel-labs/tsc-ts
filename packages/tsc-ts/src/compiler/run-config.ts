@@ -710,7 +710,7 @@ export const memoryShare = 0.85;
  */
 export function decideCheck(config: RunConfig, signals: CheckSignals, decision: CheckDecision = noSharing): number {
   const count = signals.count;
-  const pinned = config.checkersPinned;
+  const pinned = config.checkersPinned || config.checkersSource === Source.Pinned;
   const cut = pinned || count <= tsgoCheckers ? count : libraryBoundCount(count, signals.library, signals.own);
   config.checkers = cut;
   const fit = decision.fit;
@@ -765,7 +765,7 @@ function learn(config: RunConfig, signals: CheckSignals, decision: CheckDecision
   const samples = changed ? [] : usableSamples(record);
   const cpus = Math.min(decision.cpus ?? availableCpus(), maxAutoCheckers);
   const parseDefault = defaultParseThreads(signals.count);
-  const checkersPinned = config.checkersPinned;
+  const checkersPinned = config.checkersPinned || config.checkersSource === Source.Pinned;
   const sharePinned = config.shareSource === Source.Pinned;
   const boundedPinned = config.boundedSource === Source.Pinned;
   // The static choice is unbounded posting: a run with no record, or with `TSC_TS_AUTO=static`, never bounds it.

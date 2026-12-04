@@ -2039,7 +2039,13 @@ export function mainThreadChecks(shared: boolean): boolean {
 export function sharingFitNeeded(config: RunConfig, signals: CheckSignals): boolean {
   if (config.automaticity === Automaticity.Off) return false;
   if (config.shareSource === Source.Pinned) {
-    return config.share && !config.checkersPinned && learns(config.automaticity) && config.record !== undefined;
+    return (
+      config.share &&
+      !config.checkersPinned &&
+      config.checkersSource !== Source.Pinned &&
+      learns(config.automaticity) &&
+      config.record !== undefined
+    );
   }
   if (sharingCandidate(signals)) return true;
   return learns(config.automaticity) && config.record !== undefined;
@@ -2307,21 +2313,6 @@ export function startParallelCheck(
         `checkers: published the program in ${(performance.now() - start).toFixed(1)}ms rss ${residentMB().join('/')}MB\n`,
       );
   }
-  // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit,
-  // never fewer than tsgo's four, before the plan is made, so each file's checker (and the diagnostics
-  // that depend on it) stays fixed before checking starts. A rule may cut the count further below.
-  if (count > tsgoCheckers) {
-    const fit = memoryCheckers(program);
-    const admitted = admittedCheckers(count, fit);
-    if (admitted < count) {
-      if (config !== undefined) {
-        config.checkers = admitted;
-        config.checkersSource = Source.Measured;
-        config.checkersReasons.push(`memory fits ${admitted} of ${count}`);
-      }
-      count = admitted;
-    }
-  }
   const orderStart = performance.now();
   const costs = costOrder(checked);
   // Checking fixes each file's checker before the checkers start, so that its diagnostics do not
@@ -2339,6 +2330,35 @@ export function startParallelCheck(
   if (fewer < count) {
     count = fewer;
     plan = planFor(count);
+  }
+  // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit, never
+  // fewer than tsgo's four. This runs after `decideCheck` so the library-bound cut, sharing and learning read
+  // the signals of the count the plan was made for, not of the admitted one; the plan is made again for the
+  // admitted count, so each file's checker (and the diagnostics that depend on it) stays fixed.
+  if (count > tsgoCheckers) {
+    const fit = memoryCheckers(program);
+    const admitted = admittedCheckers(count, fit);
+    if (admitted < count) {
+      const wanted = count;
+      count = admitted;
+      plan = planFor(count);
+      const admittedSignals = checkSignals(checked, plan, costs, count, config);
+      if (config !== undefined) {
+        config.checkers = count;
+        config.signals = admittedSignals;
+        config.checkersSource = Source.Measured;
+        config.checkersReasons.push(`memory fits ${count} of ${wanted}`);
+        // A static sharing choice was measured at the larger count; below the count sharing was measured at,
+        // it does not keep it.
+        if (config.share && config.shareSource === Source.Static && count < minSharingCheckers) {
+          config.share = false;
+          config.shareSource = Source.Default;
+          config.shareReasons.length = 0;
+        }
+        // The record keeps what this run actually used.
+        if (config.chosen !== undefined && config.chosen.checkers === wanted) config.chosen.checkers = count;
+      }
+    }
   }
   const staticOrder = plan.staticOrder;
   const order = plan.order;
