@@ -23,6 +23,7 @@ const { CheckedProgram } = await load('compiler/program-checker.js');
 const { CompileTimes, PlainProgram, getDiagnosticsOfProgram } = await load('compiler/compile-program.js');
 const { ParseQueue } = await load('compiler/parallel-parse.js');
 const {
+  admittedCheckers,
   autoCheckers,
   checkFromQueue,
   CheckPlan,
@@ -252,6 +253,22 @@ test('an idle checker leaves files whose library only the owner has resolved', (
   assert.deepEqual(Array.from(both.slice(ranges, ranges + 4)), [2, 2, 3, 6]);
   assert.equal(takePosition(both, 6, 0), 5);
   assert.deepEqual(Array.from(both.slice(ranges, ranges + 4)), [6, 6, 3, 5]);
+});
+
+test('a pinned count is admitted against the memory fit, never below four', () => {
+  assert.equal(admittedCheckers(16, 20), 16);
+  assert.equal(admittedCheckers(16, 10), 10);
+  assert.equal(admittedCheckers(16, 4), 4);
+  assert.equal(admittedCheckers(16, 1), 4);
+  assert.equal(admittedCheckers(4, 1), 4);
+  assert.equal(admittedCheckers(2, 1), 2);
+  assert.equal(admittedCheckers(1, 1), 1);
+  // The VS Code numbers from the memory test above: on 4 GiB the estimate fits one checker, so a
+  // pinned 16 starts tsgo's four; on 32 GiB it starts all 16.
+  const GiB = 1024 ** 3;
+  const MiB = 1024 ** 2;
+  assert.equal(admittedCheckers(16, checkersFittingMemory(4209 * MiB, 16769893, 4 * GiB)), 4);
+  assert.equal(admittedCheckers(16, checkersFittingMemory(4209 * MiB, 16769893, 32 * GiB)), 16);
 });
 
 test('auto starts a checker per CPU, at least four, fewer only when memory does not fit', () => {

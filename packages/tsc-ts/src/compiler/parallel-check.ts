@@ -699,6 +699,17 @@ function memoryEstimate(program: Program): MemoryEstimate {
 }
 
 /**
+ * The checkers a run admits: `wanted` (`--checkers`, or the count a rule chose), cut to what the
+ * memory estimate fits (`checkersFittingMemory`), but never below tsgo's four. A pin is a maximum,
+ * not a mandate: on a host where starting every pinned checker would peak into the memory limit, the
+ * run starts the checkers that fit and the rest of the plan's files wait for them (`planStaticSchedule`
+ * still fixes each file's checker before checking starts, so diagnostics stay deterministic).
+ */
+export function admittedCheckers(wanted: number, fit: number): number {
+  return wanted <= tsgoCheckers ? wanted : Math.max(tsgoCheckers, Math.min(wanted, fit));
+}
+
+/**
  * The checkers whose estimated peak memory fits `program` (`checkersFittingMemory`), without sharing and
  * with the peak sharing adds (`sharingPeakShare`), which the sharing rule requires of the count it keeps.
  */
@@ -2030,6 +2041,7 @@ export function sharingFitNeeded(config: RunConfig, signals: CheckSignals): bool
   if (config.shareSource === Source.Pinned) {
     return (
       config.share &&
+      !config.checkersPinned &&
       config.checkersSource !== Source.Pinned &&
       learns(config.automaticity) &&
       config.record !== undefined
@@ -2318,6 +2330,35 @@ export function startParallelCheck(
   if (fewer < count) {
     count = fewer;
     plan = planFor(count);
+  }
+  // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit, never
+  // fewer than tsgo's four. This runs after `decideCheck` so the library-bound cut, sharing and learning read
+  // the signals of the count the plan was made for, not of the admitted one; the plan is made again for the
+  // admitted count, so each file's checker (and the diagnostics that depend on it) stays fixed.
+  if (count > tsgoCheckers) {
+    const fit = memoryCheckers(program);
+    const admitted = admittedCheckers(count, fit);
+    if (admitted < count) {
+      const wanted = count;
+      count = admitted;
+      plan = planFor(count);
+      const admittedSignals = checkSignals(checked, plan, costs, count, config);
+      if (config !== undefined) {
+        config.checkers = count;
+        config.signals = admittedSignals;
+        config.checkersSource = Source.Measured;
+        config.checkersReasons.push(`memory fits ${count} of ${wanted}`);
+        // A static sharing choice was measured at the larger count; below the count sharing was measured at,
+        // it does not keep it.
+        if (config.share && config.shareSource === Source.Static && count < minSharingCheckers) {
+          config.share = false;
+          config.shareSource = Source.Default;
+          config.shareReasons.length = 0;
+        }
+        // The record keeps what this run actually used.
+        if (config.chosen !== undefined && config.chosen.checkers === wanted) config.chosen.checkers = count;
+      }
+    }
   }
   const staticOrder = plan.staticOrder;
   const order = plan.order;
