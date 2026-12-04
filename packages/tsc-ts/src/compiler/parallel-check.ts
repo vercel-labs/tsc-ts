@@ -699,6 +699,17 @@ function memoryEstimate(program: Program): MemoryEstimate {
 }
 
 /**
+ * The checkers a run admits: `wanted` (`--checkers`, or the count a rule chose), cut to what the
+ * memory estimate fits (`checkersFittingMemory`), but never below tsgo's four. A pin is a maximum,
+ * not a mandate: on a host where starting every pinned checker would peak into the memory limit, the
+ * run starts the checkers that fit and the rest of the plan's files wait for them (`planStaticSchedule`
+ * still fixes each file's checker before checking starts, so diagnostics stay deterministic).
+ */
+export function admittedCheckers(wanted: number, fit: number): number {
+  return wanted <= tsgoCheckers ? wanted : Math.max(tsgoCheckers, Math.min(wanted, fit));
+}
+
+/**
  * The checkers whose estimated peak memory fits `program` (`checkersFittingMemory`), without sharing and
  * with the peak sharing adds (`sharingPeakShare`), which the sharing rule requires of the count it keeps.
  */
@@ -2028,12 +2039,7 @@ export function mainThreadChecks(shared: boolean): boolean {
 export function sharingFitNeeded(config: RunConfig, signals: CheckSignals): boolean {
   if (config.automaticity === Automaticity.Off) return false;
   if (config.shareSource === Source.Pinned) {
-    return (
-      config.share &&
-      config.checkersSource !== Source.Pinned &&
-      learns(config.automaticity) &&
-      config.record !== undefined
-    );
+    return config.share && !config.checkersPinned && learns(config.automaticity) && config.record !== undefined;
   }
   if (sharingCandidate(signals)) return true;
   return learns(config.automaticity) && config.record !== undefined;
@@ -2300,6 +2306,21 @@ export function startParallelCheck(
       process.stderr.write(
         `checkers: published the program in ${(performance.now() - start).toFixed(1)}ms rss ${residentMB().join('/')}MB\n`,
       );
+  }
+  // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit,
+  // never fewer than tsgo's four, before the plan is made, so each file's checker (and the diagnostics
+  // that depend on it) stays fixed before checking starts. A rule may cut the count further below.
+  if (count > tsgoCheckers) {
+    const fit = memoryCheckers(program);
+    const admitted = admittedCheckers(count, fit);
+    if (admitted < count) {
+      if (config !== undefined) {
+        config.checkers = admitted;
+        config.checkersSource = Source.Measured;
+        config.checkersReasons.push(`memory fits ${admitted} of ${count}`);
+      }
+      count = admitted;
+    }
   }
   const orderStart = performance.now();
   const costs = costOrder(checked);

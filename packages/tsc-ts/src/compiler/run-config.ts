@@ -69,6 +69,9 @@ export class RunConfig {
   /** The checker threads that check the program; 1 checks on the main thread. */
   checkers = 1;
   checkersSource: Source = Source.Default;
+  /** Whether a pin chose the checker count (`--checkers` or `TSC_TS_CHECKERS=fixed`), whatever the value
+   * source says once a memory admission lowers it: the learning rules never override a pin. */
+  checkersPinned = false;
   /** Whether checker threads share the results they compute (`shared-results.ts`). */
   share = false;
   shareSource: Source = Source.Default;
@@ -566,9 +569,11 @@ export function preParseConfig(
     explore && pins.automaticity === Automaticity.Explore && (ci === undefined || ci === '' || ci === 'false');
   if (options.checkers !== undefined) {
     config.checkersSource = Source.Pinned;
+    config.checkersPinned = true;
     config.checkersPin = '--checkers';
   } else if (checkersPolicy(env) === 'fixed') {
     config.checkersSource = Source.Pinned;
+    config.checkersPinned = true;
     config.checkersPin = 'TSC_TS_CHECKERS';
   }
   const parseDefault = defaultParseThreads(checkers);
@@ -705,7 +710,7 @@ export const memoryShare = 0.85;
  */
 export function decideCheck(config: RunConfig, signals: CheckSignals, decision: CheckDecision = noSharing): number {
   const count = signals.count;
-  const pinned = config.checkersSource === Source.Pinned;
+  const pinned = config.checkersPinned;
   const cut = pinned || count <= tsgoCheckers ? count : libraryBoundCount(count, signals.library, signals.own);
   config.checkers = cut;
   const fit = decision.fit;
@@ -760,7 +765,7 @@ function learn(config: RunConfig, signals: CheckSignals, decision: CheckDecision
   const samples = changed ? [] : usableSamples(record);
   const cpus = Math.min(decision.cpus ?? availableCpus(), maxAutoCheckers);
   const parseDefault = defaultParseThreads(signals.count);
-  const checkersPinned = config.checkersSource === Source.Pinned;
+  const checkersPinned = config.checkersPinned;
   const sharePinned = config.shareSource === Source.Pinned;
   const boundedPinned = config.boundedSource === Source.Pinned;
   // The static choice is unbounded posting: a run with no record, or with `TSC_TS_AUTO=static`, never bounds it.

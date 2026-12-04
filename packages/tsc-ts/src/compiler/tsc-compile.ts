@@ -790,6 +790,7 @@ function chosenOf(config: RunConfig): RecordChoice {
     bounded: config.bounded,
     parseThreads: config.parseThreads,
     source:
+      config.checkersPinned ||
       config.checkersSource === Source.Pinned ||
       config.shareSource === Source.Pinned ||
       config.boundedSource === Source.Pinned
