@@ -157,9 +157,8 @@ export function verifyNodes(files: readonly SourceFile[]): void {
 }
 
 /** Mirrors and verifies a bound program's nodes; called once per checked program in a verifying run. */
-export function verifyNodeStore(program: { getSourceFiles(): readonly SourceFile[] }): void {
+export function verifyNodeStore(files: readonly SourceFile[]): void {
   if (!nodeStoreEnabled) return;
-  const files = program.getSourceFiles();
   mirrorNodes(files);
   verifyNodes(files);
 }

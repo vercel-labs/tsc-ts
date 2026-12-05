@@ -223,7 +223,7 @@ export class CheckedProgram {
   constructor(readonly program: Program) {
     bindProgram(program);
     // DESIGN 2b, step 1: a verifying run mirrors the bound nodes into the store and compares them back.
-    verifyNodeStore(program);
+    verifyNodeStore(program.getSourceFiles());
   }
 
   /**

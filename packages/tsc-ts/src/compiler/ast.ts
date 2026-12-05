@@ -256,6 +256,16 @@ export abstract class Node implements ProgramLifetime {
   }
 }
 
+/**
+ * Whether two node arrays hold the same nodes in the same order. A list keeps its nodes in the list itself,
+ * so two reads of `nodes` need not give the same array: whether a visit changed a list compares the elements.
+ */
+export function sameNodeArray(a: readonly Node[], b: readonly Node[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /** A program-wide id, unique among all nodes. */
 export function getNodeId(node: Node): number {
   return node.id;
@@ -265,9 +275,9 @@ export function getNodeId(node: Node): number {
 export class NodeList implements ProgramLifetime {
   pos: number;
   end: number;
-  nodes: Node[];
+  readonly nodes: readonly Node[];
 
-  constructor(pos: number, end: number, nodes: Node[]) {
+  constructor(pos: number, end: number, nodes: readonly Node[]) {
     this.pos = pos | 0;
     this.end = end | 0;
     this.nodes = nodes;
@@ -290,7 +300,7 @@ export class MissingNodeList extends NodeList {}
 export class ModifierList extends NodeList {
   modifierFlags: ModifierFlags;
 
-  constructor(pos: number, end: number, nodes: Node[], modifierFlags: ModifierFlags) {
+  constructor(pos: number, end: number, nodes: readonly Node[], modifierFlags: ModifierFlags) {
     super(pos, end, nodes);
     this.modifierFlags = modifierFlags;
   }
@@ -301,7 +311,7 @@ function setParents(nodes: readonly Node[], parent: Node): void {
   for (let i = 0; i < nodes.length; i++) nodes[i]!.parent = parent;
 }
 
-function cloneNodes(nodes: Node[]): Node[] {
+function cloneNodes(nodes: readonly Node[]): Node[] {
   const result: Node[] = [];
   for (let i = 0; i < nodes.length; i++) result.push(nodes[i]!.deepClone());
   return result;
