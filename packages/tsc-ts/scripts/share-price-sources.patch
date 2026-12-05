@@ -434,7 +434,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +  SymbolFlags,
 +} from './symbol.js';
  import { keepPropertiesOnly, scannedLiteralPropertiesLimit } from './checker-members.js';
- import { findResolutionCycleStartIndex, TypeSystemPropertyName } from './checker-symbols.js';
+ import { findResolutionCycleStartIndex, getExportsOfModule, TypeSystemPropertyName } from './checker-symbols.js';
  import { typeToString } from './type-printer.js';
 @@ -169,6 +178,35 @@
    RefEscape = 0xffff,
@@ -1125,7 +1125,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
    } finally {
      sharing.depth--;
      sharing.addOutermost(performance.now() - start);
-@@ -2731,6 +3330,97 @@
+@@ -2731,10 +3330,107 @@
    return computeAndPost(sharing, table, sharing.returnFiles, key, undefined, sig, file);
  }
  
@@ -1220,9 +1220,13 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +  );
 +}
 +
- // ---- Records in a checker's store
+ // ---- TSC_TS_PREPHASE: a deterministic library pre-phase
  //
- // Records travel between threads as numbers and strings only: a class instance received in a worker makes the native
+ // Each checker thread resolves a fixed slice of the program's unchecked declaration files before it checks any file:
+ // the value types of their exported variables and properties and the return types of their declared signatures, the
+ // same results TSC_TS_SHARE shares, but posted unconditionally (nothing is demanded yet) and before checking starts.
+ // The slices and the order within a file depend only on the program and the checker count, and every thread waits at a
+ // barrier until all slices are done, so every run reaches checking with the same results posted.
 @@ -2999,6 +3689,9 @@
    readonly types = new LinkTable<Type>();
    readonly symbols = new LinkTable<Symbol>();
