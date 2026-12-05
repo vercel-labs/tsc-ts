@@ -1356,8 +1356,9 @@ export class FileLoader {
     for (const file of this.nonLibraryFiles) {
       if (file.libReferenceDirectives.length > 0) return true;
       // `import.meta` reaches members the default libraries add to the core `ImportMeta` interface
-      // (lib.dom.d.ts declares `url` and `resolve`), without naming the interface.
-      if (/\bimport\s*\.\s*meta\b/.test(file.text)) return true;
+      // (lib.dom.d.ts declares `url` and `resolve`), without naming the interface. The parser sets
+      // the flag on the file, so trivia between the tokens does not matter.
+      if ((file.flags & NodeFlags.PossiblyContainsImportMeta) !== 0) return true;
       for (const identifier of file.identifierTexts)
         if (identifier === 'globalThis' || dom.has(identifier)) return true;
     }
