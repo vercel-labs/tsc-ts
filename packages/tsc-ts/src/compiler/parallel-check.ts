@@ -562,13 +562,14 @@ const littleText = 20_000;
 
 /**
  * Whether `program` has less than `littleText` characters to check, not counting the declaration
- * files `skipLibCheck` skips.
+ * files `skipLibCheck` skips or the libraries that ship with the compiler (not checked).
  */
 function checksLittle(program: Program): boolean {
   const options = program.options;
   let text = 0;
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile && options.skipLibCheck === true) continue;
+    if (program.isShippedDefaultLibrary(file.path) && !program.checksShippedDefaultLibraries()) continue;
     text += file.end;
     if (text >= littleText) return false;
   }

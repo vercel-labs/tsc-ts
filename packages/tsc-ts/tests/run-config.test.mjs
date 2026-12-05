@@ -1703,7 +1703,12 @@ test(
     assert.equal(records[0].runs, 1);
     assert.equal(records[0].samples.length, 1);
     assert.equal(records[0].samples[0].role, 'chosen');
-    assert.ok(records[0].samples[0].checkMs > 0, `no check time: ${JSON.stringify(records[0].samples[0])}`);
+    // A program that checks under a millisecond records 0.
+    assert.equal(
+      typeof records[0].samples[0].checkMs,
+      'number',
+      `no check time: ${JSON.stringify(records[0].samples[0])}`,
+    );
   },
 );
 

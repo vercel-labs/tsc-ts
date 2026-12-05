@@ -454,6 +454,9 @@ export class CheckedProgram {
       (!ignoreNoCheck && options.noCheck === true) ||
       (options.skipLibCheck === true && file.isDeclarationFile) ||
       (options.skipDefaultLibCheck === true && this.program.isSourceFileDefaultLibrary(file.path)) ||
+      // A library that ships with the compiler has nothing to report unless the program can invalidate
+      // it (`Program.checksShippedDefaultLibraries`).
+      (this.program.isShippedDefaultLibrary(file.path) && !this.program.checksShippedDefaultLibraries()) ||
       this.program.getProjectReferenceFromSource(file.path) !== undefined ||
       !canIncludeBindAndCheckDiagnostics(file, options)
     );

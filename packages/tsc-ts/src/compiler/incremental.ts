@@ -1175,6 +1175,8 @@ function buildInfoToSnapshot(
 // ---- The new state from the program and the old state
 
 function fileAffectsGlobalScope(file: SourceFile): boolean {
+  // A shipped library loaded without parsing is a global script whose declarations are not in the tree.
+  if (file.isLazyDefaultLibrary) return true;
   for (const augmentation of file.moduleAugmentations) {
     const parent = augmentation.parent;
     if (parent !== undefined && isGlobalScopeAugmentation(parent)) return true;

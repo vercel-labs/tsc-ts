@@ -18,6 +18,7 @@ import {
   type PropertyAssignment,
   type SourceFile,
 } from './ast.js';
+import { addGlobalNames, globalNamesConflict, hasGlobalNames } from './lazy-libraries.js';
 import {
   compareDiagnostics,
   createCompilerDiagnostic,
@@ -241,6 +242,77 @@ export class Program implements OutputPathsHost {
 
   isSourceFileDefaultLibrary(path: string): boolean {
     return this.processed.libFiles.has(path);
+  }
+
+  /**
+   * Whether `path` is a default library that ships with the compiler, rather than one `libReplacement`
+   * resolved from a package.
+   */
+  isShippedDefaultLibrary(path: string): boolean {
+    const libFile = this.processed.libFiles.get(path);
+    return libFile !== undefined && !libFile.replaced;
+  }
+
+  private shippedLibrariesCheck: boolean | undefined = undefined;
+  private shippedLibraryNames: Set<string> | undefined = undefined;
+
+  /**
+   * Whether checking the shipped default libraries can report anything, and so has to run.
+   *
+   * The shipped libraries are the pinned files of the build, and upstream's `libCompileChecks` keeps
+   * that set error-free, so checking them on their own finds nothing. Two things can change that. A
+   * `lib` list, `libReplacement` or a `/// <reference lib>` may choose or add files, and the set they
+   * make is not known to be consistent (DOM and WebWorker together report duplicate index
+   * signatures). And a file of the program can make a shipped library's own declaration invalid by
+   * merging a global name into it: an `Array` given another type parameter, or a second `PropertyKey`
+   * alias, is reported at the library's declaration. Only a global name that a shipped library
+   * declares can merge into it, so the scan looks for one.
+   */
+  checksShippedDefaultLibraries(): boolean {
+    const cached = this.shippedLibrariesCheck;
+    if (cached !== undefined) return cached;
+    let checks = this.options.lib !== undefined || this.options.libReplacement === true;
+    if (!checks) {
+      // A program with no global-scope declarations of its own cannot merge a name into a library, and
+      // one that adds a library through `/// <reference lib>` may load a set that conflicts with the
+      // default one (DOM and WebWorker together report duplicate index signatures): both are checked.
+      const files = this.getSourceFiles();
+      let hasGlobalDeclarations = false;
+      for (const file of files) {
+        if (this.isShippedDefaultLibrary(file.path)) continue;
+        if (file.libReferenceDirectives.length > 0) {
+          checks = true;
+          break;
+        }
+        if (!hasGlobalDeclarations && hasGlobalNames(file)) hasGlobalDeclarations = true;
+      }
+      if (checks) {
+        this.shippedLibrariesCheck = true;
+        return true;
+      }
+      if (hasGlobalDeclarations) {
+        const names = this.shippedLibraryGlobalNames();
+        for (const file of files) {
+          if (this.isShippedDefaultLibrary(file.path)) continue;
+          if (globalNamesConflict(file, names)) {
+            checks = true;
+            break;
+          }
+        }
+      }
+    }
+    this.shippedLibrariesCheck = checks;
+    return checks;
+  }
+
+  /** The global names the shipped default libraries declare. */
+  private shippedLibraryGlobalNames(): Set<string> {
+    let names = this.shippedLibraryNames;
+    if (names !== undefined) return names;
+    names = new Set();
+    for (const file of this.getSourceFiles()) if (this.isShippedDefaultLibrary(file.path)) addGlobalNames(file, names);
+    this.shippedLibraryNames = names;
+    return names;
   }
 
   /** The bundled library loaded as `path`, if any. */
@@ -577,6 +649,9 @@ export class Program implements OutputPathsHost {
   }
 
   prepareForSharing(): void {
+    // The decision and the names are kept on the program, which is immutable once shared: decide them
+    // before that.
+    this.checksShippedDefaultLibraries();
     // Each thread computes the symlink cache and the packages map on first use (module specifiers,
     // and the hint of a missing declaration file): checking rarely needs them.
     this.shared = true;

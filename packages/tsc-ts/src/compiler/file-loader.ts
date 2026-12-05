@@ -2,16 +2,18 @@
  * Finds every file of a program: root files, libraries, references, imports and type directives, in tsgo's order.
  */
 import {
+  FileReference,
   ImportDeclaration,
   NodeFlags,
+  NodeList,
   ParseOptions,
   ScriptKind,
+  SourceFile,
   StringLiteral,
+  Token,
   getText,
   type ExternalModuleIndicatorOptions,
-  type FileReference,
   type Node,
-  type SourceFile,
 } from './ast.js';
 import { Diagnostics, type DiagnosticMessage, type MessageWithArgs, messageWithArgs } from './diagnostics.js';
 import { FileIncludeKind, FileIncludeReason, IncludeProcessor, ProcessingDiagnostic } from './file-include.js';
@@ -42,6 +44,8 @@ import {
   takePreparedFile,
 } from './parallel-parse.js';
 import type { PackageJsonLookup } from './package-json.js';
+import { addGlobalNames, domGlobalNameSet, globalNamesConflict, hasGlobalNames } from './lazy-libraries.js';
+import { domIdentifierCount, domLibReferences, domNodeCount } from './lazy-libraries.generated.js';
 import { parseSourceFile, getScriptKindFromFileName } from './parser.js';
 import { mark } from './timeline.js';
 import {
@@ -583,6 +587,41 @@ class LibResolution {
   ) {}
 }
 
+/**
+ * The shipped lib.dom.d.ts as a source file with its text and counts but no statements: the library
+ * is parsed only if the program turns out to need one of its globals (file-loader.ts,
+ * `maybeParseLazyDefaultLibrary`). Its reference directives stay, so the files it references keep
+ * their place in the walk.
+ */
+function lazyDefaultLibrarySourceFile(
+  fileName: string,
+  path: string,
+  text: string,
+  options: ExternalModuleIndicatorOptions,
+): SourceFile {
+  const file = new SourceFile(fileName, path, text, options, new NodeList(0, 0, []), new Token(SyntaxKind.EndOfFile));
+  file.end = text.length;
+  file.endOfFileToken.pos = text.length;
+  file.endOfFileToken.end = text.length;
+  file.scriptKind = ScriptKind.TS;
+  file.isDeclarationFile = true;
+  file.identifierCount = domIdentifierCount;
+  file.textCount = domIdentifierCount;
+  file.nodeCount = domNodeCount;
+  file.libReferenceDirectives = domLibReferences.map((name) => {
+    // The parser's reference spans the library name inside the quotes (`--explainFiles` prints it).
+    const at = text.indexOf('lib="' + name + '"');
+    const start = at < 0 ? 0 : at + 5;
+    return new FileReference(start, at < 0 ? 0 : start + name.length, name, ModuleKind.None, false);
+  });
+  // The file's DiagnosticFile exists from here on, so reading it never writes to the file, and the
+  // build info sees it as the global script it is (incremental.ts, `fileAffectsGlobalScope`).
+  file.diagnosticFile();
+  file.hasLazyJSDoc = true;
+  file.isLazyDefaultLibrary = true;
+  return file;
+}
+
 /** Loads files depth-first in tsgo's single-threaded order; the result does not depend on that order. */
 export class FileLoader {
   readonly resolver: Resolver;
@@ -622,11 +661,22 @@ export class FileLoader {
   takesPreparedResolutions = true;
   // Whether a file's resolutions were taken from a parse thread.
   private tookPreparedResolutions = false;
+  /** Whether lib.dom.d.ts is loaded as a stub until the program's files show that they need its globals. */
+  private readonly lazyDefaultLibraries: boolean;
+  private lazyDomTask: ParseTask | undefined = undefined;
+  private lazyDomText: string | undefined = undefined;
+  private lazyDomOptions: ExternalModuleIndicatorOptions | undefined = undefined;
+  /** The files loaded by this loader that are not shipped libraries: their identifiers decide on dom. */
+  private readonly nonLibraryFiles: SourceFile[] = [];
+  /** The shipped libraries parsed by this loader, for their global names. */
+  private readonly parsedLibraries: SourceFile[] = [];
 
   constructor(
     readonly host: CompilerHost,
     private readonly config: ParsedCommandLine,
+    lazyDefaultLibraries = false,
   ) {
+    this.lazyDefaultLibraries = lazyDefaultLibraries;
     const options = config.options;
     this.options = options;
     this.defaultLibraryPath = getNormalizedAbsolutePath(host.defaultLibraryPath, host.currentDirectory);
@@ -697,6 +747,7 @@ export class FileLoader {
     this.startRootTasks();
     mark('loader roots added');
     this.walk();
+    this.maybeParseLazyDefaultLibrary();
     mark('loader walked');
     const result = this.collect();
     mark('loader collected');
@@ -1230,13 +1281,21 @@ export class FileLoader {
     const options = this.mapper.getCompilerOptionsForFile(task.path, task.normalizedFilePath);
     // For the host that walks the grammar of the file as it parses it (parse-thread.ts).
     this.host.loadingSourceFileMetadata = task.metadata;
-    const file = this.host.getSourceFile(
-      task.normalizedFilePath,
-      task.path,
-      getExternalModuleIndicatorOptions(task.normalizedFilePath, options, task.metadata),
-    );
+    const externalOptions = getExternalModuleIndicatorOptions(task.normalizedFilePath, options, task.metadata);
+    const lazyDom =
+      this.lazyDefaultLibraries &&
+      loaded === undefined &&
+      task.libFile !== undefined &&
+      task.libFile.name === 'lib.dom.d.ts' &&
+      !task.libFile.replaced &&
+      this.lazyDomTask === undefined;
+    const file = lazyDom
+      ? this.takeLazyDefaultLibrary(task, externalOptions)
+      : this.host.getSourceFile(task.normalizedFilePath, task.path, externalOptions);
     if (file === undefined) return;
     task.file = file;
+    if (task.libFile === undefined) this.nonLibraryFiles.push(file);
+    else if (!lazyDom) this.parsedLibraries.push(file);
     if (loaded !== undefined && loaded.file === file) {
       this.takeLoadedFile(task, loaded);
       return;
@@ -1259,6 +1318,49 @@ export class FileLoader {
       }
     }
     this.resolveImportsAndModuleAugmentations(task, file);
+  }
+
+  /**
+   * Loads the shipped lib.dom.d.ts as a stub (no statements), and keeps its text for
+   * `maybeParseLazyDefaultLibrary`.
+   */
+  private takeLazyDefaultLibrary(task: ParseTask, options: ExternalModuleIndicatorOptions): SourceFile | undefined {
+    const text = this.host.fs.readFile(task.normalizedFilePath);
+    if (text === undefined) return undefined;
+    this.lazyDomTask = task;
+    this.lazyDomText = text;
+    this.lazyDomOptions = options;
+    return lazyDefaultLibrarySourceFile(task.normalizedFilePath, task.path, text, options);
+  }
+
+  /**
+   * Parses the lazily stubbed lib.dom.d.ts if the program's other files need one of its globals. A
+   * file that declares a global name a shipped library declares makes the libraries checkable
+   * (program.ts, `checksShippedDefaultLibraries`), so dom is parsed then too.
+   */
+  private maybeParseLazyDefaultLibrary(): void {
+    const task = this.lazyDomTask;
+    const text = this.lazyDomText;
+    const options = this.lazyDomOptions;
+    if (task === undefined || text === undefined || options === undefined) return;
+    if (!this.needsLazyDefaultLibrary()) return;
+    task.file = parseSourceFile(task.normalizedFilePath, text, new ParseOptions(task.path, ScriptKind.TS, options));
+  }
+
+  /** Whether a file that is not a shipped library uses or declares a name lib.dom.d.ts provides. */
+  private needsLazyDefaultLibrary(): boolean {
+    const dom = domGlobalNameSet();
+    const shipped = new Set<string>();
+    for (const file of this.parsedLibraries) addGlobalNames(file, shipped);
+    for (const name of dom) shipped.add(name);
+    for (const file of this.nonLibraryFiles) {
+      if (file.libReferenceDirectives.length > 0) return true;
+      for (const identifier of file.identifierTexts)
+        if (identifier === 'globalThis' || dom.has(identifier)) return true;
+    }
+    for (const file of this.nonLibraryFiles)
+      if (hasGlobalNames(file) && globalNamesConflict(file, shipped)) return true;
+    return false;
   }
 
   /** Loads `task` from what a parse thread found loading the same file (`LoadedFile`). */
