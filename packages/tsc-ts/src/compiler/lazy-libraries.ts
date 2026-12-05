@@ -41,17 +41,24 @@ export function libGlobalNameSet(): Set<string> {
   return (libraryNames ??= new Set(libGlobalNames.split('\n')));
 }
 
+/**
+ * Visits the statements of every `global` augmentation in `statements`: one at the file's top level, or
+ * nested in an ambient external module declaration (`declare module "x" { global { ... } }`).
+ */
+function forEachGlobalBlock(statements: NodeList, visit: (statements: NodeList) => void): void {
+  for (const statement of statements.nodes) {
+    if (!(statement instanceof ModuleDeclaration)) continue;
+    const body = statement.body;
+    if (isGlobalScopeAugmentation(statement)) {
+      if (body instanceof ModuleBlock) visit(body.statements);
+    } else if (body instanceof ModuleBlock) forEachGlobalBlock(body.statements, visit);
+  }
+}
+
 /** Adds the names `file` declares in the global scope to `names`: a script's top level, or its `declare global` blocks. */
 export function addGlobalNames(file: SourceFile, names: Set<string>): void {
-  if (file.externalModuleIndicator === undefined) {
-    addDeclaredNames(file.statements, names);
-    return;
-  }
-  for (const statement of file.statements.nodes) {
-    if (!(statement instanceof ModuleDeclaration) || !isGlobalScopeAugmentation(statement)) continue;
-    const body = statement.body;
-    if (body instanceof ModuleBlock) addDeclaredNames(body.statements, names);
-  }
+  if (file.externalModuleIndicator === undefined) addDeclaredNames(file.statements, names);
+  forEachGlobalBlock(file.statements, (statements) => addDeclaredNames(statements, names));
 }
 
 /** Whether `file` declares, in the global scope, a name of `names`. */
@@ -60,22 +67,23 @@ export function globalNamesConflict(file: SourceFile, names: ReadonlySet<string>
     // A JavaScript script's JSDoc declarations (`@typedef`, `@callback`) also become globals, and the
     // scan below does not see them: assume they may collide.
     if (isSourceFileJS(file)) return true;
-    return declaresNameIn(file.statements, names);
+    if (declaresNameIn(file.statements, names)) return true;
   }
-  for (const statement of file.statements.nodes) {
-    if (!(statement instanceof ModuleDeclaration) || !isGlobalScopeAugmentation(statement)) continue;
-    const body = statement.body;
-    if (body instanceof ModuleBlock && declaresNameIn(body.statements, names)) return true;
-  }
-  return false;
+  let conflict = false;
+  forEachGlobalBlock(file.statements, (statements) => {
+    if (!conflict && declaresNameIn(statements, names)) conflict = true;
+  });
+  return conflict;
 }
 
 /** Whether `file` declares any name in the global scope. */
 export function hasGlobalNames(file: SourceFile): boolean {
   if (file.externalModuleIndicator === undefined) return true;
-  for (const statement of file.statements.nodes)
-    if (statement instanceof ModuleDeclaration && isGlobalScopeAugmentation(statement)) return true;
-  return false;
+  let found = false;
+  forEachGlobalBlock(file.statements, () => {
+    found = true;
+  });
+  return found;
 }
 
 /** Adds the names `statements` declare at global scope to `names`. */

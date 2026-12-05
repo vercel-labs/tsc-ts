@@ -71,6 +71,12 @@ const projects = [
   ['clean script', 'const n: number = "s";\n'],
   ['dom global', 'export const el = document.createElement("div");\nexport const id = el.id;\n'],
   [
+    'global augmentation nested in an ambient module',
+    { 'a.d.ts': 'declare module "x" { global { interface Array<T, U> { extra: U } } }\n' },
+    { files: ['a.d.ts'] },
+  ],
+  ['import.meta members from the default libraries', 'export const u = import.meta.url;\n'],
+  [
     'features of newer libraries',
     'export const m = new Map<string, number>();\nexport const a = [1].at(0);\n' +
       'export const s = "ab".replaceAll("a", "b");\nexport const y = Symbol();\nexport const w: WeakRef<object> = null!;\n',
