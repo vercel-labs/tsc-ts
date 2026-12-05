@@ -8,6 +8,7 @@
  * ```
  */
 import { type Node, ScriptKind, type SourceFile } from './ast.js';
+import { lazyLibrariesAllowed } from './lazy-libraries.js';
 import { verifyNodeStore } from './node-store.js';
 import { Checker, CheckerHost, disposeChecker } from './checker.js';
 import {
@@ -456,7 +457,9 @@ export class CheckedProgram {
       (options.skipDefaultLibCheck === true && this.program.isSourceFileDefaultLibrary(file.path)) ||
       // A library that ships with the compiler has nothing to report unless the program can invalidate
       // it (`Program.checksShippedDefaultLibraries`).
-      (this.program.isShippedDefaultLibrary(file.path) && !this.program.checksShippedDefaultLibraries()) ||
+      (lazyLibrariesAllowed() &&
+        this.program.isShippedDefaultLibrary(file.path) &&
+        !this.program.checksShippedDefaultLibraries()) ||
       this.program.getProjectReferenceFromSource(file.path) !== undefined ||
       !canIncludeBindAndCheckDiagnostics(file, options)
     );
