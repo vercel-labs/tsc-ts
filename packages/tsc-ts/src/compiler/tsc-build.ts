@@ -1506,10 +1506,15 @@ export function buildWithThreads(
   if (sharesPublishedGraphs && command.compilerOptions.singleThreaded !== true) assignSymbolIdsAtCreation();
   let status: ExitStatus | undefined;
   let deferred = false;
+  let completed = false;
   deferred = new Orchestrator(sys, command).startWithThreads((s) => {
+    completed = true;
     if (deferred) done(s);
     else status = s;
   });
+  // A build may finish before `startWithThreads` returns (a small project parses on the main thread):
+  // its status is this call's, even though the orchestrator also reports it as deferred.
+  if (completed) return status;
   return deferred ? undefined : status;
 }
 

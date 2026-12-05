@@ -401,6 +401,7 @@ function erroneous() {
     'src/a.ts': 'interface P { x: { y: number } }\nconst p: P = { x: { y: "no" } };\nlet d = 1;\nlet d = 2;\n',
     'src/b.ts': 'export const n: number = "s";\ndeclare const q: { x: string };\nexport const r: { x: number } = q;\n',
     'src/c.ts': 'export const fine = 1;\n',
+    'src/d.ts': 'export const fine2 = 2;\n',
   };
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });

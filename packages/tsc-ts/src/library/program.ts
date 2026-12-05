@@ -9,6 +9,7 @@ import type { SourceFile as CompilerSourceFile } from '../compiler/ast.js';
 import { dropLibGlobals } from '../compiler/checker-symbols.js';
 import type { Diagnostic as CompilerDiagnostic } from '../compiler/diagnostics.js';
 import { CachedFileSystem } from '../compiler/file-system.js';
+import { setLazyLibrariesAllowed } from '../compiler/lazy-libraries.js';
 import { getNormalizedAbsolutePath } from '../compiler/path.js';
 import { Program as CompilerProgram, sortAndDeduplicateDiagnostics } from '../compiler/program.js';
 import { ConfigParser, ParsedCommandLine } from '../compiler/tsconfig.js';
@@ -28,6 +29,9 @@ import type {
   SourceFileMetadata,
   TypeChecker,
 } from './types.js';
+
+// The API answers for every file, the default libraries included: it parses and checks them all.
+setLazyLibrariesAllowed(false);
 
 /**
  * A program of `rootNames` with `options`, reading files through `host`. It loads its files as `tsc-ts`

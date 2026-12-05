@@ -2,6 +2,7 @@
  * The `tsc` command line up to binding: argument errors, `--init`, `--version`, `--help`, project lookup,
  * tsconfig.json, `--showConfig`, program construction and `--listFilesOnly`.
  */
+import { domGlobalNameSet, lazyLibrariesAllowed, libGlobalNameSet } from './lazy-libraries.js';
 import { mark } from './timeline.js';
 import { FileBuildInfoReader, readBuildInfoProgram, type Snapshot } from './incremental.js';
 import {
@@ -475,7 +476,13 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
         // While the threads load files, the program's first step (a task per root file, which looks
         // the file up) runs, and the program's loader takes the files they return as they come.
         const host = new SystemCompilerHost(sys, fs, locale);
-        const loader = new FileLoader(host, config);
+        // A program without parse threads loads its libraries on this thread; library files the
+        // program's own files do not need can then be left unparsed (file-loader.ts). A program
+        // whose files can make the shipped libraries checkable keeps the parse threads.
+        let libraries = session.spawned ? LazyLibraries.None : lazyLibrariesDecision(sys, fs, config);
+        if (process.env.TSC_TS_LAZY_LIBS === '0') libraries = LazyLibraries.None;
+        if (libraries === LazyLibraries.Threads) session.startThreads();
+        const loader = new FileLoader(host, config, libraries === LazyLibraries.Lazy);
         let rootFilesAdded = false;
         // The build info lists the real paths of the `package.json` files module resolution looked up:
         // those of the threads' lookups are resolved here, into the file system's cache, rather than
@@ -535,6 +542,65 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
   )
     assignSymbolIdsAtCreation();
   return createProgram();
+}
+
+/** How a program's libraries are loaded: lazily, serially without stubs, or on parse threads. */
+const enum LazyLibraries {
+  Lazy,
+  None,
+  Threads,
+}
+
+/**
+ * Whether a program can leave the shipped libraries it does not use unparsed, parsed serially, or
+ * needs its parse threads. The decision reads the root files' text: a file that references a library,
+ * uses a global lib.dom.d.ts declares, declares a global name a shipped library declares (which makes
+ * the libraries checkable), or a program with automatic type packages keeps the threads' parallelism.
+ */
+function lazyLibrariesDecision(sys: System, fs: CachedFileSystem, config: ProjectConfig): LazyLibraries {
+  const options = config.options;
+  if (!lazyLibrariesAllowed() || options.lib !== undefined || options.libReplacement === true)
+    return LazyLibraries.Threads;
+  if ((options.types !== undefined && options.types.length > 0) || options.typeRoots !== undefined)
+    return LazyLibraries.Threads;
+  const configDirectory =
+    options.configFilePath !== undefined ? getDirectoryPath(options.configFilePath) : sys.currentDirectory;
+  if (
+    fs.directoryExists(combinePaths(configDirectory, 'node_modules/@types')) ||
+    fs.directoryExists(combinePaths(sys.currentDirectory, 'node_modules/@types'))
+  )
+    return LazyLibraries.Threads;
+  const dom = domGlobalNameSet();
+  const libraries = libGlobalNameSet();
+  let needsDom = false;
+  for (const fileName of config.fileNames) {
+    // A JavaScript root can declare globals through JSDoc, which the text scan below does not read.
+    if (isJavaScriptFileName(fileName)) return LazyLibraries.Threads;
+    const text = fs.readFile(fileName);
+    if (text === undefined) return LazyLibraries.Threads;
+    if (/^[ \t]*\/\/\/[ \t]*<reference/m.test(text)) return LazyLibraries.Threads;
+    for (const match of text.matchAll(
+      /\b(?:const|let|var|function|class|interface|type|enum|namespace|module)[ \t]+([A-Za-z_$][\w$]*)/g,
+    ))
+      if (libraries.has(match[1]!)) return LazyLibraries.Threads;
+    if (!needsDom) {
+      for (const match of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+        if (match[0] === 'globalThis' || dom.has(match[0])) {
+          needsDom = true;
+          break;
+        }
+      }
+    }
+  }
+  return needsDom ? LazyLibraries.None : LazyLibraries.Lazy;
+}
+
+/** Whether `fileName` names a JavaScript file, by its extension. */
+function isJavaScriptFileName(fileName: string): boolean {
+  const dot = fileName.lastIndexOf('.');
+  if (dot < 0) return false;
+  const extension = fileName.slice(dot).toLowerCase();
+  return extension === '.js' || extension === '.jsx' || extension === '.mjs' || extension === '.cjs';
 }
 
 /** Root file tasks the main thread adds each time a parse thread returns a chunk (`FileLoader.addRootFiles`). */

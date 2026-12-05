@@ -6,6 +6,7 @@ import { Worker, isMainThread, workerData } from 'node:worker_threads';
 import { exitWithDoctorReport } from './compiler/doctor-report.js';
 import { runThread, startThreads, type ThreadData, type ThreadDrivers } from './compiler/thread-entry.js';
 import { runDoctor } from './drivers/doctor.js';
+import { setLazyLibrariesAllowed } from './compiler/lazy-libraries.js';
 import { mark, markMemory, timeline } from './compiler/timeline.js';
 import {
   outputWriterOfThread,
@@ -49,6 +50,8 @@ export function runEntry(spawnThread: (data: ThreadData) => Worker, apiServer: A
   }
   const doctor = args[0] === 'doctor';
   const serves = apiServer !== undefined && args[0] === '--api';
+  // The API serves each file's tree and symbols: it parses every library.
+  if (serves) setLazyLibrariesAllowed(false);
   if (!doctor && !serves) startThreads(spawnThread, drivers, args);
   const status = doctor
     ? runDoctor(args.slice(1))

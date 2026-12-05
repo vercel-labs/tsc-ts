@@ -253,12 +253,12 @@ export class ParseQueue {
   /** Files not to load ahead: the program has them already (`ParseSession`'s `skip`). */
   skip: ((kind: LoadKind, name: string) => boolean) | undefined = undefined;
 
-  /** Queues a file; the size of a root file, which the threads haven't seen, is read here. */
-  push(kind: LoadKind, name: string, depth: number, size = 0): void {
+  /** Queues a file and returns its size, which a root file's is read here; 0 when it was already queued. */
+  push(kind: LoadKind, name: string, depth: number, size = 0): number {
     const key = kind === LoadKind.Library ? 'lib:' + name : kind === LoadKind.AutomaticTypes ? 'types:' : name;
-    if (this.seen.has(key)) return;
+    if (this.seen.has(key)) return 0;
     this.seen.add(key);
-    if (this.skip !== undefined && this.skip(kind, name)) return;
+    if (this.skip !== undefined && this.skip(kind, name)) return 0;
     if (kind === LoadKind.Root) size = fileSize(name);
     const jobs =
       kind === LoadKind.Library
@@ -267,6 +267,7 @@ export class ParseQueue {
           ? this.large
           : this.others;
     jobs.push(kind, name, depth, size);
+    return size;
   }
 
   /** Files queued so far. */
@@ -345,6 +346,12 @@ const maxQueuedWhileMatching = 12;
  */
 const maxQueuedAhead = 48;
 
+/**
+ * Root files from which parse threads start: below this, a program parses and binds on the main
+ * thread, which costs less for a small program and lets its libraries be loaded lazily.
+ */
+const spawnOnRoots = 4;
+
 /** Libraries that take a parse thread 50 ms or more: nothing is queued behind them. */
 export const largeLibraries = new Set(['lib.dom.d.ts', 'lib.webworker.d.ts']);
 
@@ -370,6 +377,11 @@ export class ParseSession {
   private busy = 0;
   private chunks = 0;
   private finished = false;
+  /** Whether the parse threads were started; a small program's are started only if it grows past them. */
+  private startedThreads = false;
+  private hinted = 0;
+  private readonly configFileName: string;
+  private readonly counter: SharedArrayBuffer;
   /** Until `start`: root files are still being matched, and more may come. */
   private matching = true;
   private done: (() => void) | undefined = undefined;
@@ -393,7 +405,7 @@ export class ParseSession {
     hasRootFiles: boolean,
     skip?: (kind: LoadKind, name: string) => boolean,
   ) {
-    mark(`parse start, ${count} threads`);
+    this.configFileName = configFileName;
     // Prepared files are published (immutable): this thread keeps lazily parsed JSDoc, and the text
     // caches of declaration files, in tables.
     useLazyJSDocTable();
@@ -425,12 +437,37 @@ export class ParseSession {
     }
 
     const counter = new SharedArrayBuffer(8);
+    this.counter = counter;
     const ids = new Int32Array(counter);
     ids[0] = lastNodeIdValue();
     ids[1] = lastSymbolIdValue();
     shareNodeIds(new Int32Array(counter, 0, 1));
     shareSymbolIds(new Int32Array(counter, 4, 1));
+  }
 
+  /** Whether parse threads have started. A program whose root files stay few parses on this thread instead. */
+  get spawned(): boolean {
+    return this.startedThreads;
+  }
+
+  /** Starts the parse threads for a program that will need them even with few root files. */
+  startThreads(): void {
+    this.spawnThreads();
+  }
+
+  /**
+   * Starts the parse threads, once the program is known to have enough root files (or one large
+   * enough) for them to pay: a program of a few small root files parses and binds on this thread,
+   * and its libraries can then be loaded lazily (file-loader.ts).
+   */
+  private spawnThreads(): void {
+    if (this.startedThreads) return;
+    this.startedThreads = true;
+    mark(`parse start, ${this.count} threads`);
+    const counter = this.counter;
+    const count = this.count;
+    const configFileName = this.configFileName;
+    const queue = this.queue;
     for (let i = 0; i < count; i++) {
       const worker = parallelParse.spawn!(configFileName, counter, i);
       this.workers.push(worker);
@@ -461,16 +498,22 @@ export class ParseSession {
 
   /** A root file the config's `include` patterns matched, while they are still being matched. */
   hint(fileName: string): void {
-    this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(fileName, this.currentDirectory), 0);
+    const size = this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(fileName, this.currentDirectory), 0);
+    this.hinted++;
+    if (!this.startedThreads && (this.hinted >= spawnOnRoots || size >= largeFile)) this.spawnThreads();
     this.dispatch();
   }
 
   /** Queues the program's root files, and calls `done` once every prepared file is available. */
   start(rootNames: readonly string[], done: () => void): void {
+    let large = false;
     for (const name of rootNames)
-      this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(name, this.currentDirectory), 0);
+      if (this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(name, this.currentDirectory), 0) >= largeFile)
+        large = true;
     this.matching = false;
     this.done = done;
+    if (!this.startedThreads && (rootNames.length >= spawnOnRoots || large)) this.spawnThreads();
+    else if (!this.startedThreads) mark('parse start, serial');
     if (this.trace && this.chunks > 0)
       process.stderr.write(`parsers: ${this.chunks} chunks out while the config was read\n`);
     mark(`root files queued, ${this.chunks} chunks out`);
@@ -540,6 +583,7 @@ export class ParseSession {
    * with chunks queued doesn't wait for the main thread to hand it the next one.
    */
   private queueOnThreads(max: number): void {
+    if (!this.startedThreads) return;
     for (;;) {
       let target = -1;
       for (let i = 0; i < this.count; i++) {

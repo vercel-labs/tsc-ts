@@ -68,6 +68,20 @@ const projects = [
   ['merged lib class', 'declare global { interface Date { getTime(): string; } }\nexport {};\n'],
   ['clean augmentation', 'declare global { interface Array<T> { last(): T | undefined; } }\nexport {};\n'],
   ['no augmentation', 'export const a: number = 1;\n'],
+  ['clean script', 'const n: number = "s";\n'],
+  ['dom global', 'export const el = document.createElement("div");\nexport const id = el.id;\n'],
+  [
+    'global augmentation nested in an ambient module',
+    { 'a.d.ts': 'declare module "x" { global { interface Array<T, U> { extra: U } } }\n' },
+    { files: ['a.d.ts'] },
+  ],
+  ['import.meta members from the default libraries', 'export const u = import.meta.url;\n', { module: 'ESNext' }],
+  [
+    'import.meta with comments between the tokens',
+    'export const u = import /* c */ . /* c */ meta.url;\n',
+    { module: 'ESNext' },
+  ],
+  ['import.meta after a line break', 'export const u = import\n.meta.url;\n', { module: 'ESNext' }],
   [
     'features of newer libraries',
     'export const m = new Map<string, number>();\nexport const a = [1].at(0);\n' +

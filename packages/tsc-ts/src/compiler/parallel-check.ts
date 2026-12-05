@@ -29,6 +29,7 @@
  * checker thread builds its own copy of the program from the command line instead, and the main
  * thread revives the diagnostics it receives against its own files.
  */
+import { lazyLibrariesAllowed } from './lazy-libraries.js';
 import { mark, markAt, timeline } from './timeline.js';
 import type { Worker } from 'node:worker_threads';
 import { publish, sharesPublishedGraphs } from '@scriptc/threads';
@@ -564,13 +565,19 @@ const littleText = 20_000;
 
 /**
  * Whether `program` has less than `littleText` characters to check, not counting the declaration
- * files `skipLibCheck` skips.
+ * files `skipLibCheck` skips or the libraries that ship with the compiler (not checked).
  */
 function checksLittle(program: Program): boolean {
   const options = program.options;
   let text = 0;
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile && options.skipLibCheck === true) continue;
+    if (
+      lazyLibrariesAllowed() &&
+      program.isShippedDefaultLibrary(file.path) &&
+      !program.checksShippedDefaultLibraries()
+    )
+      continue;
     text += file.end;
     if (text >= littleText) return false;
   }

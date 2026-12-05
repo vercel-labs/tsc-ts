@@ -8323,6 +8323,8 @@ export class SourceFile extends Node {
    */
   jsDocs: Map<number, Node[]> | undefined;
   private diagnosticFileCache: DiagnosticFile | undefined;
+  /** Whether a shipped library loaded without parsing (file-loader.ts): a global script with its own declarations. */
+  isLazyDefaultLibrary: boolean;
 
   // Set by the binder.
   symbol: Symbol | undefined;
@@ -8389,6 +8391,7 @@ export class SourceFile extends Node {
     this.hasLazyJSDoc = false;
     this.jsDocs = undefined;
     this.diagnosticFileCache = undefined;
+    this.isLazyDefaultLibrary = false;
     this.symbol = undefined;
     this.locals = undefined;
     this.nextContainer = undefined;
