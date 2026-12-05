@@ -74,8 +74,10 @@ import {
   shareStatSaved,
   shareStatTranslation,
   shareStatTranslated,
+  resolveLibrarySlice,
   stringLogSize,
   usedStride,
+  waitForLibrarySlices,
   type ThreadSharingData,
 } from './shared-results.js';
 import {
@@ -732,6 +734,33 @@ export function checkOrder(checked: CheckedProgram): number[] {
   return costOrder(checked).order;
 }
 
+/** The files to check, in program order: what a static schedule spreads over the checkers. */
+export function checkedFiles(checked: CheckedProgram): number[] {
+  const files = checked.program.getSourceFiles();
+  const only = checked.checkOnly;
+  const order: number[] = [];
+  for (let i = 0; i < files.length; i++)
+    if (!checked.skipTypeChecking(files[i]!) && (only === undefined || only.has(files[i]!))) order.push(i);
+  return order;
+}
+
+/**
+ * What the signals rules read of a program's files (`checkSignals`): the files to check, the
+ * unchecked modules each imports, and the program files each imports. It leaves out the estimated
+ * cost of each file and the library costs, which only the schedule that balances emitting reads;
+ * those walk every unchecked module a file's imports reach.
+ */
+class CheckStructure {
+  constructor(
+    /** The files to check (indices into the program files), in program order. */
+    readonly order: number[],
+    /** The libraries (indices) each file of `order` imports, by index. */
+    readonly libraries: number[][],
+    /** The program files (indices) each file imports (`ProcessedFiles.addedFiles`), by index. */
+    readonly imports: readonly (readonly number[])[],
+  ) {}
+}
+
 /** The estimated costs of checking a program's files (`checkOrder`). */
 class CheckCosts {
   constructor(
@@ -748,13 +777,30 @@ class CheckCosts {
   ) {}
 }
 
+/** What each file of `order` imports, without the estimated costs (`CheckStructure`). */
+function checkStructure(checked: CheckedProgram, order: number[] = checkedFiles(checked)): CheckStructure {
+  const program = checked.program;
+  const files = program.getSourceFiles();
+  const checkedFile: boolean[] = [];
+  for (let i = 0; i < files.length; i++) checkedFile.push(false);
+  for (const i of order) checkedFile[i] = true;
+  // Libraries: unchecked modules that are not default libraries (globals every checker has).
+  const isLibrary = (i: number): boolean =>
+    !checkedFile[i]! && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!);
+  const edges = program.addedFiles();
+  const libraries: number[][] = [];
+  for (let i = 0; i < files.length; i++) libraries.push([]);
+  for (const i of order) {
+    const own = libraries[i]!;
+    for (const k of edges[i]!) if (isLibrary(k) && own.indexOf(k) < 0) own.push(k);
+  }
+  return new CheckStructure(order, libraries, edges);
+}
+
 function costOrder(checked: CheckedProgram): CheckCosts {
-  const files = checked.program.getSourceFiles();
-  const only = checked.checkOnly;
-  const order: number[] = [];
-  for (let i = 0; i < files.length; i++)
-    if (!checked.skipTypeChecking(files[i]!) && (only === undefined || only.has(files[i]!))) order.push(i);
-  const costs = checkCosts(checked, order);
+  const structure = checkStructure(checked);
+  const order = structure.order;
+  const costs = checkCosts(checked, structure);
   const cost = costs.cost;
   order.sort((a, b) => cost[b]! - cost[a]! || a - b);
   return costs;
@@ -775,16 +821,16 @@ const libraryCostShare = 0.25;
  */
 const libraryFirstUseShare = 1;
 
-/** The estimated cost of checking each file of `order` (indices into the program files). */
-function checkCosts(checked: CheckedProgram, order: number[]): CheckCosts {
+/** The estimated cost of checking each file of `structure.order` (indices into the program files). */
+function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCosts {
   const program = checked.program;
   const files = program.getSourceFiles();
+  const order = structure.order;
+  const librariesOf = structure.libraries;
   const cost: number[] = [];
-  const librariesOf: number[][] = [];
   const libraryCost: number[] = [];
   for (let i = 0; i < files.length; i++) {
     cost.push(0);
-    librariesOf.push([]);
     libraryCost.push(0);
   }
   const length = textLengths(program);
@@ -796,14 +842,9 @@ function checkCosts(checked: CheckedProgram, order: number[]): CheckCosts {
   const isLibrary = (i: number): boolean =>
     !checkedFile[i]! && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!);
   // The files each file imports: those it added to the program (`ProcessedFiles.addedFiles`).
-  const edges = program.addedFiles();
+  const edges = structure.imports;
   const importers = new Map<number, number>();
-  for (const i of order) {
-    const libraries: number[] = [];
-    for (const k of edges[i]!) if (isLibrary(k) && libraries.indexOf(k) < 0) libraries.push(k);
-    librariesOf[i] = libraries;
-    for (const k of libraries) importers.set(k, (importers.get(k) ?? 0) + 1);
-  }
+  for (const i of order) for (const k of librariesOf[i]!) importers.set(k, (importers.get(k) ?? 0) + 1);
   // The text length of the libraries each library reaches (itself included).
   const reach = new Map<number, number>();
   const reachOf = (root: number): number => {
@@ -1620,12 +1661,16 @@ export function planSchedule(
  * what its checker checked before it; the association and the order here depend only on the program,
  * so every run reports the same diagnostics.
  */
-export function planStaticSchedule(checked: CheckedProgram, count: number, costs = costOrder(checked)): CheckPlan {
+export function planStaticSchedule(
+  checked: CheckedProgram,
+  count: number,
+  checkedOrder: readonly number[] = checkedFiles(checked),
+): CheckPlan {
   const files = checked.program.getSourceFiles();
   const association = checkerAssociation(checked.program, count);
   const checkedFile: boolean[] = [];
   for (let i = 0; i < files.length; i++) checkedFile.push(false);
-  for (const i of costs.order) checkedFile[i] = true;
+  for (const i of checkedOrder) checkedFile[i] = true;
   const members: number[][] = [];
   for (let c = 0; c < association.count; c++) members.push([]);
   for (let i = 0; i < files.length; i++) if (checkedFile[i]!) members[association.checkers[i]!]!.push(i);
@@ -1736,6 +1781,13 @@ function takeHandedOff(
   return found;
 }
 
+/**
+ * The least text of shared library roots for the pre-phase to pay (`prephase`). The roots are the modules
+ * checked files import directly, a subset of the reached library text `libraryBoundText` measures, so this
+ * floor is lower than that one.
+ */
+const prephaseLeastText = 4_500_000;
+
 /** TSC_TS_SHARE: the sharing data of each of `count` checker threads. */
 function threadSharingOf(
   count: number,
@@ -1743,6 +1795,7 @@ function threadSharingOf(
   units: readonly number[],
   files: number,
   bounded: boolean,
+  libraryRoots: readonly number[] = [],
 ): ThreadSharingData[] {
   const takers = new SharedArrayBuffer(4 * files);
   const forbidden = new SharedArrayBuffer(4 * files * forbiddenWords(count));
@@ -1774,6 +1827,13 @@ function threadSharingOf(
   // main thread reads at its window, a row per checker.
   const control = new SharedArrayBuffer(4);
   const stats = new SharedArrayBuffer(8 * shareStatColumns * count);
+  // TSC_TS_PREPHASE: one word, the checkers that finished their library slice (`waitForLibrarySlices`), and
+  // the roots to resolve: their count, then each root's file index.
+  const prephaseBarrier = new SharedArrayBuffer(4);
+  const prephaseRoots = new SharedArrayBuffer(4 * (1 + libraryRoots.length));
+  const roots = new Int32Array(prephaseRoots);
+  roots[0] = libraryRoots.length;
+  for (let i = 0; i < libraryRoots.length; i++) roots[1 + i] = libraryRoots[i]!;
   const data: ThreadSharingData[] = [];
   for (let i = 0; i < count; i++)
     data.push({
@@ -1784,6 +1844,8 @@ function threadSharingOf(
       forbidden,
       wanted,
       handoff,
+      prephaseBarrier,
+      prephaseRoots,
       typeTable,
       returnTable,
       nodeIds: lastNodeIdValue(),
@@ -1796,6 +1858,44 @@ function threadSharingOf(
       stats,
     });
   return data;
+}
+
+/**
+ * TSC_TS_PREPHASE: the unchecked declaration files that checked files of at least two checkers import, costliest
+ * first (`end`): what the pre-phase resolves. A library only one checker reaches is resolved once at checking time
+ * anyway, so resolving it ahead saves nothing.
+ */
+function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: number): number[] {
+  const program = checked.program;
+  const files = program.getSourceFiles();
+  const n = files.length;
+  // Unchecked external declaration modules are the candidates; one pass over the files, then one over imports.
+  const checkedFile = new Uint8Array(n);
+  for (const i of plan.order) if (i >= 0) checkedFile[i] = 1;
+  const candidate = new Uint8Array(n);
+  for (let i = 0; i < n; i++)
+    if (checkedFile[i] === 0 && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!))
+      candidate[i] = 1;
+  const edges = program.addedFiles();
+  const masks = new Int32Array(n);
+  const touched: number[] = [];
+  const ranges = plan.ranges;
+  for (let c = 0; c < count; c++) {
+    const bit = 1 << c;
+    for (let p = ranges[2 * c] ?? 0; p < (ranges[2 * c + 1] ?? 0); p++) {
+      const i = plan.order[p]!;
+      if (i < 0) continue;
+      for (const k of edges[i]!) {
+        if (candidate[k] === 0) continue;
+        if (masks[k] === 0) touched.push(k);
+        masks[k]! |= bit;
+      }
+    }
+  }
+  const roots: number[] = [];
+  for (const k of touched) if ((masks[k]! & (masks[k]! - 1)) !== 0) roots.push(k); // at least two checkers
+  roots.sort((a, b) => files[b]!.end - files[a]!.end || a - b);
+  return roots;
 }
 
 /**
@@ -1865,6 +1965,15 @@ export function checkFromQueue(
   let more = false;
   let left: number[] = [];
   for (const k of reserved) reservedBy(index).push(k);
+  // TSC_TS_PREPHASE: resolve this thread's slice of the unchecked declaration files, then wait for the
+  // others (`ThreadSharing.prephase` is set only where the pre-phase armed).
+  if (sharing !== undefined && checking) {
+    const threadSharing = checked.checker.threadSharing;
+    if (threadSharing !== undefined && threadSharing.prephase) {
+      resolveLibrarySlice(checked.checker);
+      waitForLibrarySlices(checked.checker);
+    }
+  }
   for (;;) {
     // At its file limit the thread ends; a new one continues its schedule index, and the rest of the
     // group it took, which no other checker takes.
@@ -2171,7 +2280,7 @@ export function signalsNeeded(config: RunConfig, count: number): boolean {
 function checkSignals(
   checked: CheckedProgram,
   plan: CheckPlan,
-  costs: CheckCosts,
+  structureOf: () => CheckStructure,
   count: number,
   config: RunConfig | undefined = undefined,
 ): CheckSignals {
@@ -2186,6 +2295,8 @@ function checkSignals(
       : signalsNeeded(config, count);
   const wanted = deciding || (config !== undefined && (config.records || config.measure));
   if (!wanted || ranges === 0) return signals;
+  // The libraries each range's files import and what they reach; computed only where a rule reads them.
+  const structure = structureOf();
   const files = program.getSourceFiles();
   const length = textLengths(program);
   const isChecked: boolean[] = [];
@@ -2196,7 +2307,7 @@ function checkSignals(
     if (files[i]!.isDeclarationFile) declarationFiles++;
     if (files[i]!.path.indexOf('/node_modules/') >= 0) nodeModulesFiles++;
   }
-  for (const i of costs.order) isChecked[i] = true;
+  for (const i of structure.order) isChecked[i] = true;
   let library = 0;
   let own = 0;
   // The libraries every range reaches together, each counted once (`CheckSignals.redundancy`).
@@ -2209,7 +2320,7 @@ function checkSignals(
     for (let p = plan.ranges[2 * r]!; p < plan.ranges[2 * r + 1]!; p++) {
       const i = plan.order[p]!;
       own += length[i]!;
-      for (const k of costs.libraries[i]!)
+      for (const k of structure.libraries[i]!)
         if (!reached.has(k)) {
           reached.add(k);
           stack.push(k);
@@ -2222,7 +2333,7 @@ function checkSignals(
         union.add(k);
         unionChars += length[k]!;
       }
-      for (const t of costs.imports[k] ?? [])
+      for (const t of structure.imports[k] ?? [])
         if (
           !reached.has(t) &&
           !isChecked[t]! &&
@@ -2314,14 +2425,20 @@ export function startParallelCheck(
       );
   }
   const orderStart = performance.now();
-  const costs = costOrder(checked);
+  // A static schedule needs only the set of checked files; the estimated costs of the files (and the
+  // library costs the signals rules read) are computed only for the emit schedule or where a rule reads them.
+  const checkedOrder = checkedFiles(checked);
+  let structure: CheckStructure | undefined = undefined;
+  const structureOf = (): CheckStructure => (structure ??= checkStructure(checked, checkedOrder));
+  let costs: CheckCosts | undefined = undefined;
+  const costOf = (): CheckCosts => (costs ??= costOrder(checked));
   // Checking fixes each file's checker before the checkers start, so that its diagnostics do not
   // depend on the order the checkers finish in; emitting alone does not report diagnostics, so it
   // keeps the schedule that balances the checkers' work.
   const planFor = (checkers: number): CheckPlan =>
-    checking ? planStaticSchedule(checked, checkers, costs) : planSchedule(checked, checkers, costs, false);
+    checking ? planStaticSchedule(checked, checkers, checkedOrder) : planSchedule(checked, checkers, costOf(), false);
   let plan = planFor(count);
-  const signals = checkSignals(checked, plan, costs, count, config);
+  const signals = checkSignals(checked, plan, structureOf, count, config);
   if (config !== undefined) config.signals = signals;
   const fewer =
     config === undefined
@@ -2342,7 +2459,7 @@ export function startParallelCheck(
       const wanted = count;
       count = admitted;
       plan = planFor(count);
-      const admittedSignals = checkSignals(checked, plan, costs, count, config);
+      const admittedSignals = checkSignals(checked, plan, structureOf, count, config);
       if (config !== undefined) {
         config.checkers = count;
         config.signals = admittedSignals;
@@ -2492,19 +2609,35 @@ export function startParallelCheck(
   // file's checker does not share, unless the run pins sharing on, which is the caller's decision.
   const pinnedSharing =
     config === undefined ? shareThreads === true : config.share && config.shareSource === Source.Pinned;
+  // TSC_TS_PREPHASE: the checker threads resolve the library roots more than one checker reaches
+  // (`prephaseRootFiles`) in deterministic slices before checking, when those roots are large enough
+  // that repeating their resolution in every checker costs more than resolving them once up front.
+  // On by default; `TSC_TS_PREPHASE=0` turns it off, and the gate below decides per program.
+  const prephaseEnabled = process.env.TSC_TS_PREPHASE !== '0' && checking && staticOrder && count > 1;
+  // The roots cannot total more than the program's declaration text, so a smaller total skips the scan.
+  let declarationChars = 0;
+  if (prephaseEnabled) for (const file of files) if (file.isDeclarationFile) declarationChars += file.end;
+  const libraryRoots =
+    prephaseEnabled && declarationChars >= prephaseLeastText ? prephaseRootFiles(checked, plan, count) : [];
+  let rootChars = 0;
+  for (const i of libraryRoots) rootChars += files[i]!.end;
+  const prephase = prephaseEnabled && rootChars >= prephaseLeastText;
+  if (trace && prephaseEnabled)
+    process.stderr.write(
+      `prephase: ${prephase ? 'runs' : 'skipped'}, ${libraryRoots.length} library roots, ${Math.round(rootChars / 1000)}K chars\n`,
+    );
   const sharing =
-    sharesResults &&
-    (!staticOrder || pinnedSharing) &&
+    (prephase || (sharesResults && (!staticOrder || pinnedSharing))) &&
     shared &&
     !mainChecks &&
     count > 1 &&
     count <= maxSharingCheckers
-      ? threadSharingOf(count, order, units, files.length, config !== undefined && config.bounded)
+      ? threadSharingOf(count, order, units, files.length, config !== undefined && config.bounded, libraryRoots)
       : undefined;
-  if (sharing !== undefined) {
+  if (sharing !== undefined && !prephase) {
     // The main thread is idle while the checkers run, so a timer reads their counters at the window and
     // stops what does not pay (control 1 or 2); every checker computes what it does not take, so the
-    // diagnostics stay the same.
+    // diagnostics stay the same. A pre-phase run keeps translating for the whole check.
     const control = new Int32Array(sharing[0]!.control);
     const stats = new Float64Array(sharing[0]!.stats);
     const stop = shareStop;

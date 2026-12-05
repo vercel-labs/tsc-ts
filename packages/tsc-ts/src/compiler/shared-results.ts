@@ -70,10 +70,10 @@ import { instantiateTypeWithAlias } from './instantiation.js';
 import { resolvedReturnTypeOf, sideOf } from './side-state.js';
 import { CheckFlags, getDeclarations, getSymbolId, setDeclarations, type Symbol, SymbolFlags } from './symbol.js';
 import { keepPropertiesOnly, scannedLiteralPropertiesLimit } from './checker-members.js';
-import { findResolutionCycleStartIndex, TypeSystemPropertyName } from './checker-symbols.js';
+import { findResolutionCycleStartIndex, getExportsOfModule, TypeSystemPropertyName } from './checker-symbols.js';
 import { typeToString } from './type-printer.js';
 import { getTypeOfSymbol } from './checker-symbol-types.js';
-import { getReturnTypeOfSignature } from './checker-signatures.js';
+import { getReturnTypeOfSignature, getSignaturesOfSymbol } from './checker-signatures.js';
 import { LinkTable } from './link-tables.js';
 
 // Functions, classes, enums and modules have anonymous types that are cheap to create; their members are not. (A
@@ -1530,6 +1530,16 @@ export interface ThreadSharingData {
    * positions on, then the positions.
    */
   readonly handoff: SharedArrayBuffer;
+  /**
+   * TSC_TS_PREPHASE: the barrier of the library pre-phase, one word: the checkers that finished their slice
+   * (`resolveLibrarySlice`).
+   */
+  readonly prephaseBarrier: SharedArrayBuffer;
+  /**
+   * TSC_TS_PREPHASE: the library roots the pre-phase resolves, costliest first — an int per entry: the count,
+   * then the file index of each root.
+   */
+  readonly prephaseRoots: SharedArrayBuffer;
   readonly typeTable: SharedArrayBuffer;
   readonly returnTable: SharedArrayBuffer;
   /** The ids above which nodes and symbols are a thread's own. */
@@ -1956,6 +1966,17 @@ export class ThreadSharing {
   readonly forbidden: Int32Array;
   /** The checkers that missed on a key in each file (`ThreadSharingData.wanted`). */
   readonly wanted: Int32Array;
+  /**
+   * TSC_TS_PREPHASE: this thread resolves its slice of the program's unchecked declaration files before checking
+   * (`resolveLibrarySlice`), and the barrier every thread waits at when its slice is done. Armed only where the
+   * pre-phase pass found roots large enough to be worth it; `TSC_TS_PREPHASE=0` turns it off.
+   */
+  get prephase(): boolean {
+    return process.env.TSC_TS_PREPHASE !== '0' && this.prephaseRoots[0]! > 0;
+  }
+  inPrephase = false;
+  readonly prephaseBarrier: Int32Array;
+  readonly prephaseRoots: Int32Array;
   /** The files this checker noted a miss on, so that each is marked in `wanted` once. */
   private readonly wantedFiles = new IdBits();
   /** The stop switch of every checker (`ThreadSharingData.control`). */
@@ -2165,6 +2186,8 @@ export class ThreadSharing {
     this.forbidden = new Int32Array(data.forbidden);
     this.wanted = new Int32Array(data.wanted);
     this.control = new Int32Array(data.control);
+    this.prephaseBarrier = new Int32Array(data.prephaseBarrier);
+    this.prephaseRoots = new Int32Array(data.prephaseRoots);
     this.stats = new Float64Array(data.stats);
     this.row = data.index * shareStatColumns;
     this.types = new ResultTable(data.typeTable);
@@ -2522,6 +2545,27 @@ function computeAndPost(
     sharing.notShareableMs += ms;
     return t;
   }
+  // TSC_TS_PREPHASE: the pre-phase posts every shareable result its slice computes. The checkers that need one
+  // have not run yet, so there is nothing to demand it and no window to stop at.
+  if (sharing.inPrephase) {
+    if (sharing.exporting) {
+      sharing.nested++;
+      return t;
+    }
+    const prephaseSlot = table.slot(key);
+    if (prephaseSlot < 0 || table.state(prephaseSlot) !== 0) return t;
+    const prephaseStart = performance.now();
+    const prephaseState = sharing.post(t, files.get(key) ?? [], ms);
+    if (prephaseState === budgetFailure) sharing.overBudget++;
+    else if (typeof prephaseState === 'string') {
+      sharing.exportFailed++;
+      sharing.exportFailures.set(prephaseState, (sharing.exportFailures.get(prephaseState) ?? 0) + ms);
+    } else if (prephaseState === -1) sharing.storeFailed++;
+    else table.publish(prephaseSlot, prephaseState);
+    sharing.exportMs += performance.now() - prephaseStart;
+    sharing.writeStats();
+    return t;
+  }
   let diagnosticFiles: readonly number[] | undefined;
   if (sharing.bounded) {
     // The main thread stopped sharing at its window (control 1 or 2): this result is the checker's own,
@@ -2734,6 +2778,66 @@ function threadReturnTypeWorker(c: Checker, sig: Signature): Type {
     if (sharing.depth === 1) sharing.kind = 0;
   }
   return computeAndPost(sharing, table, sharing.returnFiles, key, undefined, sig, file);
+}
+
+// ---- TSC_TS_PREPHASE: a deterministic library pre-phase
+//
+// Each checker thread resolves a fixed slice of the program's unchecked declaration files before it checks any file:
+// the value types of their exported variables and properties and the return types of their declared signatures, the
+// same results TSC_TS_SHARE shares, but posted unconditionally (nothing is demanded yet) and before checking starts.
+// The slices and the order within a file depend only on the program and the checker count, and every thread waits at a
+// barrier until all slices are done, so every run reaches checking with the same results posted.
+
+/**
+ * Resolves this checker's slice of the program's library roots, posting the shareable results. The roots are the
+ * unchecked declaration files that checked files of at least two checkers import, costliest first; a root only one
+ * checker reaches is resolved once at checking time anyway.
+ */
+export function resolveLibrarySlice(c: Checker): void {
+  const sharing = c.threadSharing;
+  if (sharing === undefined || !sharing.prephase) return;
+  const roots = sharing.prephaseRoots;
+  const count = sharing.data.count;
+  const index = sharing.data.index;
+  const files = c.files;
+  const n = roots[0]!;
+  sharing.inPrephase = true;
+  try {
+    // Round-robin over the roots in cost order, so every thread gets a similar mix of large and small roots.
+    for (let r = index; r < n; r += count) {
+      const file = files[roots[1 + r]!]!;
+      if (!file.isDeclarationFile) continue;
+      const moduleSymbol = file.symbol;
+      if (moduleSymbol === undefined) continue;
+      for (const symbol of getExportsOfModule(c, moduleSymbol).values()) {
+        if (isSharedValueSymbol(symbol)) {
+          getTypeOfSymbol(c, symbol);
+          continue;
+        }
+        for (const sig of getSignaturesOfSymbol(c, symbol))
+          if (sig.declaration !== undefined && isSharedReturnSignature(c, sig)) getReturnTypeOfSignature(c, sig);
+      }
+    }
+  } finally {
+    sharing.inPrephase = false;
+  }
+}
+
+/** Waits until every checker thread has resolved its slice, or a thread failed to (a bounded wait). */
+export function waitForLibrarySlices(c: Checker): void {
+  const sharing = c.threadSharing;
+  if (sharing === undefined || !sharing.prephase) return;
+  const barrier = sharing.prephaseBarrier;
+  Atomics.add(barrier, 0, 1);
+  Atomics.notify(barrier, 0);
+  const want = sharing.data.count;
+  const start = performance.now();
+  for (;;) {
+    const done = Atomics.load(barrier, 0);
+    if (done >= want) return;
+    if (performance.now() - start > 5000) return;
+    Atomics.wait(barrier, 0, done, 100);
+  }
 }
 
 // ---- Records in a checker's store
