@@ -1860,6 +1860,11 @@ function threadSharingOf(
   return data;
 }
 
+/** TSC_TS_PREPHASE: the roots the checkers resolve before checking: none unless the main thread armed the pass. */
+export function prephaseRootsFor(armed: boolean, roots: readonly number[]): readonly number[] {
+  return armed ? roots : [];
+}
+
 /**
  * TSC_TS_PREPHASE: the unchecked declaration files that checked files of at least two checkers import, costliest
  * first (`end`): what the pre-phase resolves. A library only one checker reaches is resolved once at checking time
@@ -1876,26 +1881,42 @@ function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: numb
   for (let i = 0; i < n; i++)
     if (checkedFile[i] === 0 && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!))
       candidate[i] = 1;
-  const edges = program.addedFiles();
-  const masks = new Int32Array(n);
+  const roots = prephaseSharedRoots(plan.order, plan.ranges, count, program.addedFiles(), candidate);
+  roots.sort((a, b) => files[b]!.end - files[a]!.end || a - b);
+  return roots;
+}
+
+/**
+ * TSC_TS_PREPHASE: the candidates that checked files of at least two checkers import, from each checker's range of
+ * `order` (`ranges`, two entries per checker) and the files each checked file adds (`edges`). The first two checkers
+ * that import a candidate are kept per candidate: a bit mask would fold checkers `c` and `c + 32` into one bit, and
+ * the count may pass 32 (`maxSharingCheckers` is 1023).
+ */
+export function prephaseSharedRoots(
+  order: readonly number[],
+  ranges: readonly number[],
+  count: number,
+  edges: readonly (readonly number[])[],
+  candidate: Uint8Array,
+): number[] {
+  const n = candidate.length;
+  const first = new Int32Array(n).fill(-1);
+  const second = new Int32Array(n).fill(-1);
   const touched: number[] = [];
-  const ranges = plan.ranges;
   for (let c = 0; c < count; c++) {
-    const bit = 1 << c;
     for (let p = ranges[2 * c] ?? 0; p < (ranges[2 * c + 1] ?? 0); p++) {
-      const i = plan.order[p]!;
+      const i = order[p]!;
       if (i < 0) continue;
       for (const k of edges[i]!) {
         if (candidate[k] === 0) continue;
-        if (masks[k] === 0) touched.push(k);
-        masks[k]! |= bit;
+        if (first[k] === -1) {
+          first[k] = c;
+          touched.push(k);
+        } else if (second[k] === -1 && first[k] !== c) second[k] = c;
       }
     }
   }
-  const roots: number[] = [];
-  for (const k of touched) if ((masks[k]! & (masks[k]! - 1)) !== 0) roots.push(k); // at least two checkers
-  roots.sort((a, b) => files[b]!.end - files[a]!.end || a - b);
-  return roots;
+  return touched.filter((k) => second[k] !== -1);
 }
 
 /**
@@ -1970,6 +1991,10 @@ export function checkFromQueue(
   if (sharing !== undefined && checking) {
     const threadSharing = checked.checker.threadSharing;
     if (threadSharing !== undefined && threadSharing.prephase) {
+      if (process.env.TSC_TS_CHECKERS_TRACE !== undefined)
+        process.stderr.write(
+          `prephase: thread ${threadSharing.data.index} resolves ${threadSharing.prephaseRoots[0]} roots\n`,
+        );
       resolveLibrarySlice(checked.checker);
       waitForLibrarySlices(checked.checker);
     }
@@ -2632,7 +2657,14 @@ export function startParallelCheck(
     !mainChecks &&
     count > 1 &&
     count <= maxSharingCheckers
-      ? threadSharingOf(count, order, units, files.length, config !== undefined && config.bounded, libraryRoots)
+      ? threadSharingOf(
+          count,
+          order,
+          units,
+          files.length,
+          config !== undefined && config.bounded,
+          prephaseRootsFor(prephase, libraryRoots),
+        )
       : undefined;
   if (sharing !== undefined && !prephase) {
     // The main thread is idle while the checkers run, so a timer reads their counters at the window and
