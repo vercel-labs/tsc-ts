@@ -1373,10 +1373,10 @@ export class Session {
     return (params.types ?? []).map((id) => q.project.propertiesOfType(q.type(id)).map((s) => q.symbolData(s)));
   }
 
-  /** getPropertyOfType for each (type, name) pair, in order; each element is
-   *,  the property or null, exactly as the single query answers it. */
+  /** getPropertyOfType for each (type, name) pair, in order; each element is the property or null,
+   * exactly as the single query answers it. */
   private propertyOfTypes(params: proto.NamedTypesParams): (proto.SymbolReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const types = params.types ?? [];
     const names = params.names ?? [];
     return types.map((id, i) => q.symbolResponse(q.project.propertyOfType(q.type(id), names[i] ?? '')));
@@ -1384,7 +1384,7 @@ export class Session {
 
   /** isTypeAssignableTo for each (source, target) pair, in order. */
   private typesAssignable(params: proto.AssignabilityPairsParams): boolean[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const sources = params.sources ?? [];
     const targets = params.targets ?? [];
     return sources.map((id, i) => q.project.isTypeAssignableTo(q.type(id), q.type(targets[i] ?? 0)));
