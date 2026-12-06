@@ -41,13 +41,13 @@
     "refresh-profile": "node scripts/refresh-profile.mjs"
   },
   "devDependencies": {
-    "@scriptc/experimental": "0.5.0",
-    "@scriptc/threads": "0.5.0",
-    "@scriptc/types": "^0.5.0",
+    "@scriptc/experimental": "0.5.1",
+    "@scriptc/threads": "0.5.1",
+    "@scriptc/types": "^0.5.1",
     "@tsc-ts/tsgo": "*"
   },
   "peerDependencies": {
-    "@scriptc/threads": "0.5.0"
+    "@scriptc/threads": "0.5.1"
   },
   "peerDependenciesMeta": {
     "@scriptc/threads": {
