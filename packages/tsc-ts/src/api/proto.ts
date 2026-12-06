@@ -218,6 +218,18 @@ export interface AssignabilityParams extends ProjectParams {
   target?: number;
 }
 
+// One property name queried on each type: `types[i]`'s property `names[i]`.
+export interface NamedTypesParams extends ProjectParams {
+  types?: number[];
+  names?: string[];
+}
+
+// Source/target type pairs for assignability: `sources[i]` against `targets[i]`.
+export interface AssignabilityPairsParams extends ProjectParams {
+  sources?: number[];
+  targets?: number[];
+}
+
 export interface ResolveNameParams extends ProjectParams {
   name?: string;
   location?: NodeHandle;

@@ -262,3 +262,75 @@ test(
     }
   },
 );
+
+test(
+  'batch property and assignability queries answer as their single methods',
+  { skip, timeout: 600_000 },
+  async () => {
+    const server = await open();
+    try {
+      const located = server.located;
+      const locations = located.map((relative) => inCopy(server, relative));
+      const seen = answer(server, await server.client.request('getTypeAtLocations', { ...server.base, locations }));
+      const types = [...new Set(seen.filter((item) => item !== null).map((item) => item.id))].slice(0, 100);
+      assert.ok(types.length > 50, `${types.length} types`);
+      const properties = answer(server, await server.client.request('getPropertiesOfTypes', { ...server.base, types }));
+
+      // One server answers both ways, so the answers' ids are the same objects:
+      // the pairs cover present and absent names.
+      const queries = [];
+      properties.forEach((list, i) => {
+        for (const property of list.slice(0, 3)) queries.push({ type: types[i], name: property.name });
+        queries.push({ type: types[i], name: 'definitely-absent-property-name' });
+      });
+      const expected = [];
+      for (const query of queries)
+        expected.push(answer(server, await server.client.request('getPropertyOfType', { ...server.base, ...query })));
+      const got = answer(
+        server,
+        await server.client.request('getPropertyOfTypes', {
+          ...server.base,
+          types: queries.map((query) => query.type),
+          names: queries.map((query) => query.name),
+        }),
+      );
+      assert.deepEqual(got, expected);
+      assert.ok(expected.some((value) => value !== null));
+      assert.deepEqual(await server.client.json('getPropertyOfTypes', { ...server.base, types: [], names: [] }), []);
+      // One pair at a time agrees with the whole list.
+      for (let i = 0; i < Math.min(queries.length, 12); i++) {
+        const single = answer(
+          server,
+          await server.client.request('getPropertyOfTypes', {
+            ...server.base,
+            types: [queries[i].type],
+            names: [queries[i].name],
+          }),
+        );
+        assert.deepEqual(single, [expected[i]]);
+      }
+
+      // Assignability over pairs of the same types.
+      const pairs = [];
+      for (let i = 0; i + 1 < Math.min(types.length, 50); i += 2) pairs.push([types[i], types[i + 1]]);
+      const assignable = [];
+      for (const [source, target] of pairs)
+        assignable.push(await server.client.json('isTypeAssignableTo', { ...server.base, source, target }));
+      assert.deepEqual(
+        await server.client.json('areTypesAssignable', {
+          ...server.base,
+          sources: pairs.map((pair) => pair[0]),
+          targets: pairs.map((pair) => pair[1]),
+        }),
+        assignable,
+      );
+      assert.ok(assignable.some((value) => value === true));
+      assert.deepEqual(
+        await server.client.json('areTypesAssignable', { ...server.base, sources: [], targets: [] }),
+        [],
+      );
+    } finally {
+      await server.client.close();
+    }
+  },
+);
