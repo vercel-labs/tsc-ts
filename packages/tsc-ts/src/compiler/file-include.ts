@@ -582,10 +582,9 @@ export class IncludeProcessor {
     const reasons = new Map<string, FileIncludeReason[]>();
     for (const [path, list] of this.fileIncludeReasons)
       reasons.set(path, list.some((reason) => reason.file === replaced) ? list.map(renew) : list);
-    return new IncludeProcessor(
-      reasons,
-      created.map((diagnostic) => diagnostic.withReason(renew)),
-    );
+    const renewed: ProcessingDiagnostic[] = [];
+    for (const diagnostic of created) renewed.push(diagnostic.withReason(renew));
+    return new IncludeProcessor(reasons, renewed);
   }
 
   /** The program is created: the processing diagnostics so far are those a copy takes. */

@@ -57,7 +57,7 @@ import {
   getBuildInfoFileName,
   getCommonSourceDirectory,
   getOutputDeclarationFileName,
-  type OutputPathsHost,
+  OutputPathsHost,
 } from './output-paths.js';
 import { parseSourceFile } from './parser.js';
 import {
@@ -218,7 +218,7 @@ export class TsConfigSourceFile {
 }
 
 /** Options, root files and references of a project, from a config file or the command line. */
-export class ParsedCommandLine implements OutputPathsHost {
+export class ParsedCommandLine {
   /** The config file name, or `''`. */
   readonly configName: string;
   /** Where `getOutputDeclarationFileName` maps sources of this project, once computed. */
@@ -337,11 +337,18 @@ export class ParsedCommandLine implements OutputPathsHost {
     if (this.sourceToReference !== undefined) return;
     const sourceToReference = new Map<string, SourceOutputAndProjectReference>();
     const outputDtsToReference = new Map<string, SourceOutputAndProjectReference>();
+    const outputPathsHost = new OutputPathsHost(
+      this.options.declarationDir === undefined && this.options.outDir === undefined
+        ? ''
+        : this.commonSourceDirectory(),
+      this.currentDirectory,
+      this.useCaseSensitiveFileNames,
+    );
     for (const fileName of this.fileNames) {
       const outputDts =
         isDeclarationFileName(fileName) || fileExtensionIs(fileName, '.json')
           ? ''
-          : getOutputDeclarationFileName(fileName, this.options, this);
+          : getOutputDeclarationFileName(fileName, this.options, outputPathsHost);
       const reference = new SourceOutputAndProjectReference(fileName, outputDts, this);
       if (outputDts !== '') {
         outputDtsToReference.set(toPath(outputDts, this.currentDirectory, this.useCaseSensitiveFileNames), reference);
@@ -426,7 +433,9 @@ export function diagnosticAtNode(
   ...args: string[]
 ): Diagnostic {
   if (file === undefined || node === undefined) return createCompilerDiagnostic(message, ...args);
-  return new Diagnostic(file.diagnosticFile(), skipTrivia(file.text, node.pos), node.end, message, args);
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) values.push(args[i]!);
+  return new Diagnostic(file.diagnosticFile(), skipTrivia(file.text, node.pos), node.end, message, values);
 }
 
 /** A diagnostic spanning `node` including its leading trivia. */
@@ -1019,7 +1028,9 @@ function setTypeAcquisitionFromJson(options: TypeAcquisition, option: OptionDecl
   setTypeAcquisitionOption(options, option.name, toOptionValue(option, value));
 }
 
-function toOptionValue(option: OptionDeclaration, value: JsonValue): OptionValue {
+// oxfmt-ignore
+function toOptionValue(option: OptionDeclaration, value: JsonValue): OptionValue { // scriptc-allow SC6107 scriptc lowers `toNumberCoerce` through its dynamic JavaScript helper
+
   if (value instanceof JsonArray) return stringItems(value) ?? null;
   if (value instanceof JsonObject) return null;
   if (typeof value === 'number' && option.kind === 'number') return Math.trunc(value);

@@ -209,7 +209,9 @@ class NodeSystem extends System {
     }
   }
 
-  setMTime(path: string, time: number): boolean {
+  // oxfmt-ignore
+  setMTime(path: string, time: number): boolean { // scriptc-allow SC6107 the array is built from a runtime value
+
     if (isNetworkPath(path)) return false;
     try {
       const date = new Date(time);

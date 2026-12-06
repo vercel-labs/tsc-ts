@@ -478,7 +478,21 @@ export function equateStringsCaseInsensitive(a: string, b: string): boolean {
 
 function compareStrings(a: string, b: string, ignoreCase: boolean): number {
   if (ignoreCase) return compareStringsCaseInsensitive(a, b);
-  return a === b ? 0 : a < b ? -1 : 1;
+  return compareStringsExact(a, b);
+}
+
+/**
+ * Compares strings by UTF-16 code unit, the order JavaScript's `<` uses, without lowering to the runtime's
+ * generic comparison helper.
+ */
+export function compareStringsExact(a: string, b: string): number {
+  const length = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < length; i++) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(i);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  return a.length - b.length;
 }
 
 function equateStrings(a: string, b: string, ignoreCase: boolean): boolean {

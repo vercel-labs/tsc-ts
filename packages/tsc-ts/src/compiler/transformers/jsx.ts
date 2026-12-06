@@ -164,7 +164,9 @@ export class JsxTransformer extends Transformer {
   private createImport(imports: RuntimeImports): Node {
     const factory = this.factory;
     const specifiers = imports.sorted();
-    const named = factory.created(new NamedImports(factory.createNodeList(specifiers)));
+    const nodes: Node[] = [];
+    for (const specifier of specifiers) nodes.push(specifier);
+    const named = factory.created(new NamedImports(factory.createNodeList(nodes)));
     for (let i = 0; i < specifiers.length; i++) specifiers[i].parent = named;
     const clause = factory.created(new ImportClause(undefined, undefined, named));
     named.parent = clause;

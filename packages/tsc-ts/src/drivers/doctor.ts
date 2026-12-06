@@ -401,21 +401,28 @@ export interface ProjectSettings {
  * emit run reads them, and a config whose `--showConfig` exceeds the pipe's default 1 MB leaves them
  * unknown rather than failing the measurement.
  */
-function projectSettings(projectArgs: readonly string[]): ProjectSettings {
+// oxfmt-ignore
+function projectSettings(projectArgs: readonly string[]): ProjectSettings { // scriptc-allow SC6107 key existence is checked on a runtime value
+
   const command = childCommand();
   const probe = spawnSync(command[0]!, [...command.slice(1), ...projectArgs, '--showConfig'], {
     encoding: 'utf8',
   });
   if (probe.status !== 0) return { declaration: false };
-  let config: { compilerOptions?: { composite?: unknown; declaration?: unknown } } = {};
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(probe.stdout ?? '');
-    if (typeof parsed === 'object' && parsed !== null) config = parsed as typeof config;
+    parsed = JSON.parse(probe.stdout ?? '');
   } catch {
     return { declaration: false };
   }
-  const options = config.compilerOptions ?? {};
-  return { declaration: options.composite === true || options.declaration === true };
+  if (typeof parsed !== 'object' || parsed === null || !('compilerOptions' in parsed)) return { declaration: false };
+  const options: unknown = parsed.compilerOptions;
+  if (typeof options !== 'object' || options === null) return { declaration: false };
+  return {
+    declaration:
+      ('composite' in options && options.composite === true) ||
+      ('declaration' in options && options.declaration === true),
+  };
 }
 
 /**
@@ -464,7 +471,9 @@ function childEnvironment(plan: DoctorPlan, reportFile: string): Record<string, 
   return env;
 }
 
-function readChildReport(file: string): ChildReport | undefined {
+// oxfmt-ignore
+function readChildReport(file: string): ChildReport | undefined { // scriptc-allow SC6107 the parsed child report JSON is adopted after its fields are checked
+
   if (!existsSync(file)) return undefined;
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));

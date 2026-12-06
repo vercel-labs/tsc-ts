@@ -4,7 +4,7 @@ import { ScriptKind, type SourceFile } from './ast.js';
 import { compareDiagnostics, equalDiagnostics, type Diagnostic } from './diagnostics.js';
 import { type CompilerOptions, JsxEmit, NewLineKind, getEmitScriptTarget, getIsolatedModules } from './options.js';
 import { LanguageVariant } from './types.js';
-import { type OutputPathsHost, getOutputPathsFor } from './output-paths.js';
+import { OutputPathsHost, getOutputPathsFor } from './output-paths.js';
 import {
   combinePaths,
   fileExtensionIs,
@@ -38,11 +38,11 @@ import { LegacyDecorators } from './transformers/legacy-decorators.js';
 import { DecoratorMetadata } from './transformers/decorator-metadata.js';
 
 /** The program as emit sees it. */
-export abstract class EmitHost implements OutputPathsHost {
+export abstract class EmitHost {
   readonly options: CompilerOptions;
   readonly currentDirectory: string;
   readonly useCaseSensitiveFileNames: boolean;
-  private readonly commonSourceDirectoryPath: string;
+  readonly commonSourceDirectoryValue: string;
   readonly resolver: EmitResolver;
   readonly formats: ModuleFormatHost;
 
@@ -59,12 +59,7 @@ export abstract class EmitHost implements OutputPathsHost {
     this.formats = formats;
     this.currentDirectory = currentDirectory;
     this.useCaseSensitiveFileNames = useCaseSensitiveFileNames;
-    this.commonSourceDirectoryPath = commonSourceDirectory;
-  }
-
-  /** With a trailing `/`. */
-  commonSourceDirectory(): string {
-    return this.commonSourceDirectoryPath;
+    this.commonSourceDirectoryValue = commonSourceDirectory;
   }
 
   /**
@@ -162,7 +157,13 @@ export function emitFiles(host: EmitHost, files: readonly SourceFile[], emitOnly
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     if (!sourceFileMayBeEmitted(file, options) || host.isSourceFileFromExternalLibrary(file)) continue;
-    const paths = getOutputPathsFor(file.fileName, file.scriptKind === ScriptKind.JSON, options, host, forced);
+    const paths = getOutputPathsFor(
+      file.fileName,
+      file.scriptKind === ScriptKind.JSON,
+      options,
+      new OutputPathsHost(host.commonSourceDirectoryValue, host.currentDirectory, host.useCaseSensitiveFileNames),
+      forced,
+    );
     // As in tsgo, a file's JavaScript and declarations share one emit context: emit flags that JavaScript
     // transforms set on the file's own nodes, such as a decorated parameter's name, also apply to its declarations.
     const context = new EmitContext();
@@ -213,7 +214,13 @@ function emitDeclarationFile(
     return false;
   }
   const options = host.options;
-  const transformer = new DeclarationTransformer(context, host, options, resolver, declarationFilePath);
+  const transformer = new DeclarationTransformer(
+    context,
+    new OutputPathsHost(host.commonSourceDirectoryValue, host.currentDirectory, host.useCaseSensitiveFileNames),
+    options,
+    resolver,
+    declarationFilePath,
+  );
   const transformed = transformer.transformSourceFile(file);
   result.declarationTransformed = true;
   const diagnostics = transformer.diagnostics;
@@ -402,7 +409,7 @@ function mapRootDirectory(host: EmitHost, mapRoot: string, file: SourceFile): st
       file.fileName,
       directory,
       host.currentDirectory,
-      host.commonSourceDirectory(),
+      host.commonSourceDirectoryValue,
       host.useCaseSensitiveFileNames,
     ),
   );
@@ -411,10 +418,10 @@ function mapRootDirectory(host: EmitHost, mapRoot: string, file: SourceFile): st
 
 function getSourceMapDirectory(host: EmitHost, jsFilePath: string, file: SourceFile): string {
   const options = host.options;
-  if (options.sourceRoot !== undefined && options.sourceRoot !== '') return host.commonSourceDirectory();
+  if (options.sourceRoot !== undefined && options.sourceRoot !== '') return host.commonSourceDirectoryValue;
   if (options.mapRoot !== undefined && options.mapRoot !== '') {
     const directory = mapRootDirectory(host, options.mapRoot, file);
-    return getRootLength(directory) === 0 ? combinePaths(host.commonSourceDirectory(), directory) : directory;
+    return getRootLength(directory) === 0 ? combinePaths(host.commonSourceDirectoryValue, directory) : directory;
   }
   return getDirectoryPath(normalizePath(jsFilePath));
 }
@@ -436,7 +443,7 @@ function getSourceMappingURL(
       return encodeURI(
         getRelativePathToDirectoryOrUrl(
           getDirectoryPath(normalizePath(jsFilePath)),
-          combinePaths(combinePaths(host.commonSourceDirectory(), directory), mapFile),
+          combinePaths(combinePaths(host.commonSourceDirectoryValue, directory), mapFile),
           host.useCaseSensitiveFileNames,
           host.currentDirectory,
         ),

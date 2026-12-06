@@ -24,6 +24,7 @@ import {
   type PluginImport,
 } from './options.js';
 import { getDirectoryPath, getNormalizedAbsolutePath, getRelativePathFromFile } from './path.js';
+import type { ProjectReference } from './tsconfig.js';
 
 /** What `--showConfig` prints besides compiler options. Config file contents are filled in by tsconfig parsing. */
 export interface ShowConfigInput {
@@ -31,7 +32,7 @@ export interface ShowConfigInput {
   readonly fileNames: readonly string[];
   readonly currentDirectory: string;
   readonly useCaseSensitiveFileNames: boolean;
-  readonly references?: readonly { readonly originalPath: string; readonly circular: boolean }[];
+  readonly references?: readonly ProjectReference[];
   readonly include?: readonly string[];
   readonly exclude?: readonly string[];
   readonly compileOnSave?: boolean;

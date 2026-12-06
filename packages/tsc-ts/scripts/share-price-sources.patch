@@ -1,7 +1,8 @@
 diff --git a/compiler/checker-type-factory.ts b/compiler/checker-type-factory.ts
+index 11ecaa2..088f535 100644
 --- a/compiler/checker-type-factory.ts
 +++ b/compiler/checker-type-factory.ts
-@@ -71,16 +71,21 @@
+@@ -71,16 +71,21 @@ import { getTypeOfSymbol } from './checker-symbol-types.js';
  import { getDeclaredTypeOfSymbol, getParentOfSymbol } from './checker-declared-types.js';
  import { isTypeRelatedTo, isTypeStrictSubtypeOf, isTypeSubtypeOf, isTypeDerivedFrom } from './relations.js';
  import {
@@ -23,7 +24,7 @@ diff --git a/compiler/checker-type-factory.ts b/compiler/checker-type-factory.ts
  
  export const enum UnionReduction {
    None = 0,
-@@ -2607,6 +2612,10 @@
+@@ -2660,6 +2665,10 @@ export function getTemplateLiteralType(c: Checker, texts: string[], types: Type[
      const key = 'templateLiteral:' + typeListKey(types) + '|' + texts.join('\u0000');
      const cached = c.cachedTypes.get(key);
      if (cached !== undefined) return cached;
@@ -34,7 +35,7 @@ diff --git a/compiler/checker-type-factory.ts b/compiler/checker-type-factory.ts
      if (!checkCrossProductUnion(c, types)) return c.errorType;
      const result = mapType(c, types[unionIndex]!, (t) => {
        const replaced = types.slice();
-@@ -2614,6 +2623,11 @@
+@@ -2667,6 +2676,11 @@ export function getTemplateLiteralType(c: Checker, texts: string[], types: Type[
        return getTemplateLiteralType(c, texts, replaced);
      });
      c.cachedTypes.set(key, result);
@@ -47,9 +48,10 @@ diff --git a/compiler/checker-type-factory.ts b/compiler/checker-type-factory.ts
    }
    if (types.includes(c.wildcardType)) return c.wildcardType;
 diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operators.ts
+index 6e6c318..6498e2d 100644
 --- a/compiler/checker-type-operators.ts
 +++ b/compiler/checker-type-operators.ts
-@@ -53,6 +53,7 @@
+@@ -53,6 +53,7 @@ import {
    type TypeMapper,
    type TypeParameter,
    type TupleType,
@@ -57,7 +59,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
    type UnionType,
    appendTypeMapping,
    prependTypeMapping,
-@@ -408,6 +409,24 @@
+@@ -408,6 +409,24 @@ function isKeyTypeIncluded(keyType: Type, include: TypeFlags): boolean {
  
  /** The keys of a mapped type, without resolving its properties. */
  export function getIndexForMappedType(c: Checker, t: MappedType, indexFlags: IndexFlags = IndexFlags.None): Type {
@@ -82,10 +84,11 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
    const typeParameter = getTypeParameterFromMappedType(c, t);
    const constraintType = getConstraintTypeFromMappedType(c, t);
    const nameType = getNameTypeFromMappedType(c, mappedTypeTarget(t));
-@@ -572,6 +591,35 @@
+@@ -571,6 +590,35 @@ export function getIndexedAccessTypeOrUndefinedEx(
+   accessFlags: AccessFlags,
    accessNode: Node | undefined,
    alias: TypeAlias | undefined,
- ): Type | undefined {
++): Type | undefined {
 +  const log = c.priceLog;
 +  if (log === undefined) return indexedAccessType(c, objectType, indexType, accessFlags, accessNode, alias);
 +  const start = performance.now();
@@ -114,11 +117,10 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
 +  accessFlags: AccessFlags,
 +  accessNode: Node | undefined,
 +  alias: TypeAlias | undefined,
-+): Type | undefined {
+ ): Type | undefined {
    if (objectType === c.wildcardType || indexType === c.wildcardType) return c.wildcardType;
    objectType = getReducedType(c, objectType);
-   // A type with only a string index signature always yields that signature's type.
-@@ -1407,8 +1455,23 @@
+@@ -1407,8 +1455,23 @@ export function applyStringMapping(symbol: Symbol, s: string): string {
  }
  
  export function getStringMappingType(c: Checker, symbol: Symbol, t: Type): Type {
@@ -144,7 +146,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
    if ((t.flags & TypeFlags.StringLiteral) !== 0)
      return getStringLiteralType(c, applyStringMapping(symbol, (t as LiteralType).stringValue));
    if ((t.flags & TypeFlags.TemplateLiteral) !== 0) {
-@@ -1905,6 +1968,30 @@
+@@ -1905,6 +1968,30 @@ function instantiateMappedTupleType(
  import { TupleElementInfo } from './checker-types.js';
  import { createDiagnosticForNode } from './checker.js';
  import { isJSLiteralType, isThisPropertyAccessInConstructor } from './checker-javascript.js';
@@ -175,7 +177,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
  
  function withFlags(info: TupleElementInfo, flags: ElementFlags): TupleElementInfo {
    return new TupleElementInfo(flags, info.labeledDeclaration);
-@@ -1978,6 +2065,112 @@
+@@ -1978,6 +2065,112 @@ function conditionalNode(root: ConditionalRoot): ConditionalTypeNode {
    return root.node as ConditionalTypeNode;
  }
  
@@ -288,7 +290,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
  export function getConditionalTypeInstantiation(
    c: Checker,
    t: ConditionalType,
-@@ -1993,6 +2186,10 @@
+@@ -1993,6 +2186,10 @@ export function getConditionalTypeInstantiation(
    const hash = typeListHash(typeArguments, alias, tag);
    let result = root.instantiations.get(hash, typeArguments, alias, tag);
    if (result === undefined) {
@@ -299,7 +301,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
      const newMapper = newTypeMapper(root.outerTypeParameters, typeArguments);
      const checkType = root.checkType;
      const distributionType = root.isDistributive ? getReducedType(c, getMappedType(checkType, newMapper)) : undefined;
-@@ -2003,10 +2200,13 @@
+@@ -2003,10 +2200,13 @@ export function getConditionalTypeInstantiation(
        (distributionType.flags & (TypeFlags.Union | TypeFlags.Never)) !== 0
      ) {
        const distributed = c.distributedConditionals;
@@ -313,7 +315,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
            const member = getConditionalType(
              c,
              root,
-@@ -2014,6 +2214,15 @@
+@@ -2014,6 +2214,15 @@ export function getConditionalTypeInstantiation(
              forConstraint,
              undefined,
            );
@@ -329,7 +331,7 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
            // Sharing results (shared-results.ts) names a distributed member by the instantiation it is part of.
            if (distributed !== undefined && (member.flags & TypeFlags.Conditional) !== 0) {
              if (!distributed.has(member))
-@@ -2026,6 +2235,15 @@
+@@ -2026,6 +2235,15 @@ export function getConditionalTypeInstantiation(
        );
      } else result = getConditionalType(c, root, newMapper, forConstraint, alias);
      root.instantiations.set(hash, typeArguments, alias, tag, result);
@@ -346,9 +348,10 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
      const results = c.conditionalResults;
      if (results !== undefined && (result.flags & TypeFlags.Conditional) !== 0 && !results.has(result))
 diff --git a/compiler/checker.ts b/compiler/checker.ts
+index 093fd54..a6cda0d 100644
 --- a/compiler/checker.ts
 +++ b/compiler/checker.ts
-@@ -139,6 +139,7 @@
+@@ -140,6 +140,7 @@ import type { ResolvedModule } from './module-resolution-types.js';
  import type { ModuleSpecifierHost } from './module-specifiers.js';
  import type { PropertyListIndex } from './checker-members.js';
  import { startThreadSharing, type ThreadSharing } from './shared-results.js';
@@ -356,7 +359,7 @@ diff --git a/compiler/checker.ts b/compiler/checker.ts
  
  /** What the checker needs from a program. */
  export abstract class CheckerHost {
-@@ -844,6 +845,11 @@
+@@ -852,6 +853,11 @@ export class Checker implements TypeChecking {
    indexedAccessKeyFlags: Map<Type, number> | undefined = undefined;
    /** Where results are shared between checker threads (shared-results.ts): the file of each diagnostic deferred. */
    deferredDiagnosticFiles: number[] | undefined = undefined;
@@ -369,9 +372,10 @@ diff --git a/compiler/checker.ts b/compiler/checker.ts
    constructor(host: CheckerHost) {
      this.host = host;
 diff --git a/compiler/instantiation.ts b/compiler/instantiation.ts
+index 1fa377f..32dc447 100644
 --- a/compiler/instantiation.ts
 +++ b/compiler/instantiation.ts
-@@ -75,6 +75,7 @@
+@@ -75,6 +75,7 @@ import {
    isGenericType,
    isNoInferType,
    getNoInferType,
@@ -379,7 +383,7 @@ diff --git a/compiler/instantiation.ts b/compiler/instantiation.ts
  } from './checker-type-operators.js';
  import { getConstraintDeclaration } from './checker-declared-types.js';
  import { isTypeAssignableTo } from './relations.js';
-@@ -89,6 +90,7 @@
+@@ -89,6 +90,7 @@ import {
    SymbolFlags,
  } from './symbol.js';
  import { symbolToString } from './type-printer.js';
@@ -387,7 +391,7 @@ diff --git a/compiler/instantiation.ts b/compiler/instantiation.ts
  
  // ---- Mappers that need the checker
  
-@@ -204,6 +206,7 @@
+@@ -204,6 +206,7 @@ export function instantiateTypeWithAlias(
    }
    if (!could && (type.alias === undefined || !aliasCouldContainTypeVariables(c, type))) return type;
    if (c.instantiationDepth === 100 || c.instantiationCount >= 5000000) {
@@ -396,9 +400,10 @@ diff --git a/compiler/instantiation.ts b/compiler/instantiation.ts
      // instantiations nest three or more times.
      const circularTypeNames = getCircularTypeNames(c);
 diff --git a/compiler/parallel-check.ts b/compiler/parallel-check.ts
+index 33a4c63..fe89f7a 100644
 --- a/compiler/parallel-check.ts
 +++ b/compiler/parallel-check.ts
-@@ -1884,6 +1884,9 @@
+@@ -2112,6 +2112,9 @@ export function checkFromQueue(
      }
    }
    mark(`checked ${done.length} files, ${unitsDone.length} ranges`);
@@ -409,6 +414,7 @@ diff --git a/compiler/parallel-check.ts b/compiler/parallel-check.ts
    // CheckedProgram.getGlobalDiagnostics deduplicates them with these.
    const globals = (onMainThread ? checked.checker.getGlobalDiagnostics() : checked.getGlobalDiagnostics()).slice();
 diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
+index 37a8b35..1e76e07 100644
 --- a/compiler/shared-results.ts
 +++ b/compiler/shared-results.ts
 @@ -7,6 +7,7 @@
@@ -419,7 +425,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  import { getSymbol, getType, type Node, NodeVisitor, type SourceFile } from './ast.js';
  import { getSourceFileOfNode } from './binder-utilities.js';
  import type { Checker } from './checker.js';
-@@ -68,7 +69,15 @@
+@@ -68,7 +69,15 @@ import { getESSymbolLikeTypeForNode, getTypeFromTypeNode } from './checker-type-
  import { SyntaxKind } from './syntax-kind.js';
  import { instantiateTypeWithAlias } from './instantiation.js';
  import { resolvedReturnTypeOf, sideOf } from './side-state.js';
@@ -436,7 +442,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  import { keepPropertiesOnly, scannedLiteralPropertiesLimit } from './checker-members.js';
  import { findResolutionCycleStartIndex, getExportsOfModule, TypeSystemPropertyName } from './checker-symbols.js';
  import { typeToString } from './type-printer.js';
-@@ -169,6 +178,35 @@
+@@ -169,6 +178,35 @@ const enum RecordHeader {
    RefEscape = 0xffff,
  }
  
@@ -472,7 +478,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  /** How a record names a symbol. */
  const enum SymbolNaming {
    None,
-@@ -2009,8 +2047,6 @@
+@@ -2035,8 +2073,6 @@ export class ThreadSharing {
  
    notShareable = 0;
    notShareableMs = 0;
@@ -481,7 +487,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
    /** TSC_TS_SHARE_VERIFY: translations checked, and those equal only as text. */
    verified = 0;
    verifiedIdentity = 0;
-@@ -2178,11 +2214,141 @@
+@@ -2208,11 +2244,141 @@ export class ThreadSharing {
        this.recordTables.push(new Int32Array(data.recordTables[k]!));
        this.stringLogs.push(new Uint16Array(data.stringLogs[k]!));
      }
@@ -591,8 +597,9 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +      );
 +    }
 +    return parts.join(' ');
-+  }
-+
+   }
+ 
+-  summary(): string {
 +  /** What translations walked and built, and the time of building each record kind. */
 +  private recordLine(): string {
 +    // A translation reads its records in place, so it pays no unpacking time and the whole interval goes to building.
@@ -619,14 +626,13 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +      );
 +    }
 +    return parts.join('; ');
-   }
- 
--  summary(): string {
++  }
++
 +  private summaryLine(): string {
      // The stores are written through a local cursor; the shared counters are only for this summary.
      const writer = this.storeExporter?.writer;
      const me = this.data.index;
-@@ -2420,12 +2586,176 @@
+@@ -2450,12 +2616,176 @@ export class ThreadSharing {
      }
    }
  
@@ -801,9 +807,9 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +  }
 +
    /** The translation of `posted` into this checker, or undefined if it can't be taken here. */
-   translatePosted(
-     producer: number,
-@@ -2462,8 +2792,42 @@
+   // oxfmt-ignore
+   translatePosted( // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+@@ -2495,8 +2825,42 @@ export class ThreadSharing {
      this.writeStats();
      return t;
    }
@@ -846,10 +852,12 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  /** A result in a checker's store: the record of its type, and the files of its diagnostics. */
  export class StoredResult {
    readonly root: number;
-@@ -2501,6 +2865,132 @@
+@@ -2534,9 +2898,133 @@ function forgetExport(exporter: Exporter, at: number, unitAt: number): void {
   * enough, unless another checker posted it meanwhile. Nothing is written for the others before: a checker that finds
   * no result computes its own.
   */
+-// oxfmt-ignore
+-function computeAndPost( // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
 +function computeAndPostPriced(
 +  sharing: ThreadSharing,
 +  table: ResultTable,
@@ -970,16 +978,17 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +  sharing.writeStats();
 +  return t;
 +}
-+
+ 
 +/**
 + * Runs `compute` for the result keyed `key` in `table`, then exports and posts it if it can be shared and took long
 + * enough, unless another checker posted it meanwhile. Nothing is written for the others before: a checker that finds
 + * no result computes its own.
 + */
- function computeAndPost(
++function computeAndPost(
    sharing: ThreadSharing,
    table: ResultTable,
-@@ -2582,12 +3072,16 @@
+   files: FilesByKey,
+@@ -2638,12 +3126,16 @@ function computeAndPost( // scriptc-allow SC6107 virtual dispatch through a runt
  export function threadTypeOfSymbol(c: Checker, symbol: Symbol): Type {
    const sharing = c.threadSharing!;
    if (!sharing.timing || sharing.depth > 0 || c.symbolTypes.get(getSymbolId(symbol)) !== undefined)
@@ -998,7 +1007,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
    } finally {
      sharing.depth--;
      sharing.addOutermost(performance.now() - start);
-@@ -2658,6 +3152,106 @@
+@@ -2714,6 +3206,106 @@ function threadTypeOfSymbolWorker(c: Checker, symbol: Symbol): Type {
    return computeAndPost(sharing, table, sharing.typeFiles, id, symbol, undefined, file);
  }
  
@@ -1105,7 +1114,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  /** Notes that the computation in progress used the cached return type of `sig` (see `ThreadSharing.typeFiles`). */
  export function noteReturnTypeUse(c: Checker, sig: Signature): void {
    const sharing = c.threadSharing!;
-@@ -2667,12 +3261,17 @@
+@@ -2723,12 +3315,17 @@ export function noteReturnTypeUse(c: Checker, sig: Signature): void {
  
  export function threadReturnType(c: Checker, sig: Signature): Type {
    const sharing = c.threadSharing!;
@@ -1125,7 +1134,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
    } finally {
      sharing.depth--;
      sharing.addOutermost(performance.now() - start);
-@@ -2731,10 +3330,107 @@
+@@ -2787,6 +3384,97 @@ function threadReturnTypeWorker(c: Checker, sig: Signature): Type {
    return computeAndPost(sharing, table, sharing.returnFiles, key, undefined, sig, file);
  }
  
@@ -1223,11 +1232,7 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  // ---- TSC_TS_PREPHASE: a deterministic library pre-phase
  //
  // Each checker thread resolves a fixed slice of the program's unchecked declaration files before it checks any file:
- // the value types of their exported variables and properties and the return types of their declared signatures, the
- // same results TSC_TS_SHARE shares, but posted unconditionally (nothing is demanded yet) and before checking starts.
- // The slices and the order within a file depend only on the program and the checker count, and every thread waits at a
- // barrier until all slices are done, so every run reaches checking with the same results posted.
-@@ -2999,6 +3689,9 @@
+@@ -3115,6 +3803,9 @@ class StoreReader {
    readonly types = new LinkTable<Type>();
    readonly symbols = new LinkTable<Symbol>();
    readonly completed = new LinkTable<boolean>();
@@ -1237,10 +1242,11 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
  
    constructor(sharing: ThreadSharing, producer: number) {
      this.sharing = sharing;
-@@ -3037,6 +3730,96 @@
+@@ -3152,6 +3843,96 @@ class StoreReader {
+     return reader.symbolNaming !== SymbolNaming.Merged || merged.has(reader.symbolMergedId);
    }
  
-   /**
++  /**
 +   * `translate`, counting the records it walked and built and timing the build of each record kind (TSC_TS_SHARE_PRICE,
 +   * TSC_TS_SHARE_SUMMARY).
 +   */
@@ -1330,11 +1336,10 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +    return this.types.get(root);
 +  }
 +
-+  /**
+   /**
     * The translation of record `root` and the records it needs; undefined if one can't be translated here, or if the
     * records it would build pass `budget`.
-    */
-@@ -3137,3 +3920,429 @@
+@@ -3253,3 +4034,429 @@ class StoreReader {
      return this.types.get(root);
    }
  }
@@ -1765,9 +1770,10 @@ diff --git a/compiler/shared-results.ts b/compiler/shared-results.ts
 +  return (h ^ (h >>> 16)) >>> 0;
 +}
 diff --git a/compiler/thread-entry.ts b/compiler/thread-entry.ts
+index d48135a..02dcfa5 100644
 --- a/compiler/thread-entry.ts
 +++ b/compiler/thread-entry.ts
-@@ -237,6 +237,9 @@
+@@ -252,6 +252,9 @@ function runCheckerThread(job: CheckerThreadData, drivers: ThreadDrivers): void
            job.units,
            job.sharing,
          );

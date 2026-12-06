@@ -78,21 +78,24 @@ export class ClientFileSystem {
     return invalidReply('readFile', reply);
   }
 
-  fileExists(path: string): boolean {
+  // oxfmt-ignore
+  fileExists(path: string): boolean { // scriptc-allow SC6107 the value is compared as a runtime scalar
     const reply = this.call('fileExists', path);
     if (reply === undefined || reply.kind === 'useOS') return diskStat(path)?.isDirectory === false;
     if (reply.kind === 'value') return reply.value === true;
     return invalidReply('fileExists', reply);
   }
 
-  directoryExists(path: string): boolean {
+  // oxfmt-ignore
+  directoryExists(path: string): boolean { // scriptc-allow SC6107 the value is compared as a runtime scalar
     const reply = this.call('directoryExists', path);
     if (reply === undefined || reply.kind === 'useOS') return diskStat(path)?.isDirectory === true;
     if (reply.kind === 'value') return reply.value === true;
     return invalidReply('directoryExists', reply);
   }
 
-  getAccessibleEntries(path: string): DirectoryEntries {
+  // oxfmt-ignore
+  getAccessibleEntries(path: string): DirectoryEntries { // scriptc-allow SC6107 the directory entries come from the API client, which scriptc types at run time
     const reply = this.call('getAccessibleEntries', path);
     if (reply === undefined || reply.kind === 'useOS') return diskEntries(path);
     if (reply.kind === 'value') {

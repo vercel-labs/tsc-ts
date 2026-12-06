@@ -1205,7 +1205,7 @@ export class ESDecorators extends Transformer {
    */
   private prepareConstructor(info: ClassInfo): Node[] {
     if (info.pendingInstanceInitializers.length === 0) return [];
-    const statements = [
+    const statements: Node[] = [
       this.factory.createExpressionStatement(this.factory.inlineExpressions(info.pendingInstanceInitializers)!),
     ];
     info.pendingInstanceInitializers = [];

@@ -33,7 +33,7 @@ import {
   type ResolutionMode,
   type ResolvedModule,
   type ResolvedProjectReference,
-  type ResolvedTypeReferenceDirective,
+  ResolvedTypeReferenceDirective,
 } from './module-resolution-types.js';
 import {
   JsonObjectKind,
@@ -719,7 +719,9 @@ class ResolutionState {
   }
 
   private trace(message: DiagnosticMessage, ...args: string[]): void {
-    this.traces?.push({ message, args });
+    const values: string[] = [];
+    for (let i = 0; i < args.length; i++) values.push(args[i]!);
+    this.traces?.push({ message, args: values });
   }
 
   //// Type reference directives
@@ -1539,14 +1541,14 @@ class ResolutionState {
     resolved: Resolved | undefined,
     primary: boolean,
   ): ResolvedTypeReferenceDirective {
-    const result: ResolvedTypeReferenceDirective = {
-      resolvedFileName: '',
-      originalPath: '',
-      primary: false,
-      packageId: undefined,
-      isExternalLibraryImport: false,
-      resolutionDiagnostics: this.diagnostics.length === 0 ? NO_DIAGNOSTICS : this.diagnostics,
-    };
+    const result = new ResolvedTypeReferenceDirective(
+      '',
+      '',
+      false,
+      undefined,
+      false,
+      this.diagnostics.length === 0 ? NO_DIAGNOSTICS : this.diagnostics,
+    );
     if (resolved === undefined || resolved.path === '') return result;
     if (!extensionIsTs(resolved.extension)) throw new Error('expected a TypeScript file extension');
     result.resolvedFileName = resolved.path;

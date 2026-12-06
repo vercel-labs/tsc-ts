@@ -371,11 +371,12 @@ function addToExistingImport(
         ),
       ),
     );
-    newSpecifiers.sort(comparer);
+    // oxfmt-ignore
+    newSpecifiers.sort(comparer); // scriptc-allow SC6107 a method runs on a request value whose class scriptc cannot name
     if (existingSpecifiers.length > 0 && isSorted !== false) {
       // A promoted clause's specifiers compare as the type-only specifiers they become.
       const toCompare = promoteFromTypeOnly
-        ? existingSpecifiers.map((e) => {
+        ? existingSpecifiers.map((e): Node => {
             const spec = e as ImportSpecifier;
             return factory.created(new ImportSpecifier(true, spec.propertyName, spec.name));
           })
@@ -393,7 +394,9 @@ function addToExistingImport(
         );
       }
     } else {
-      const namedImportsNode = factory.created(new NamedImports(new NodeList(-1, -1, newSpecifiers)));
+      const elements: Node[] = [];
+      for (const spec of newSpecifiers) elements.push(spec);
+      const namedImportsNode = factory.created(new NamedImports(new NodeList(-1, -1, elements)));
       if (bindings !== undefined) tracker.replaceNode(bindings, namedImportsNode);
       else tracker.insertNodeAfter(clause.name!, namedImportsNode);
     }
@@ -470,7 +473,7 @@ function getNewImports(
       makeImport(
         tracker,
         defaultImport === undefined ? undefined : factory.createIdentifier(defaultImport.name),
-        namedImports.map((named) =>
+        namedImports.map((named): Node =>
           factory.created(
             new ImportSpecifier(
               !topLevelTypeOnly && shouldUseTypeOnly(named.addAsTypeOnly),
@@ -533,7 +536,7 @@ function getNewRequires(
   const statements: Node[] = [];
   // `const { default: foo, bar } = require('./mod');`
   if (defaultImport !== undefined || namedImports.length > 0) {
-    const elements: Node[] = namedImports.map((named) =>
+    const elements: Node[] = namedImports.map((named): Node =>
       factory.created(
         new BindingElement(
           undefined,
@@ -616,9 +619,9 @@ function isAnyImportSyntax(node: Node): boolean {
 // After the imports already there: in sorted position when they are sorted, else after the last one; at the top of
 // the file when there are none.
 function insertImports(tracker: ChangeTracker, file: SourceFile, imports: Node[], blankLineBetween: boolean): void {
-  const existing = file.statements.nodes.filter(
-    imports[0]!.kind === SyntaxKind.VariableStatement ? isRequireVariableStatement : isAnyImportSyntax,
-  );
+  const isImport = imports[0]!.kind === SyntaxKind.VariableStatement ? isRequireVariableStatement : isAnyImportSyntax;
+  const existing: Node[] = [];
+  for (const statement of file.statements.nodes) if (isImport(statement)) existing.push(statement);
   const { comparer, isSorted } = detectModuleSpecifierOrder(existing);
   const compare = (a: Node, b: Node): number => compareImportsOrRequireStatements(a, b, comparer);
   const sortedNewImports = [...imports].sort(compare);

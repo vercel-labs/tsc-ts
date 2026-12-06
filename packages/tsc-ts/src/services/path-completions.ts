@@ -323,7 +323,8 @@ class PathCompletions {
             nodeModulesLookup(ancestor);
           };
         }
-        forEachAncestorDirectory(scriptPath, ancestorLookup);
+        // oxfmt-ignore
+        forEachAncestorDirectory(scriptPath, ancestorLookup); // scriptc-allow SC6107 a method runs on a request value whose class scriptc cannot name
       }
     }
     return result.values();

@@ -405,7 +405,10 @@ export interface MessageWithArgs {
 }
 
 export function messageWithArgs(message: DiagnosticMessage, ...args: string[]): MessageWithArgs {
-  return { message, args };
+  // A new array built element by element, so the message owns its arguments as it would under Node.js.
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) values.push(args[i]!);
+  return { message, args: values };
 }
 
 /** An entry of `Diagnostic.messageChain`. */
@@ -418,12 +421,16 @@ export function createDiagnostic(
   message: DiagnosticMessage,
   ...args: string[]
 ): Diagnostic {
-  return new Diagnostic(file, pos, end, message, args);
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) values.push(args[i]!);
+  return new Diagnostic(file, pos, end, message, values);
 }
 
 /** A diagnostic without a file, such as an options error. */
 export function createCompilerDiagnostic(message: DiagnosticMessage, ...args: string[]): Diagnostic {
-  return new Diagnostic(undefined, -1, -1, message, args);
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) values.push(args[i]!);
+  return new Diagnostic(undefined, -1, -1, message, values);
 }
 
 /** A diagnostic for `message` that elaborates with `chain`, taking its location and related information. */

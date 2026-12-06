@@ -32,7 +32,12 @@ import {
   type Snapshot,
 } from './incremental.js';
 import { getAreDeclarationMapsEnabled, getEmitDeclarations, isIncremental } from './options.js';
-import { getOutputDeclarationFileName, getOutputJSFileName, getSourceMapFilePath } from './output-paths.js';
+import {
+  OutputPathsHost,
+  getOutputDeclarationFileName,
+  getOutputJSFileName,
+  getSourceMapFilePath,
+} from './output-paths.js';
 import {
   combinePaths,
   fileExtensionIs,
@@ -334,9 +339,14 @@ class TaskWriter extends OutputWriter {
 export function getOutputFileNames(config: ParsedCommandLine): string[] {
   const result: string[] = [];
   const options = config.options;
+  const outputPathsHost = new OutputPathsHost(
+    options.declarationDir === undefined && options.outDir === undefined ? '' : config.commonSourceDirectory(),
+    config.currentDirectory,
+    config.useCaseSensitiveFileNames,
+  );
   for (const fileName of config.fileNames) {
     if (isDeclarationFileName(fileName)) continue;
-    const jsFileName = getOutputJSFileName(fileName, options, config);
+    const jsFileName = getOutputJSFileName(fileName, options, outputPathsHost);
     const isJson = fileExtensionIs(fileName, '.json');
     if (jsFileName !== '') {
       result.push(jsFileName);
@@ -347,7 +357,7 @@ export function getOutputFileNames(config: ParsedCommandLine): string[] {
     }
     if (isJson) continue;
     if (getEmitDeclarations(options)) {
-      const dtsFileName = getOutputDeclarationFileName(fileName, options, config);
+      const dtsFileName = getOutputDeclarationFileName(fileName, options, outputPathsHost);
       if (dtsFileName !== '') {
         result.push(dtsFileName);
         if (getAreDeclarationMapsEnabled(options)) result.push(dtsFileName + '.map');

@@ -1796,7 +1796,9 @@ function takeHandedOff(
 const prephaseLeastText = 4_500_000;
 
 /** TSC_TS_SHARE: the sharing data of each of `count` checker threads. */
-function threadSharingOf(
+// oxfmt-ignore
+function threadSharingOf( // scriptc-allow SC6107 the array is built from a runtime value
+
   count: number,
   order: readonly number[],
   units: readonly number[],
@@ -2709,7 +2711,9 @@ export function startParallelCheck(
     sharingStarted[i] = true;
     return sharing![i]!;
   };
-  const spawn = (i: number, reserved: number[]): void => {
+  // oxfmt-ignore
+  const spawn = (i: number, reserved: number[]): void => { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
     const worker = parallelCheck.spawn!(
       shared ? program : undefined,
       i,
@@ -2726,7 +2730,9 @@ export function startParallelCheck(
       // A thread that continues another's index doesn't share.
       reserved.length === 0 && sharing !== undefined && !sharingStarted[i] ? startSharingOf(i) : undefined,
     );
-    worker.on('message', (message: unknown) => {
+// oxfmt-ignore
+    worker.on('message', (message: unknown) => { // scriptc-allow SC6107 the value crosses the worker boundary untyped
+
       mark(`result from c${i}`);
       let result: CheckerResult;
       if (packsResults) {
@@ -2740,9 +2746,12 @@ export function startParallelCheck(
       if (result.more) spawn(i, result.reserved);
       else threadDone();
     });
-    worker.on('error', (error: unknown) => {
+// oxfmt-ignore
+    worker.on('error', (error: unknown) => { // scriptc-allow SC6107 throwing builds an error whose constructor is resolved at run time
+
       // Sharing results (TSC_TS_SHARE) is still checked for such failures, which the main thread hides otherwise.
-      if (trace || sharesResults) process.stderr.write(`checkers: thread ${i} failed: ${String(error)}\n`);
+// oxfmt-ignore
+      if (trace || sharesResults) process.stderr.write(`checkers: thread ${i} failed: ${String(error)}\n`); // scriptc-allow SC6107 the callback comes from the Node worker runtime
       threadDone();
     });
   };

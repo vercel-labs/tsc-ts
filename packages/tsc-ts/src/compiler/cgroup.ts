@@ -120,7 +120,9 @@ function cpuMaxValue(file: string): number {
     return 0;
   }
   if (text === '' || text === 'max') return 0;
-  const parts = text.split(/\s+/).map(Number);
+  const fields = text.split(/\s+/);
+  const parts: number[] = [];
+  for (const field of fields) parts.push(Number(field));
   return wholeCpus(parts[0]!, parts[1] ?? 100_000);
 }
 

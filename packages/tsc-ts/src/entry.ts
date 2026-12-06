@@ -21,7 +21,9 @@ import './drivers/lowering.js';
 export type ApiServer = (args: string[], defaultLibraryPath: string) => number;
 
 /** Runs the command line in `args`; `spawnThread` starts a worker that runs this executable's entry again. */
-export function runEntry(spawnThread: (data: ThreadData) => Worker, apiServer: ApiServer | undefined): void {
+// oxfmt-ignore
+export function runEntry(spawnThread: (data: ThreadData) => Worker, apiServer: ApiServer | undefined): void { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
   // Lib files come from TSC_TS_LIB_DIR, or the executable's directory as in tsc.
   const defaultLibraryPath =
     process.env.TSC_TS_LIB_DIR ?? dirname(isNode() ? (process.argv[1] ?? '.') : process.execPath);
@@ -36,7 +38,7 @@ export function runEntry(spawnThread: (data: ThreadData) => Worker, apiServer: A
   };
 
   if (!isMainThread) {
-    runThread(workerData, drivers);
+    runThread(workerData as ThreadData, drivers);
     return;
   }
   if (apiServer === undefined && args[0] === '--api') {

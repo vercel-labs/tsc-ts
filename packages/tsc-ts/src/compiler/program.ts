@@ -67,7 +67,7 @@ import {
   getComputedCommonSourceDirectory,
   getOutputPathsFor,
   getSourceFilePathInNewDirWorker,
-  type OutputPathsHost,
+  OutputPathsHost,
 } from './output-paths.js';
 import { parseIsolatedEntityName } from './parser.js';
 import {
@@ -118,7 +118,7 @@ import { LanguageVariant } from './types.js';
 const threadSymlinkCaches = new Map<Program, KnownSymlinks>();
 const threadPackagesMaps = new Map<Program, Map<string, boolean>>();
 
-export class Program implements OutputPathsHost {
+export class Program {
   readonly options: CompilerOptions;
   readonly currentDirectory: string;
   readonly useCaseSensitiveFileNames: boolean;
@@ -1308,7 +1308,17 @@ export class Program implements OutputPathsHost {
       const seen = new Set<string>();
       for (const file of this.processed.files) {
         if (!this.sourceFileMayBeEmitted(file, false)) continue;
-        const paths = getOutputPathsFor(file.fileName, file.scriptKind === ScriptKind.JSON, options, this, false);
+        const paths = getOutputPathsFor(
+          file.fileName,
+          file.scriptKind === ScriptKind.JSON,
+          options,
+          new OutputPathsHost(
+            options.outDir === undefined && options.declarationDir === undefined ? '' : this.commonSourceDirectory(),
+            this.currentDirectory,
+            this.useCaseSensitiveFileNames,
+          ),
+          false,
+        );
         this.verifyEmitFilePath(paths.jsFilePath, seen, configFilePath);
         this.verifyEmitFilePath(paths.sourceMapFilePath, seen, configFilePath);
         this.verifyEmitFilePath(paths.declarationFilePath, seen, configFilePath);

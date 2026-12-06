@@ -135,7 +135,9 @@ export function startThreads(spawn: ThreadSpawn, drivers: ThreadDrivers, args: r
     parallelParse.spawn = (configFileName, counter, index) =>
       spawn({ kind: 'parse', configFileName, args, counter, index });
     // The main thread compares the files a reference thread that failed did not.
-    referenceThreads.spawn = (job) => {
+    // oxfmt-ignore
+    referenceThreads.spawn = (job) => { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
       const worker = spawn({ kind: 'references', job });
       worker.on('error', () => {});
     };
@@ -146,12 +148,21 @@ export function startThreads(spawn: ThreadSpawn, drivers: ThreadDrivers, args: r
  * Runs the thread that `data`, its `workerData` (a `ThreadData`), describes. The data is read as the type of its
  * kind: a native build checks `workerData` against the type it is read as.
  */
-export function runThread(data: unknown, drivers: ThreadDrivers): void {
-  const kind = (data as { kind: string }).kind;
-  if (kind === 'parse') runParseThread(data as ParseThreadData, drivers);
-  else if (kind === 'references') runReferenceThread(data as ReferenceThreadData);
-  else if (kind === 'emit') runEmitThread(data as EmitThreadData, drivers);
-  else runCheckerThread(data as CheckerThreadData, drivers);
+export function runThread(data: ThreadData, drivers: ThreadDrivers): void {
+  switch (data.kind) {
+    case 'parse':
+      runParseThread(data, drivers);
+      break;
+    case 'references':
+      runReferenceThread(data);
+      break;
+    case 'emit':
+      runEmitThread(data, drivers);
+      break;
+    case 'check':
+      runCheckerThread(data, drivers);
+      break;
+  }
 }
 
 /** A reference thread (incremental.ts): compares the references of the program's files with its old state. */
@@ -170,7 +181,9 @@ function runReferenceThread(data: ReferenceThreadData): void {
 }
 
 /** An emit thread (parallel-emit.ts): emits JavaScript, without a checker. */
-function runEmitThread(job: EmitThreadData, drivers: ThreadDrivers): void {
+// oxfmt-ignore
+function runEmitThread(job: EmitThreadData, drivers: ThreadDrivers): void { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
   setTimelineThread('e' + String(job.index));
   mark('thread start');
   // As on a checker thread, the shared program is never written.
@@ -193,7 +206,9 @@ function runEmitThread(job: EmitThreadData, drivers: ThreadDrivers): void {
 }
 
 /** A checker thread (parallel-check.ts). */
-function runCheckerThread(job: CheckerThreadData, drivers: ThreadDrivers): void {
+// oxfmt-ignore
+function runCheckerThread(job: CheckerThreadData, drivers: ThreadDrivers): void { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
   const startedAt = Date.now();
   setTimelineThread('c' + String(job.index));
   mark('thread start');
@@ -244,7 +259,9 @@ function runCheckerThread(job: CheckerThreadData, drivers: ThreadDrivers): void 
 }
 
 /** A parse thread (parallel-parse.ts): loads the chunks the main thread posts until it posts `stop`. */
-function runParseThread(job: ParseThreadData, drivers: ThreadDrivers): void {
+// oxfmt-ignore
+function runParseThread(job: ParseThreadData, drivers: ThreadDrivers): void { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
   setTimelineThread('p' + String(job.index));
   mark('thread start');
   // Ids, also of the nodes of the config, come in chunks from the counter shared with the other threads.
@@ -255,7 +272,9 @@ function runParseThread(job: ParseThreadData, drivers: ThreadDrivers): void {
   const thread = drivers.parseThreadOfCommandLine(job.args, job.configFileName);
   mark('project read');
   const port = parentPort!;
-  port.on('message', (message: unknown) => {
+// oxfmt-ignore
+  port.on('message', (message: unknown) => { // scriptc-allow SC6107 the value crosses the worker boundary untyped
+
     const chunk = message as LoadMessage;
     if (chunk.stop) {
       port.close();
