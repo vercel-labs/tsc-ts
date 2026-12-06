@@ -169,7 +169,7 @@ jobs:
         run: |
           npm run build:native > "$RUNNER_TEMP/tsc.log" 2>&1 &
           tsc=$!
-          npx scriptc build src/drivers/cli.ts --optimization=speed --no-keep-llvm -o dist/cli > "$RUNNER_TEMP/cli.log" 2>&1 &
+          npx scriptc build src/drivers/cli.ts --optimization=speed --strict --no-keep-llvm -o dist/cli > "$RUNNER_TEMP/cli.log" 2>&1 &
           cli=$!
           status=0
           wait $tsc || { status=1; cat "$RUNNER_TEMP/tsc.log"; }
