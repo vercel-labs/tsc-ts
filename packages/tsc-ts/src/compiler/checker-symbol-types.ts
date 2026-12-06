@@ -1205,7 +1205,7 @@ function getTypeOfPrototypeProperty(c: Checker, prototype: Symbol): Type {
     ? createTypeReference(
         c,
         classType,
-        typeParameters.map(() => c.anyType),
+        typeParameters.map((): Type => c.anyType),
       )
     : classType;
 }

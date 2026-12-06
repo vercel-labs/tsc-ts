@@ -2172,7 +2172,9 @@ export class ThreadSharing {
   /** The index of each file by name, built on first use. */
   private filesByIndex: Map<string, number> | undefined = undefined;
 
-  constructor(c: Checker, data: ThreadSharingData) {
+  // oxfmt-ignore
+  constructor(c: Checker, data: ThreadSharingData) { // scriptc-allow SC6107 the computed property of a runtime class is dynamic in scriptc
+
     this.c = c;
     // `tracked` reads the diagnostics a computation added, and deferred, from these lists.
     c.diagnostics.added = [];
@@ -2455,7 +2457,9 @@ export class ThreadSharing {
   readonly readers: (StoreReader | undefined)[] = [];
 
   /** The translation of `posted` into this checker, or undefined if it can't be taken here. */
-  translatePosted(
+  // oxfmt-ignore
+  translatePosted( // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+
     producer: number,
     posted: StoredResult,
     files: FilesByKey,
@@ -2474,7 +2478,8 @@ export class ThreadSharing {
     // The translation budget: building more records than the rule allows costs more than computing the result again,
     // where `T` is the time the producer's computation took (`StoredResult.computeMs`). The walk stops at the bound
     // before anything is built.
-    const t = reader.translate(posted.root, this.rule.buildBudget(posted.computeMs));
+// oxfmt-ignore
+    const t = reader.translate(posted.root, this.rule.buildBudget(posted.computeMs)); // scriptc-allow SC6107 a runtime object is converted to a class at run time
     if (t === undefined && reader.stopped) this.stoppedTranslations++;
     this.translationMs += performance.now() - start;
     if (t !== undefined) {
@@ -2529,7 +2534,9 @@ function forgetExport(exporter: Exporter, at: number, unitAt: number): void {
  * enough, unless another checker posted it meanwhile. Nothing is written for the others before: a checker that finds
  * no result computes its own.
  */
-function computeAndPost(
+// oxfmt-ignore
+function computeAndPost( // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+
   sharing: ThreadSharing,
   table: ResultTable,
   files: FilesByKey,

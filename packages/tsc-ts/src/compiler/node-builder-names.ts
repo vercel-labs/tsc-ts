@@ -66,7 +66,7 @@ import {
   getModuleSpecifiersForFile,
 } from './module-specifiers.js';
 import { ModuleKind, ModuleResolutionKind, getModuleResolutionKind } from './options.js';
-import type { OutputPathsHost } from './output-paths.js';
+import { OutputPathsHost } from './output-paths.js';
 import type { PackageJsonInfo } from './package-json.js';
 import type { KnownSymlinks } from './symlinks.js';
 import { isExternalModuleAugmentation } from './transformers/declarations-syntactic.js';
@@ -1221,16 +1221,7 @@ class CheckerModuleSpecifierHost extends ModuleSpecifierHost {
   }
 
   getOutputPathsHost(): OutputPathsHost {
-    return new FallbackOutputPathsHost();
-  }
-}
-
-class FallbackOutputPathsHost implements OutputPathsHost {
-  readonly currentDirectory = '';
-  readonly useCaseSensitiveFileNames = true;
-
-  commonSourceDirectory(): string {
-    return '';
+    return new OutputPathsHost('', '', true);
   }
 }
 

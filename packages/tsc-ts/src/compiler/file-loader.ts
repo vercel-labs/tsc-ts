@@ -1450,7 +1450,9 @@ export class FileLoader {
         reference.fileName,
         containingFile,
         mode,
-        redirect?.resolved,
+        redirect === undefined
+          ? undefined
+          : { configName: redirect.resolved.configName, options: redirect.resolved.options },
         task.typeTraces(this.options.traceResolution === true),
       );
       resolutions.set(modeAwareKey(reference.fileName, mode), resolved);
@@ -1558,7 +1560,9 @@ export class FileLoader {
         moduleName,
         containingFile,
         mode,
-        redirect?.resolved,
+        redirect === undefined
+          ? undefined
+          : { configName: redirect.resolved.configName, options: redirect.resolved.options },
         task.moduleTraces(this.options.traceResolution === true),
       );
       resolutions.set(modeAwareKey(moduleName, mode), resolved);

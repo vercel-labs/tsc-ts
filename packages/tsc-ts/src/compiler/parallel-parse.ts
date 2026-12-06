@@ -397,7 +397,9 @@ export class ParseSession {
    * They don't load the files `skip` names (a library's name, or another file's normalized name),
    * which the program gets elsewhere; nor the files only those add.
    */
-  constructor(
+  // oxfmt-ignore
+  constructor( // scriptc-allow SC6107 the array is built from a runtime value
+
     private readonly count: number,
     options: CompilerOptions,
     private readonly currentDirectory: string,
@@ -460,7 +462,9 @@ export class ParseSession {
    * enough) for them to pay: a program of a few small root files parses and binds on this thread,
    * and its libraries can then be loaded lazily (file-loader.ts).
    */
-  private spawnThreads(): void {
+  // oxfmt-ignore
+  private spawnThreads(): void { // scriptc-allow SC6107 a runtime class method is called dynamically
+
     if (this.startedThreads) return;
     this.startedThreads = true;
     mark(`parse start, ${this.count} threads`);
@@ -475,12 +479,17 @@ export class ParseSession {
       this.outstanding.push(0);
       this.blocked.push(false);
       this.idle.push(i);
-      worker.on('message', (message: unknown) =>
+// oxfmt-ignore
+      worker.on('message', (message: unknown) => // scriptc-allow SC6107 the value crosses the worker boundary untyped
+
         this.received(i, publish((message as { batch: PreparedBatch }).batch)),
       );
-      worker.on('error', (error: unknown) => {
+// oxfmt-ignore
+      worker.on('error', (error: unknown) => { // scriptc-allow SC6107 throwing builds an error whose constructor is resolved at run time
+
         // The files of its chunks are parsed by the program's FileLoader.
-        if (this.trace) process.stderr.write(`parsers: thread ${i} failed: ${String(error)}\n`);
+// oxfmt-ignore
+        if (this.trace) process.stderr.write(`parsers: thread ${i} failed: ${String(error)}\n`); // scriptc-allow SC6107 the error event is an untyped Node value
         this.alive[i] = false;
         const waiting = this.idle.indexOf(i);
         if (waiting >= 0) this.idle.splice(waiting, 1);
@@ -547,7 +556,9 @@ export class ParseSession {
     if (!this.finished && this.onIdle !== undefined) this.onIdle(batch);
   }
 
-  private post(i: number, chunk: LoadMessage): void {
+  // oxfmt-ignore
+  private post(i: number, chunk: LoadMessage): void { // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
     // Published, the chunk reaches the thread by pointer: copying its names into the message took the
     // main thread 25-45 us per chunk, which during config read delays the matching of root files.
     this.workers[i]!.postMessage(publish(chunk));
@@ -605,7 +616,9 @@ export class ParseSession {
     if (!this.finished) this.queueOnThreads(maxQueuedAhead);
   }
 
-  private finish(): void {
+  // oxfmt-ignore
+  private finish(): void { // scriptc-allow SC6107 a record from worker data is read as a class property
+
     this.finished = true;
     const stop: LoadMessage = { stop: true, kinds: [], names: [], depths: [] };
     for (let i = 0; i < this.workers.length; i++) if (this.alive[i]!) this.workers[i]!.postMessage(stop);

@@ -1305,7 +1305,9 @@ export interface RecordsReport {
  * and one line per setting with its value, where the value came from in parentheses, and how to pin it
  * where no pin chose it. Never printed for `--diagnostics` alone (`emitStatusAndReportStatistics`).
  */
-export function reportRunConfig(out: RunConfigOutput, config: RunConfig, records?: RecordsReport): void {
+// oxfmt-ignore
+export function reportRunConfig(out: RunConfigOutput, config: RunConfig, records?: RecordsReport): void { // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+
   out.write(
     '\nSuggestions:\n' +
       suggestion(

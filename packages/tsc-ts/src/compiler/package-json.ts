@@ -6,7 +6,7 @@
  */
 
 import { Diagnostics, messageWithArgs, type MessageWithArgs } from './diagnostics.js';
-import { toPath, type Path } from './path.js';
+import { compareStringsExact, toPath, type Path } from './path.js';
 
 export const typeScriptVersion = '7.1.0-beta';
 export const typeScriptVersionMajorMinor = '7.1';
@@ -1051,7 +1051,7 @@ function isNumericIdentifier(text: string): boolean {
 
 function comparePrereleaseIdentifier(left: string, right: string): number {
   if (left === right) return 0;
-  const byString = left < right ? -1 : 1;
+  const byString = compareStringsExact(left, right);
   const leftNumeric = isNumericIdentifier(left);
   const rightNumeric = isNumericIdentifier(right);
   if (!leftNumeric && !rightNumeric) return byString;

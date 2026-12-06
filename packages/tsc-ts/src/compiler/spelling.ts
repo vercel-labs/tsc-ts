@@ -1,3 +1,5 @@
+import { compareStringsExact } from './path.js';
+
 function toLower(ch: number): number {
   if (ch < 0x80) return ch >= 0x41 && ch <= 0x5a ? ch + 0x20 : ch;
   const lower = String.fromCodePoint(ch).toLowerCase();
@@ -98,7 +100,7 @@ export function getSpellingSuggestion(name: string, candidates: readonly string[
       bestDistance = distance;
       best = candidate;
       hasBest = true;
-    } else if (!hasBest || candidate < best) {
+    } else if (!hasBest || compareStringsExact(candidate, best) < 0) {
       best = candidate;
       hasBest = true;
     }

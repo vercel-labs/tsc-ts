@@ -1376,7 +1376,8 @@ function hasOwnConstructor(classDeclaration: Node): boolean {
   return getClassConstructorSymbol(getSymbol(classDeclaration)!) !== undefined;
 }
 
-function findOwnConstructorReferences(classSymbol: Symbol, file: SourceFile, addNode: (node: Node) => void): void {
+// oxfmt-ignore
+function findOwnConstructorReferences(classSymbol: Symbol, file: SourceFile, addNode: (node: Node) => void): void { // scriptc-allow SC6107 iteration advances over a runtime value
   const constructorSymbol = getClassConstructorSymbol(classSymbol);
   if (constructorSymbol !== undefined)
     for (const declaration of getDeclarations(constructorSymbol))
@@ -1384,8 +1385,10 @@ function findOwnConstructorReferences(classSymbol: Symbol, file: SourceFile, add
         const keyword = findChildTokenOfKind(declaration, SyntaxKind.ConstructorKeyword, file);
         if (keyword !== undefined) addNode(keyword);
       }
-  for (const member of classSymbol.exports?.values() ?? []) {
-    const declaration = member.valueDeclaration;
+// oxfmt-ignore
+  for (const member of classSymbol.exports?.values() ?? []) { // scriptc-allow SC6107 a runtime object is converted to a class at run time
+// oxfmt-ignore
+    const declaration = member.valueDeclaration; // scriptc-allow SC6107 the object is built from a runtime value
     if (declaration === undefined || declaration.kind !== SyntaxKind.MethodDeclaration) continue;
     const body = getBody(declaration);
     if (body !== undefined)

@@ -23,7 +23,7 @@ import type { EmitResult } from './emitter.js';
 import type { CompilerOptions, ModuleKind } from './options.js';
 import type { ResolvedModule } from './module-resolution-types.js';
 import { ModuleSpecifierHost } from './module-specifiers.js';
-import type { OutputPathsHost } from './output-paths.js';
+import { OutputPathsHost } from './output-paths.js';
 import type { PackageJsonInfo } from './package-json.js';
 import type { KnownSymlinks } from './symlinks.js';
 import type { MergedGlobals } from './checker-symbols.js';
@@ -205,7 +205,11 @@ export class ProgramModuleSpecifierHost extends ModuleSpecifierHost {
   }
 
   getOutputPathsHost(): OutputPathsHost {
-    return this.program;
+    return new OutputPathsHost(
+      this.program.commonSourceDirectory(),
+      this.program.currentDirectory,
+      this.program.useCaseSensitiveFileNames,
+    );
   }
 }
 

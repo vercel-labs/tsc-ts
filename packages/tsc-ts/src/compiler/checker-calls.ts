@@ -2023,7 +2023,7 @@ export function instantiateTypeWithSingleGenericCallSignature(
 
 function getUniqueTypeParameters(c: Checker, context: InferenceContext, typeParameters: Type[]): Type[] {
   const oldTypeParameters: Type[] = [];
-  const newTypeParameters: TypeParameter[] = [];
+  const newTypeParameters: Type[] = [];
   const result: Type[] = [];
   const inferred = context.inferredTypeParameters ?? [];
   for (const tp of typeParameters) {
@@ -2039,7 +2039,7 @@ function getUniqueTypeParameters(c: Checker, context: InferenceContext, typePara
   }
   if (newTypeParameters.length !== 0) {
     const mapper = newTypeMapper(oldTypeParameters, newTypeParameters);
-    for (const tp of newTypeParameters) tp.mapper = mapper;
+    for (const tp of newTypeParameters) (tp as TypeParameter).mapper = mapper;
   }
   return result;
 }

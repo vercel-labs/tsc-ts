@@ -158,7 +158,9 @@ export function startMetadataEmit(
   spawnEmitThreads(checked, Math.min(threads, files.length), files, kinds, done);
 }
 
-function spawnEmitThreads(
+// oxfmt-ignore
+function spawnEmitThreads( // scriptc-allow SC6107 the callback comes from the Node worker runtime
+
   checked: CheckedProgram,
   threads: number,
   files: number[],
@@ -189,7 +191,9 @@ function spawnEmitThreads(
       remaining--;
       if (remaining === 0) done();
     };
-    worker.on('message', (message: unknown) => {
+// oxfmt-ignore
+    worker.on('message', (message: unknown) => { // scriptc-allow SC6107 the value crosses the worker boundary untyped
+
       mark(`result from e${i}`);
       const result = packsResults
         ? unpackResult(message as PackedResult, program, diagnosticFiles)
@@ -202,7 +206,9 @@ function spawnEmitThreads(
       end();
     });
     // The files a failed thread took and did not send back are emitted on this thread (`PlainProgram.emit`).
-    worker.on('error', (error: unknown) => {
+// oxfmt-ignore
+    worker.on('error', (error: unknown) => { // scriptc-allow SC6107 throwing builds an error whose constructor is resolved at run time
+
       if (trace) process.stderr.write(`emit threads: thread ${i} failed: ${String(error)}\n`);
       end();
     });

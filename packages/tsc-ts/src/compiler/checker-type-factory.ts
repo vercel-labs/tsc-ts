@@ -1111,7 +1111,8 @@ export function mapTypeWithAlias(c: Checker, type: Type, f: (t: Type) => Type, a
     for (const t of (type as UnionType).types) mapped.push(f(t));
     return getUnionTypeEx(c, mapped, UnionReduction.Literal, alias, undefined);
   }
-  return mapType(c, type, f);
+  // oxfmt-ignore
+  return mapType(c, type, f); // scriptc-allow SC6107 a method runs on a value from worker data whose class scriptc cannot name
 }
 
 export function filterType(c: Checker, type: Type, f: (t: Type) => boolean): Type {

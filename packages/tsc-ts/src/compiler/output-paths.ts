@@ -22,12 +22,14 @@ import {
   resolvePath,
 } from './path.js';
 
-/** What output paths depend on besides options. */
-export interface OutputPathsHost {
-  /** With a trailing `/`, or `''`. */
-  commonSourceDirectory(): string;
-  readonly currentDirectory: string;
-  readonly useCaseSensitiveFileNames: boolean;
+/** What output paths depend on besides options, as plain values so no call goes through a host object. */
+export class OutputPathsHost {
+  constructor(
+    /** With a trailing `/`, or `''`. */
+    readonly commonSourceDirectory: string,
+    readonly currentDirectory: string,
+    readonly useCaseSensitiveFileNames: boolean,
+  ) {}
 }
 
 /** The files emitted for one source file; `''` for those not emitted. */
@@ -157,7 +159,7 @@ function getOutputPathWithoutChangingExtension(
   if (outputDirectory === '') return inputFileName;
   const relative = getPathFromPathComponents(
     getPathComponentsRelativeTo(
-      host.commonSourceDirectory(),
+      host.commonSourceDirectory,
       inputFileName,
       host.useCaseSensitiveFileNames,
       host.currentDirectory,
@@ -175,7 +177,7 @@ function getDeclarationEmitOutputFilePath(file: string, options: CompilerOptions
           file,
           outputDirectory,
           host.currentDirectory,
-          host.commonSourceDirectory(),
+          host.commonSourceDirectory,
           host.useCaseSensitiveFileNames,
         );
   return removeFileExtension(path) + getDeclarationEmitExtensionForPath(path);
@@ -214,7 +216,7 @@ function getOwnEmitOutputFilePath(
             fileName,
             options.outDir,
             host.currentDirectory,
-            host.commonSourceDirectory(),
+            host.commonSourceDirectory,
             host.useCaseSensitiveFileNames,
           ),
         );

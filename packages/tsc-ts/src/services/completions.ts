@@ -4033,7 +4033,7 @@ function getJSDocTagNames(): string[] {
 }
 
 function getJSDocTagNameCompletions(): CompletionEntry[] {
-  return getJSDocTagNames().map((name) => ({
+  return getJSDocTagNames().map((name): CompletionEntry => ({
     name,
     kind: CompletionItemKind.Keyword,
     sortText: SortText.LocationPriority,
@@ -4041,7 +4041,7 @@ function getJSDocTagNameCompletions(): CompletionEntry[] {
 }
 
 function getJSDocTagCompletions(): CompletionEntry[] {
-  return getJSDocTagNames().map((name) => ({
+  return getJSDocTagNames().map((name): CompletionEntry => ({
     name: '@' + name,
     kind: CompletionItemKind.Keyword,
     sortText: SortText.LocationPriority,

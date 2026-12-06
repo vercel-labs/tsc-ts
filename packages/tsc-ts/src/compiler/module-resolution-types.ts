@@ -68,7 +68,7 @@ export interface ResolvedModule {
   resolutionDiagnostics: readonly Diagnostic[];
 }
 
-export interface ResolvedTypeReferenceDirective {
+export class ResolvedTypeReferenceDirective {
   /** `''` when unresolved. */
   resolvedFileName: string;
   originalPath: string;
@@ -77,6 +77,22 @@ export interface ResolvedTypeReferenceDirective {
   packageId: PackageId | undefined;
   isExternalLibraryImport: boolean;
   resolutionDiagnostics: readonly Diagnostic[];
+
+  constructor(
+    resolvedFileName = '',
+    originalPath = '',
+    primary = false,
+    packageId: PackageId | undefined = undefined,
+    isExternalLibraryImport = false,
+    resolutionDiagnostics: readonly Diagnostic[] = [],
+  ) {
+    this.resolvedFileName = resolvedFileName;
+    this.originalPath = originalPath;
+    this.primary = primary;
+    this.packageId = packageId;
+    this.isExternalLibraryImport = isExternalLibraryImport;
+    this.resolutionDiagnostics = resolutionDiagnostics;
+  }
 }
 
 export const inferredTypesContainingFile = '__inferred type names__.ts';

@@ -372,7 +372,9 @@ class ChangeWatcher {
    * Watches the directories of the paths of `stamps`, keeping the watches of unchanged directories.
    * A change between the stamps and a new watch has no event, so new watches are followed by a check.
    */
-  watch(stamps: Stamps[]): void {
+  // oxfmt-ignore
+  watch(stamps: Stamps[]): void { // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+
     if (this.polling) return;
     let created = false;
     const directories = new Set<string>();
@@ -390,7 +392,8 @@ class ChangeWatcher {
     }
     for (const [path, watched] of this.watches) {
       if (existing.has(path)) continue;
-      watched.watch.close();
+// oxfmt-ignore
+      watched.watch.close(); // scriptc-allow SC6107 a runtime object is converted to a class at run time
       this.watches.delete(path);
     }
     for (const [path, time] of existing) {
@@ -424,7 +427,9 @@ class ChangeWatcher {
     }, wait);
   }
 
-  private startPolling(): void {
+  // oxfmt-ignore
+  private startPolling(): void { // scriptc-allow SC6107 virtual dispatch through a runtime class is dynamic in scriptc
+
     this.polling = true;
     for (const watched of this.watches.values()) watched.watch.close();
     this.watches.clear();

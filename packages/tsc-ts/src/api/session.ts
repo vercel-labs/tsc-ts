@@ -313,7 +313,8 @@ export class Session {
       sending?.unmark();
       // Classified here: natively, a caught value passed on loses its class.
       // Compiler failures read like Go panics.
-      if (e instanceof ApiError) return { ok: false, error: e.message };
+      // oxfmt-ignore
+      if (e instanceof ApiError) return { ok: false, error: e.message }; // scriptc-allow SC6107 an instanceof check on a runtime value
       if (e instanceof SyntaxError) {
         return {
           ok: false,
@@ -327,7 +328,8 @@ export class Session {
     }
   }
 
-  private dispatch(method: string, params: unknown): Reply {
+  // oxfmt-ignore
+  private dispatch(method: string, params: unknown): Reply { // scriptc-allow SC6107 the request payload is typed at run time
     switch (method) {
       case 'ping':
         return '"pong"';
@@ -684,7 +686,8 @@ export class Session {
    * The project whose region a request's objects belong to: the snapshot's project the request names, or
    * the one a symbol reference in its params names. Undefined for requests that name none.
    */
-  private requestProject(params: unknown): Project | undefined {
+  // oxfmt-ignore
+  private requestProject(params: unknown): Project | undefined { // scriptc-allow SC6107 the request value is read as a class property
     if (typeof params !== 'object' || params === null) return undefined;
     let { snapshot, project } = params as { snapshot?: unknown; project?: unknown };
     if (typeof snapshot !== 'number' || typeof project !== 'string') {
@@ -923,13 +926,13 @@ export class Session {
   // Symbols and types at locations
 
   private symbolAtPosition(params: proto.PositionParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const node = q.project.nodeAtPosition(q.sourceFile(params.file), params.position ?? 0);
     return node === undefined ? null : q.symbolResponse(q.project.symbolAtLocation(node));
   }
 
   private symbolsAtPositions(params: proto.PositionsParams): (proto.SymbolReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const file = q.sourceFile(params.file);
     return (params.positions ?? []).map((position) => {
       const node = q.project.nodeAtPosition(file, position);
@@ -938,28 +941,28 @@ export class Session {
   }
 
   private symbolAtLocation(params: proto.LocationParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponse(q.project.symbolAtLocation(q.node(params.location)));
   }
 
   private symbolsAtLocations(params: proto.LocationsParams): (proto.SymbolReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) => q.symbolResponse(q.project.symbolAtLocation(q.node(handle))));
   }
 
   private typeOfSymbol(params: proto.SymbolParams, declared: boolean): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const symbol = q.symbol(params.symbol);
     return q.typeResponse(declared ? q.project.declaredTypeOfSymbol(symbol) : q.project.typeOfSymbol(symbol));
   }
 
   private typesOfSymbols(params: proto.SymbolsParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.symbols ?? []).map((id) => q.typeResponse(q.project.typeOfSymbol(q.symbol(id))));
   }
 
   private resolveName(params: proto.ResolveNameParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     let location: Node | undefined;
     if (params.location !== undefined && params.location !== '') {
       location = q.node(params.location);
@@ -981,13 +984,13 @@ export class Session {
   }
 
   private signaturesOfType(params: proto.SignaturesOfTypeParams): (proto.SignatureReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const kind = params.kind === 1 ? backend.SignatureKind.Construct : backend.SignatureKind.Call;
     return q.project.signaturesOfType(q.type(params.type), kind).map((s) => q.signatureResponse(s));
   }
 
   private signaturesOfTypes(params: proto.SignaturesOfTypesParams): (proto.SignatureResponse | null)[][] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const kind = params.kind === 1 ? backend.SignatureKind.Construct : backend.SignatureKind.Call;
     return (params.types ?? []).map((id) =>
       q.project.signaturesOfType(q.type(id), kind).map((s) => signatureData(q.snapshot, q.projectId, s)),
@@ -995,33 +998,33 @@ export class Session {
   }
 
   private resolvedSignature(params: proto.LocationParams): proto.SignatureReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.signatureResponse(q.project.resolvedSignature(q.node(params.location)));
   }
 
   private resolvedSignatures(params: proto.LocationsParams): (proto.SignatureReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) => q.signatureResponse(q.project.resolvedSignature(q.node(handle))));
   }
 
   private contextualTypes(params: proto.LocationsParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) => q.typeResponse(q.project.contextualType(q.node(handle))));
   }
 
   private typeAtLocation(params: proto.LocationParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.typeAtLocation(q.node(params.location)));
   }
 
   private typeAtLocations(params: proto.LocationsParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) => q.typeResponse(q.project.typeAtLocation(q.node(handle))));
   }
 
   // The edits that import the actions' symbols into a file, as tsc's getImportAdderEdits writes them.
   private importAdderEdits(params: proto.ImportAdderEditsParams): proto.TextEditResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const file = q.sourceFile(params.file ?? '');
     // tsc prepares auto-imports for the request in a snapshot of its own, which takes the next snapshot ID.
     this.nextSnapshotId++;
@@ -1038,7 +1041,7 @@ export class Session {
   }
 
   private completionsAtPosition(params: proto.CompletionsParams): proto.CompletionInfoResponse | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const file = q.project.sourceFile(documentFileName(params.file));
     if (file === undefined) return null;
     let list: backend.CompletionList | undefined;
@@ -1086,13 +1089,13 @@ export class Session {
   }
 
   private typeAtPosition(params: proto.PositionParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const node = q.project.nodeAtPosition(q.sourceFile(params.file), params.position ?? 0);
     return node === undefined ? null : q.typeResponse(q.project.typeAtLocation(node));
   }
 
   private typesAtPositions(params: proto.PositionsParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const file = q.sourceFile(params.file);
     return (params.positions ?? []).map((position) => {
       const node = q.project.nodeAtPosition(file, position);
@@ -1149,7 +1152,7 @@ export class Session {
     const symbols = method === 'getMembersOfSymbol' ? backend.symbolMembers(symbol) : backend.symbolExports(symbol);
     if (snapshot === undefined) return sortFileSymbols(symbols).map((s) => fileSymbolResponse(this.files, s));
     if (symbols.length <= 1) return symbols.map((s) => symbolResponse(snapshot, s, projectId));
-    const q = this.query({ snapshot: ref?.snapshot, project: ref?.project });
+    const q = this.query(ref?.project, ref?.snapshot);
     return q.symbolResponses(q.project.sortSymbols(symbols));
   }
 
@@ -1207,12 +1210,12 @@ export class Session {
   // Checker queries
 
   private contextualType(params: proto.LocationParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.contextualType(q.node(params.location)));
   }
 
   private checkerTypeOfType(method: string, params: proto.TypeParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.type);
     const project = q.project;
     switch (method) {
@@ -1226,7 +1229,7 @@ export class Session {
 
   // The checker methods that name their type `objectId`.
   private checkerTypeOfObject(method: string, params: proto.ObjectParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.objectId);
     const project = q.project;
     switch (method) {
@@ -1239,17 +1242,17 @@ export class Session {
   }
 
   private baseTypesOfLiteralTypes(params: proto.TypesParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.types ?? []).map((id) => q.typeResponse(q.project.baseTypeOfLiteralType(q.type(id))));
   }
 
   private typeFromTypeNode(params: proto.LocationParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.typeFromTypeNode(q.node(params.location)));
   }
 
   private parameterType(params: proto.ParameterTypeParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const signature = q.signature(params.signature);
     const index = params.index ?? 0;
     if (index < 0) throw new ClientError('invalid parameter index');
@@ -1257,36 +1260,36 @@ export class Session {
   }
 
   private typePredicate(method: string, params: proto.TypeParams): boolean {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.type);
     return method === 'isArrayLikeType' ? q.project.isArrayLikeType(type) : q.project.isArrayType(type);
   }
 
   private isTypeAssignableTo(params: proto.AssignabilityParams): boolean {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.project.isTypeAssignableTo(q.type(params.source), q.type(params.target));
   }
 
   private shorthandAssignmentValueSymbol(params: proto.LocationParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponse(q.project.shorthandAssignmentValueSymbol(q.node(params.location)));
   }
 
   private typeOfSymbolAtLocation(params: proto.SymbolAtLocationParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const symbol = q.symbol(params.symbol);
     return q.typeResponse(q.project.typeOfSymbolAtLocation(symbol, q.node(params.location)));
   }
 
   private typeToTypeNode(params: proto.TypeToTypeNodeParams): Reply {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.type);
     const enclosing = optionalNode(q, params.location);
     return q.project.typeToTypeNode(type, enclosing, params.flags ?? 0) ?? 'null';
   }
 
   private signatureToSignatureDeclaration(params: proto.SignatureToDeclarationParams): Reply {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const signature = q.signature(params.signature);
     const enclosing = optionalNode(q, params.location);
     const data = q.project.signatureToSignatureDeclaration(signature, params.kind ?? 0, enclosing, params.flags ?? 0);
@@ -1294,7 +1297,7 @@ export class Session {
   }
 
   private typeToString(params: proto.TypeToTypeNodeParams): string {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.type);
     const enclosing = optionalNode(q, params.location);
     const flags = params.flags !== undefined && params.flags !== 0 ? params.flags : defaultTypeFormatFlags;
@@ -1319,27 +1322,27 @@ export class Session {
   }
 
   private isContextSensitive(params: proto.LocationParams): boolean {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.project.isContextSensitive(q.node(params.location));
   }
 
   private returnTypeOfSignature(params: proto.ObjectParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.returnTypeOfSignature(q.signature(params.objectId)));
   }
 
   private restTypeOfSignature(params: proto.SignatureParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.restTypeOfSignature(q.signature(params.signature)));
   }
 
   private returnTypesOfSignatures(params: proto.SignaturesParams): (proto.TypeReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.signatures ?? []).map((id) => q.typeResponse(q.project.returnTypeOfSignature(q.signature(id))));
   }
 
   private typePredicateOfSignature(params: proto.SignatureParams): proto.TypePredicateResponse | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const predicate = q.project.typePredicateOfSignature(q.signature(params.signature));
     if (predicate === undefined) return null;
     return {
@@ -1351,28 +1354,28 @@ export class Session {
   }
 
   private checkerTypesOfType(method: string, params: proto.TypeParams): proto.TypeReply[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.type);
     return q.typeResponses(method === 'getBaseTypes' ? q.project.baseTypes(type) : q.project.typeArguments(type));
   }
 
   private propertiesOfType(params: proto.TypeParams): proto.SymbolReply[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponses(q.project.propertiesOfType(q.type(params.type)));
   }
 
   private propertiesOfTypes(params: proto.TypesParams): proto.SymbolResponse[][] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.types ?? []).map((id) => q.project.propertiesOfType(q.type(id)).map((s) => q.symbolData(s)));
   }
 
   private propertyOfType(params: proto.NamedTypeParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponse(q.project.propertyOfType(q.type(params.type), params.name ?? ''));
   }
 
   private indexInfosOfType(params: proto.TypeParams): proto.IndexInfoResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.project.indexInfosOfType(q.type(params.type)).map((info) => ({
       keyType: typeData(q.snapshot, q.projectId, info.keyType),
       valueType: typeData(q.snapshot, q.projectId, info.valueType),
@@ -1382,7 +1385,7 @@ export class Session {
   }
 
   private branchOfConditionalType(method: string, params: proto.ObjectParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const type = q.type(params.objectId);
     return q.typeResponse(
       method === 'getTrueTypeOfConditionalType'
@@ -1392,34 +1395,34 @@ export class Session {
   }
 
   private constantValue(params: proto.LocationParams): proto.ConstantValueResponse {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return constantValueResponse(q.project.constantValue(q.node(params.location)));
   }
 
   private constantValues(params: proto.LocationsParams): proto.ConstantValueResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) => constantValueResponse(q.project.constantValue(q.node(handle))));
   }
 
   private signatureFromDeclaration(params: proto.LocationParams): proto.SignatureReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.signatureResponse(q.project.signatureFromDeclaration(q.node(params.location)));
   }
 
   private signaturesFromDeclarations(params: proto.LocationsParams): (proto.SignatureReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.locations ?? []).map((handle) =>
       q.signatureResponse(q.project.signatureFromDeclaration(q.node(handle))),
     );
   }
 
   private exportSpecifierLocalTargetSymbol(params: proto.LocationParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponse(q.project.exportSpecifierLocalTargetSymbol(q.node(params.location)));
   }
 
   private aliasedSymbol(method: string, params: proto.SymbolParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const symbol = q.symbol(params.symbol);
     return q.symbolResponse(
       method === 'getAliasedSymbol' ? q.project.aliasedSymbol(symbol) : q.project.immediateAliasedSymbol(symbol),
@@ -1427,39 +1430,39 @@ export class Session {
   }
 
   private aliasedSymbols(params: proto.SymbolsParams): (proto.SymbolReply | null)[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return (params.symbols ?? []).map((id) => q.symbolResponse(q.project.aliasedSymbol(q.symbol(id))));
   }
 
   private exportsOfModule(params: proto.SymbolParams): proto.SymbolReply[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponses(q.project.exportsOfModule(q.symbol(params.symbol)));
   }
 
   private memberInModuleExports(params: proto.NamedSymbolParams): proto.SymbolReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.symbolResponse(q.project.memberInModuleExports(q.symbol(params.symbol), params.name ?? ''));
   }
 
   private jsDocTags(params: proto.SymbolParams): proto.JSDocTagInfo[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const tags = q.project.jsDocTags(q.symbol(params.symbol));
     return tags.map((t) => (t.text === '' ? { name: t.name } : { name: t.name, text: t.text }));
   }
 
   private documentationComment(params: proto.SymbolParams): string {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.project.documentationComment(q.symbol(params.symbol));
   }
 
   private referencesToSymbolInFile(params: proto.SymbolFileParams): proto.NodeHandle[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const symbol = q.symbol(params.symbol);
     return q.project.referencesToSymbolInFile(q.sourceFile(params.file), symbol).map(nodeHandle);
   }
 
   private referencedSymbolsForNode(params: proto.ReferencedSymbolsParams): proto.ReferencedSymbolEntry[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const node = q.node(params.node);
     return q.project.referencedSymbolsForNode(node, params.position ?? 0).map((entry) => {
       const response: proto.ReferencedSymbolEntry = { definition: nodeHandle(entry.definition) };
@@ -1470,7 +1473,7 @@ export class Session {
   }
 
   private signatureUsages(params: proto.SignatureUsagesParams): proto.SignatureUsageResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.project
       .signatureUsages(q.node(params.signatureDecl))
       .map((usage) =>
@@ -1481,12 +1484,12 @@ export class Session {
   }
 
   private intrinsicType(name: backend.IntrinsicTypeName, params: proto.ProjectParams): proto.TypeReply | null {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return q.typeResponse(q.project.intrinsicType(name));
   }
 
   private wellKnownSymbols(params: proto.ProjectParams): proto.WellKnownSymbolsResponse {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     return {
       unknown: registerSymbol(q.snapshot, q.project.unknownSymbol(), q.projectId),
       undefined: registerSymbol(q.snapshot, q.project.undefinedSymbol(), q.projectId),
@@ -1498,7 +1501,7 @@ export class Session {
 
   // The diagnostics of each of `files`, one list after another, or of the whole program without `files`.
   private fileDiagnostics(kind: backend.DiagnosticKind, params: proto.FilesParams): proto.DiagnosticResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const context = includeFormattingContext(params);
     if (params.files === undefined || params.files === null) {
       return q.project.diagnostics(kind, undefined, context).map((d) => diagnosticResponse(d, context));
@@ -1510,7 +1513,7 @@ export class Session {
   }
 
   private diagnosticsOfCheckedFiles(params: proto.FilesParams): proto.CheckedFileDiagnosticsResponse {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const context = includeFormattingContext(params);
     const result = q.project.checkedFileDiagnostics(
       (params.files ?? []).map((file) => q.sourceFile(file)),
@@ -1526,7 +1529,7 @@ export class Session {
     kind: backend.DiagnosticKind,
     params: proto.DiagnosticsParams,
   ): proto.DiagnosticResponse[] {
-    const q = this.query(params);
+    const q = this.query(params.project, params.snapshot);
     const context = includeFormattingContext(params);
     return q.project.diagnostics(kind, undefined, context).map((d) => diagnosticResponse(d, context));
   }
@@ -1559,9 +1562,9 @@ export class Session {
     return snapshot;
   }
 
-  private query(params: proto.ProjectParams): Query {
-    const snapshot = this.snapshot(params.snapshot);
-    return new Query(snapshot, snapshot.project(params.project));
+  private query(project: string | undefined, snapshot: number | undefined): Query {
+    const state = this.snapshot(snapshot);
+    return new Query(state, state.project(project));
   }
 
   private projectHost(): backend.ProjectHost {
@@ -1763,7 +1766,7 @@ function symbolData(snapshot: SnapshotData, symbol: Symbol, projectId: string): 
   if (backend.symbolOwnerFile(symbol) !== undefined) return fileSymbolResponse(snapshot.files, symbol);
   const id = registerSymbol(snapshot, symbol, projectId);
   const project = snapshot.symbolProjects.get(id) ?? projectId;
-  const reference = { kind: SymbolOwnerKind.Snapshot, snapshot: snapshot.id, project, id };
+  const reference: proto.SymbolReference = { kind: SymbolOwnerKind.Snapshot, snapshot: snapshot.id, project, id };
   return buildSymbolResponse(snapshot.files, symbol, reference);
 }
 
