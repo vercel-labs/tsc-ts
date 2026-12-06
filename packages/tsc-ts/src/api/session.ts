@@ -443,6 +443,8 @@ export class Session {
         return JSON.stringify(this.typePredicate(method, params as proto.TypeParams));
       case 'isTypeAssignableTo':
         return JSON.stringify(this.isTypeAssignableTo(params as proto.AssignabilityParams));
+      case 'areTypesAssignable':
+        return JSON.stringify(this.typesAssignable(params as proto.AssignabilityPairsParams));
       case 'getShorthandAssignmentValueSymbol':
         return JSON.stringify(this.shorthandAssignmentValueSymbol(params as proto.LocationParams));
       case 'getTypeOfSymbolAtLocation':
@@ -474,6 +476,8 @@ export class Session {
         return JSON.stringify(this.propertiesOfTypes(params as proto.TypesParams));
       case 'getPropertyOfType':
         return JSON.stringify(this.propertyOfType(params as proto.NamedTypeParams));
+      case 'getPropertyOfTypes':
+        return JSON.stringify(this.propertyOfTypes(params as proto.NamedTypesParams));
       case 'getIndexInfosOfType':
         return JSON.stringify(this.indexInfosOfType(params as proto.TypeParams));
       case 'getTrueTypeOfConditionalType':
@@ -1367,6 +1371,23 @@ export class Session {
   private propertiesOfTypes(params: proto.TypesParams): proto.SymbolResponse[][] {
     const q = this.query(params.project, params.snapshot);
     return (params.types ?? []).map((id) => q.project.propertiesOfType(q.type(id)).map((s) => q.symbolData(s)));
+  }
+
+  /** getPropertyOfType for each (type, name) pair, in order; each element is
+   *,  the property or null, exactly as the single query answers it. */
+  private propertyOfTypes(params: proto.NamedTypesParams): (proto.SymbolReply | null)[] {
+    const q = this.query(params);
+    const types = params.types ?? [];
+    const names = params.names ?? [];
+    return types.map((id, i) => q.symbolResponse(q.project.propertyOfType(q.type(id), names[i] ?? '')));
+  }
+
+  /** isTypeAssignableTo for each (source, target) pair, in order. */
+  private typesAssignable(params: proto.AssignabilityPairsParams): boolean[] {
+    const q = this.query(params);
+    const sources = params.sources ?? [];
+    const targets = params.targets ?? [];
+    return sources.map((id, i) => q.project.isTypeAssignableTo(q.type(id), q.type(targets[i] ?? 0)));
   }
 
   private propertyOfType(params: proto.NamedTypeParams): proto.SymbolReply | null {
