@@ -64,6 +64,8 @@ npm run build:oracle     # tsgo reference builds in packages/tsgo/dist
 
 `package.json` pins scriptc `0.5.1`, with its `@scriptc/threads` package. The build fails with any other version.
 
+`npm run build:native` compiles with scriptc's `--strict`, which fails on the findings that make native code run slower than its types allow: conversions that copy, dynamic-tier functions and performance hints. A `// scriptc-allow <code> <reason>` comment opts the finding on its line out.
+
 ## Compiler
 
 `packages/tsc-ts/src/compiler` is the compiler, ported from tsgo 7.0.2 as idiomatic TypeScript. Each part is compared with tsgo on TypeScript's test corpus (about 12,500 files, 17,000 units after splitting multi-file cases):

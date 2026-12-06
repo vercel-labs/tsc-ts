@@ -179,7 +179,8 @@ function buildArgs(entry, output, api) {
   const args = ['build', entry];
   if (values.dev) args.push('--optimization=dev');
   else {
-    args.push('--optimization=speed', '--detached-exit');
+    // The optimized build is the shipped one: strict catches code that runs slower than the source's types allow.
+    args.push('--optimization=speed', '--detached-exit', '--strict');
     if (process.platform === 'linux' && hasSecondProfilePhase()) args.push('--exceptions=rare');
     if (generate === undefined) {
       if (profile !== undefined) args.push(`--profile-use=${profile}`);
