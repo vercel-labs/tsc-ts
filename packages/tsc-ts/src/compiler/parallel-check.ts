@@ -2676,11 +2676,7 @@ export function startParallelCheck(
   // A pinned sharing run shares (and the pre-phase, where it arms, builds the same object); the static
   // rule's choice is a recommendation and does not start sharing on either schedule.
   const sharing =
-    (prephase || (sharesResults && pinnedSharing)) &&
-    shared &&
-    !mainChecks &&
-    count > 1 &&
-    count <= maxSharingCheckers
+    (prephase || (sharesResults && pinnedSharing)) && shared && !mainChecks && count > 1 && count <= maxSharingCheckers
       ? threadSharingOf(
           count,
           order,
