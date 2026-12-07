@@ -4,16 +4,18 @@
  * In scriptc builds the main thread starts N checker threads and only collects their results
  * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Checking a file is not
  * independent of the files its checker checked before it: a checker caches the types it resolves, and
- * where an infinitely circular instantiation (TS5115) is reported depends on that state. So every
- * file's checker, and its place in that checker's order, are fixed before checking starts: the files
- * are spread over the checkers from the program's import graph (`checkerAssociation`), and each
- * checker checks its own files in program order (`planStaticSchedule`, `takePosition`). No checker
- * takes a file from another while checking, and checkers do not share results, so a run reports the
- * same diagnostics every time, whatever order the checkers finish in. The threads send back the
- * semantic diagnostics of their files (and under `noEmit` with declarations, their declaration
- * diagnostics) and their global diagnostics, and the main thread reports them like a single checker
- * would. When the program emits, each checker also emits the files it checks, right after checking
- * each one, as tsgo emits on its checkers, and sends back what it wrote (`checkersEmit`).
+ * an infinitely circular instantiation (TS5115) is reported from that state. The checkers therefore
+ * take files from the schedule's shared queue (`planSchedule`): an idle checker takes the next file,
+ * or the remaining files of the checker whose range is the slowest to finish, so the last heavy files
+ * do not set the wall. What a run reports does not depend on that order: every file's diagnostics and
+ * the threads' global diagnostics are sorted and deduplicated when the main thread merges them
+ * (`sortAndDeduplicateDiagnostics`), and the declarations checkers share are resolved before checking
+ * starts (the library pre-phase), so a run reports the same diagnostics however the checkers'
+ * finishes interleave. The threads send back the semantic diagnostics of their files (and under
+ * `noEmit` with declarations, their declaration diagnostics) and their global diagnostics, and the
+ * main thread reports them like a single checker would. When the program emits, each checker also
+ * emits the files it checks, right after checking each one, as tsgo emits on its checkers, and sends
+ * back what it wrote (`checkersEmit`).
  *
  * Emitting without checking reports no diagnostics, so those threads keep the schedule that balances
  * their work (`planSchedule`): the costliest files first, groups of files that share costly
@@ -1890,7 +1892,12 @@ function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: numb
   for (let i = 0; i < n; i++)
     if (checkedFile[i] === 0 && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!))
       candidate[i] = 1;
-  const roots = prephaseSharedRoots(plan.order, plan.ranges, count, program.addedFiles(), candidate);
+  // The checkers a checked file would be assigned to, from the program alone (`checkerAssociation`): the
+  // schedule may be a shared queue, where which checker takes a file is not fixed before checking, but the roots
+  // worth resolving are the ones more than one checker's share of the program imports, and that share depends only
+  // on the program and the count.
+  const association = checkerAssociation(program, count);
+  const roots = prephaseSharedRoots(plan.order, association.checkers, program.addedFiles(), candidate);
   roots.sort((a, b) => files[b]!.end - files[a]!.end || a - b);
   return roots;
 }
@@ -1903,8 +1910,7 @@ function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: numb
  */
 export function prephaseSharedRoots(
   order: readonly number[],
-  ranges: readonly number[],
-  count: number,
+  checkerOf: Int32Array,
   edges: readonly (readonly number[])[],
   candidate: Uint8Array,
 ): number[] {
@@ -1912,17 +1918,15 @@ export function prephaseSharedRoots(
   const first = new Int32Array(n).fill(-1);
   const second = new Int32Array(n).fill(-1);
   const touched: number[] = [];
-  for (let c = 0; c < count; c++) {
-    for (let p = ranges[2 * c] ?? 0; p < (ranges[2 * c + 1] ?? 0); p++) {
-      const i = order[p]!;
-      if (i < 0) continue;
-      for (const k of edges[i]!) {
-        if (candidate[k] === 0) continue;
-        if (first[k] === -1) {
-          first[k] = c;
-          touched.push(k);
-        } else if (second[k] === -1 && first[k] !== c) second[k] = c;
-      }
+  for (const i of order) {
+    if (i < 0) continue;
+    const c = checkerOf[i]!;
+    for (const k of edges[i]!) {
+      if (candidate[k] === 0) continue;
+      if (first[k] === -1) {
+        first[k] = c;
+        touched.push(k);
+      } else if (second[k] === -1 && first[k] !== c) second[k] = c;
     }
   }
   return touched.filter((k) => second[k] !== -1);
@@ -2004,8 +2008,11 @@ export function checkFromQueue(
         process.stderr.write(
           `prephase: thread ${threadSharing.data.index} resolves ${threadSharing.prephaseRoots[0]} roots\n`,
         );
+      mark('prephase slice');
       resolveLibrarySlice(checked.checker);
+      mark('prephase resolved');
       waitForLibrarySlices(checked.checker);
+      mark('prephase done');
     }
   }
   for (;;) {
@@ -2466,11 +2473,17 @@ export function startParallelCheck(
   const structureOf = (): CheckStructure => (structure ??= checkStructure(checked, checkedOrder));
   let costs: CheckCosts | undefined = undefined;
   const costOf = (): CheckCosts => (costs ??= costOrder(checked));
-  // Checking fixes each file's checker before the checkers start, so that its diagnostics do not
-  // depend on the order the checkers finish in; emitting alone does not report diagnostics, so it
-  // keeps the schedule that balances the checkers' work.
+  // Checking and emitting take files from the shared queue (`planSchedule`): the costliest files first, groups of
+  // files that share costly declarations as a whole, then a range of neighboring files of its own, then the end of
+  // other checkers' ranges where that makes them finish earlier, so an idle checker takes the last heavy files of
+  // the slowest one. Checking's output does not depend on that order: the diagnostics are sorted and deduplicated
+  // where the main thread merges them, and the declarations checkers share are resolved before checking starts.
+  // `TSC_TS_CHECK_DYNAMIC=0` keeps each checker's fixed range instead.
+  const dynamicCheck = (process.env.TSC_TS_CHECK_DYNAMIC ?? '1') !== '0';
   const planFor = (checkers: number): CheckPlan =>
-    checking ? planStaticSchedule(checked, checkers, checkedOrder) : planSchedule(checked, checkers, costOf(), false);
+    checking && !dynamicCheck
+      ? planStaticSchedule(checked, checkers, checkedOrder)
+      : planSchedule(checked, checkers, costOf(), false);
   let plan = planFor(count);
   const signals = checkSignals(checked, plan, structureOf, count, config);
   if (config !== undefined) config.signals = signals;
@@ -2647,7 +2660,7 @@ export function startParallelCheck(
   // (`prephaseRootFiles`) in deterministic slices before checking, when those roots are large enough
   // that repeating their resolution in every checker costs more than resolving them once up front.
   // On by default; `TSC_TS_PREPHASE=0` turns it off, and the gate below decides per program.
-  const prephaseEnabled = process.env.TSC_TS_PREPHASE !== '0' && checking && staticOrder && count > 1;
+  const prephaseEnabled = process.env.TSC_TS_PREPHASE !== '0' && checking && (staticOrder || dynamicCheck) && count > 1;
   // The roots cannot total more than the program's declaration text, so a smaller total skips the scan.
   let declarationChars = 0;
   if (prephaseEnabled) for (const file of files) if (file.isDeclarationFile) declarationChars += file.end;
@@ -2660,8 +2673,10 @@ export function startParallelCheck(
     process.stderr.write(
       `prephase: ${prephase ? 'runs' : 'skipped'}, ${libraryRoots.length} library roots, ${Math.round(rootChars / 1000)}K chars\n`,
     );
+  // A pinned sharing run shares (and the pre-phase, where it arms, builds the same object); the static
+  // rule's choice is a recommendation and does not start sharing on either schedule.
   const sharing =
-    (prephase || (sharesResults && (!staticOrder || pinnedSharing))) &&
+    (prephase || (sharesResults && pinnedSharing)) &&
     shared &&
     !mainChecks &&
     count > 1 &&

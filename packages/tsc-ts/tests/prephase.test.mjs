@@ -14,13 +14,6 @@ const { prephaseRootsFor, prephaseSharedRoots } = await import(
   pathToFileURL(join(out, 'compiler/parallel-check.js')).href
 );
 
-/** `count` checkers, each with the positions of `order` it took (`ranges`), and the files each checked file adds. */
-function rangesOf(count) {
-  const ranges = [];
-  for (let c = 0; c < count; c++) ranges.push(c, c + 1);
-  return ranges;
-}
-
 test('the checkers get roots only where the main thread armed the pass', () => {
   // Pinned sharing creates the sharing object even where the roots are below the threshold; the workers must
   // not start a pre-phase the main thread skipped.
@@ -32,36 +25,44 @@ test('the checkers get roots only where the main thread armed the pass', () => {
 test('a candidate two checkers import is a root', () => {
   const candidate = new Uint8Array(3);
   candidate[2] = 1;
-  assert.deepEqual(prephaseSharedRoots([0, 1], [0, 1, 1, 2], 2, [[2], [2]], candidate), [2]);
+  assert.deepEqual(prephaseSharedRoots([0, 1], Int32Array.of(0, 1), [[2], [2]], candidate), [2]);
 });
 
 test('a candidate one checker imports is not a root, however many of its files import it', () => {
   const candidate = new Uint8Array(3);
   candidate[2] = 1;
-  assert.deepEqual(prephaseSharedRoots([0, 1], [0, 2, 2, 2], 2, [[2], [2], []], candidate), []);
+  assert.deepEqual(prephaseSharedRoots([0, 1], Int32Array.of(0, 0), [[2], [2]], candidate), []);
 });
 
 test('checkers 32 apart are two checkers', () => {
   // The count passes 32 (`maxSharingCheckers` is 1023): a bit mask folds checkers `c` and `c + 32` into one bit.
   const count = 40;
   const order = [];
-  for (let c = 0; c < count; c++) order.push(c);
+  const checkerOf = new Int32Array(count);
   const edges = [];
-  for (let c = 0; c < count; c++) edges.push(c === 0 || c === 32 ? [40] : []);
+  for (let c = 0; c < count; c++) {
+    order.push(c);
+    checkerOf[c] = c;
+    edges.push(c === 0 || c === 32 ? [40] : []);
+  }
   const candidate = new Uint8Array(41);
   candidate[40] = 1;
-  assert.deepEqual(prephaseSharedRoots(order, rangesOf(count), count, edges, candidate), [40]);
+  assert.deepEqual(prephaseSharedRoots(order, checkerOf, edges, candidate), [40]);
 });
 
 test('checkers 1 and 33 are two checkers', () => {
   const count = 40;
   const order = [];
-  for (let c = 0; c < count; c++) order.push(c);
+  const checkerOf = new Int32Array(count);
   const edges = [];
-  for (let c = 0; c < count; c++) edges.push(c === 1 || c === 33 ? [40] : []);
+  for (let c = 0; c < count; c++) {
+    order.push(c);
+    checkerOf[c] = c;
+    edges.push(c === 1 || c === 33 ? [40] : []);
+  }
   const candidate = new Uint8Array(41);
   candidate[40] = 1;
-  assert.deepEqual(prephaseSharedRoots(order, rangesOf(count), count, edges, candidate), [40]);
+  assert.deepEqual(prephaseSharedRoots(order, checkerOf, edges, candidate), [40]);
 });
 
 /** A project whose checked files import `shared` and, when given, one pad file each. The declarations live in
