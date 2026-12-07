@@ -846,12 +846,15 @@ class Binder extends NodeVisitor {
       case SyntaxKind.BinaryExpression:
         switch (getAssignmentDeclarationKind(node)) {
           case JSDeclarationKind.ModuleExports:
+            if (!this.isTopLevelExpressionStatementOf(node)) this.file.aliasMarkerNeedsFullWalk = true;
             this.bindModuleExportsAssignment(node as BinaryExpression);
             break;
           case JSDeclarationKind.ExportsProperty:
+            if (!this.isTopLevelExpressionStatementOf(node)) this.file.aliasMarkerNeedsFullWalk = true;
             this.bindExportsOrObjectDefineProperty(node);
             break;
           case JSDeclarationKind.Property:
+            this.file.hasExpandoAssignment = true;
             this.bindExpandoPropertyAssignment(node);
             break;
           case JSDeclarationKind.ThisProperty:
@@ -2058,7 +2061,34 @@ class Binder extends NodeVisitor {
     }
   }
 
+  /** Whether `node` is a statement of the file or of a module block of a file-level module declaration. */
+  private isFileOrModuleBlockStatementOf(node: Node): boolean {
+    const parent = node.parent;
+    if (parent === undefined) return false;
+    if (parent.kind === SyntaxKind.SourceFile) return true;
+    return (
+      parent.kind === SyntaxKind.ModuleBlock &&
+      parent.parent !== undefined &&
+      parent.parent.kind === SyntaxKind.ModuleDeclaration &&
+      parent.parent.parent?.kind === SyntaxKind.SourceFile
+    );
+  }
+
+  /**
+   * Whether `node` is the expression of a file-level expression statement: the only place a
+   * `module.exports =` / `exports.x =` assignment marks declaration aliases.
+   */
+  private isTopLevelExpressionStatementOf(node: Node): boolean {
+    const parent = node.parent;
+    return (
+      parent !== undefined &&
+      parent.kind === SyntaxKind.ExpressionStatement &&
+      parent.parent?.kind === SyntaxKind.SourceFile
+    );
+  }
+
   bindExportDeclaration(node: ExportDeclaration): void {
+    if (!this.isFileOrModuleBlockStatementOf(node)) this.file.aliasMarkerNeedsFullWalk = true;
     const containerSymbol = getSymbol(this.container);
     if (containerSymbol === undefined)
       // `export *` in a block.
@@ -2077,6 +2107,7 @@ class Binder extends NodeVisitor {
   }
 
   bindExportAssignment(node: ExportAssignment): void {
+    if (!this.isFileOrModuleBlockStatementOf(node)) this.file.aliasMarkerNeedsFullWalk = true;
     const containerSymbol = getSymbol(this.container);
     if (containerSymbol === undefined) {
       // An export assignment in a block.

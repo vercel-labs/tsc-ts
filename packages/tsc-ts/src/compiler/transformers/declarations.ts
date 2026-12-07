@@ -310,7 +310,15 @@ export class DeclarationTransformer extends Transformer {
     // `module.exports =` first: `exports.x` members are nested under its name.
     if (file.commonJSModuleIndicator !== undefined)
       file.forEachChild(new ExpressionWalker(this, ExpressionWalkerKind.ModuleExports));
-    file.forEachChild(new ExpressionWalker(this, ExpressionWalkerKind.Members));
+    // The Members walk records expando and CommonJS member declarations. Both need a JavaScript
+    // file: `getAssignmentDeclarationKind` classifies `exports.x =` and `Object.defineProperty(exports,
+    // …)` only in JavaScript, and an expando assignment collects its symbol from the binder's
+    // JavaScript-only assignment binding. A TypeScript file without a CommonJS indicator has nothing
+    // for the walk to record, so it is skipped.
+    // A file with expando assignments needs the nested walk: without checking, nothing bound
+    // the host functions' members before declaration emit.
+    if (file.isJS() || file.commonJSModuleIndicator !== undefined || file.hasExpandoAssignment)
+      file.forEachChild(new ExpressionWalker(this, ExpressionWalkerKind.Members));
     const statements = this.visitNodes(file.statements)!;
     let combined = this.appendCjsExports(this.transformAndReplaceLatePaintedStatements(statements));
     combined.pos = statements.pos;
