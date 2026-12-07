@@ -35,7 +35,8 @@ import { generateTSConfig } from './init.js';
 import { isIncremental, type CompilerOptions } from './options.js';
 import { combinePaths, getDirectoryPath, normalizePath } from './path.js';
 import { checkerThreads } from './parallel-check.js';
-import { ParseSession, parallelParse, reportPreparedFiles } from './parallel-parse.js';
+import { largeLibraries, ParseSession, parallelParse, reportPreparedFiles } from './parallel-parse.js';
+import { getDefaultLibFileName, getLibFileName } from './program-utilities.js';
 import { preParseConfig, type RunConfig } from './run-config.js';
 import { openRecord } from './run-record-read.js';
 import { showConfig, type ShowConfigInput } from './show-config.js';
@@ -481,7 +482,9 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
         // whose files can make the shipped libraries checkable keeps the parse threads.
         let libraries = session.spawned ? LazyLibraries.None : lazyLibrariesDecision(sys, fs, config);
         if (process.env.TSC_TS_LAZY_LIBS === '0') libraries = LazyLibraries.None;
-        if (libraries === LazyLibraries.Threads) session.startThreads();
+        // Threads pay only where the text they load is large: automatic type packages, whose
+        // size is unknown until they are read, or a library that takes a thread 50 ms or more.
+        if (libraries === LazyLibraries.Threads && parseThreadsPay(sys, fs, config)) session.startThreads();
         const loader = new FileLoader(host, config, libraries === LazyLibraries.Lazy);
         let rootFilesAdded = false;
         // The build info lists the real paths of the `package.json` files module resolution looked up:
@@ -601,6 +604,34 @@ function isJavaScriptFileName(fileName: string): boolean {
   if (dot < 0) return false;
   const extension = fileName.slice(dot).toLowerCase();
   return extension === '.js' || extension === '.jsx' || extension === '.mjs' || extension === '.cjs';
+}
+
+/**
+ * Whether a program whose libraries cannot be left lazy has enough library text for parse threads to
+ * pay for their start: automatic type packages, whose size is unknown until they are read, or a
+ * default or explicit library set that includes one of the large libraries. A program of a few tiny
+ * files with `lib: ["es2022"]` parses its 568 KB serially, which costs less than starting a thread
+ * per core and waking it through a pipe.
+ */
+function parseThreadsPay(sys: System, fs: CachedFileSystem, config: ProjectConfig): boolean {
+  const options = config.options;
+  if ((options.types !== undefined && options.types.length > 0) || options.typeRoots !== undefined) return true;
+  const configDirectory =
+    options.configFilePath !== undefined ? getDirectoryPath(options.configFilePath) : sys.currentDirectory;
+  if (
+    fs.directoryExists(combinePaths(configDirectory, 'node_modules/@types')) ||
+    fs.directoryExists(combinePaths(sys.currentDirectory, 'node_modules/@types'))
+  )
+    return true;
+  const lib = options.lib;
+  if (lib === undefined) {
+    const name = getDefaultLibFileName(options);
+    // The default libraries of these targets reference dom (`lib.d.ts`, `lib.es6.d.ts`,
+    // `lib.es2022.full.d.ts`); the ES2015 target keeps the old `es6` name.
+    return name === 'lib.d.ts' || name === 'lib.es6.d.ts' || name.endsWith('.full.d.ts');
+  }
+  for (const name of lib) if (largeLibraries.has(getLibFileName(name))) return true;
+  return false;
 }
 
 /** Root file tasks the main thread adds each time a parse thread returns a chunk (`FileLoader.addRootFiles`). */
