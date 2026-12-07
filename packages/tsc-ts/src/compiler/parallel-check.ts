@@ -647,7 +647,6 @@ export function memoryLimit(): number {
   return (processMemoryLimit = limit);
 }
 
-
 /** The program whose text lengths `textLengths` holds. */
 let lengthsProgram: Program | undefined = undefined;
 let lengthsOfProgram: number[] = [];
