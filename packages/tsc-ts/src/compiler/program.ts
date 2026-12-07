@@ -706,7 +706,16 @@ export class Program {
     for (const diagnostic of this.includeProcessor.diagnostics(this)) {
       if (diagnostic.file !== undefined && diagnostic.file.fileName === file.fileName) result.push(diagnostic);
     }
-    return result.sort(compareDiagnostics);
+    for (let i = 1; i < result.length; i++) {
+      const diagnostic = result[i]!;
+      let j = i - 1;
+      while (j >= 0 && compareDiagnostics(result[j]!, diagnostic) > 0) {
+        result[j + 1] = result[j]!;
+        j--;
+      }
+      result[j + 1] = diagnostic;
+    }
+    return result;
   }
 
   /** Diagnostics of module and type reference resolution. */
@@ -1497,7 +1506,15 @@ export function sortAndDeduplicateDiagnostics(diagnostics: readonly Diagnostic[]
       const related: Diagnostic[] = [];
       for (let k = 0; k < n; k++) for (const info of sorted[i + k].relatedInformation) related.push(info);
       if (related.length > 0) {
-        related.sort(compareDiagnostics);
+        for (let i = 1; i < related.length; i++) {
+          const info = related[i]!;
+          let j = i - 1;
+          while (j >= 0 && compareDiagnostics(related[j]!, info) > 0) {
+            related[j + 1] = related[j]!;
+            j--;
+          }
+          related[j + 1] = info;
+        }
         const compacted: Diagnostic[] = [];
         for (const info of related) {
           if (compacted.length === 0 || !equalDiagnostics(compacted[compacted.length - 1]!, info)) compacted.push(info);

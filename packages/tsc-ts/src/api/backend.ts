@@ -1613,8 +1613,10 @@ export function signatureTarget(signature: Signature): Signature | undefined {
 // Conversions.
 
 // Describes an exception thrown by the compiler, like a Go panic message.
-export function panicMessage(e: unknown): string {
-  return 'panic: ' + (e instanceof Error ? e.message : String(e));
+// oxfmt-ignore
+export function panicMessage(e: unknown): string { // scriptc-allow SC6107 String() of an arbitrary thrown value must call its toString, as Node does
+  // oxfmt-ignore
+  return 'panic: ' + (e instanceof Error ? e.message : String(e)); // scriptc-allow SC6107 the toString adapter of an arbitrary thrown value is a runtime boundary
 }
 
 // Diagnostics.

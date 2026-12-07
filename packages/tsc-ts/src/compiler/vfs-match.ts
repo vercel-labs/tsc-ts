@@ -142,7 +142,20 @@ function getBasePaths(path: string, includes: readonly string[], caseSensitive: 
     const absolute = isRootedDiskPath(include) ? include : normalizePath(combinePaths(path, include));
     includeBasePaths.push(getIncludeBasePath(absolute));
   }
-  includeBasePaths.sort(caseSensitive ? compareCodePoints : compareStringsCaseInsensitive);
+  for (let i = 1; i < includeBasePaths.length; i++) {
+    const path = includeBasePaths[i]!;
+    let j = i - 1;
+    while (
+      j >= 0 &&
+      (caseSensitive
+        ? compareCodePoints(includeBasePaths[j]!, path) > 0
+        : compareStringsCaseInsensitive(includeBasePaths[j]!, path) > 0)
+    ) {
+      includeBasePaths[j + 1] = includeBasePaths[j]!;
+      j--;
+    }
+    includeBasePaths[j + 1] = path;
+  }
   for (const includeBasePath of includeBasePaths) {
     let contained = false;
     for (const basePath of basePaths) {
