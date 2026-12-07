@@ -16,6 +16,7 @@
 import type { Program } from './program.js';
 import type { SourceFile } from './ast.js';
 import { utf8Length } from './character-codes.js';
+import { getDirectoryPath } from './path.js';
 
 /** A file's base weight is its node count plus its text in 100-byte units, at least 1. */
 const textWeightDivisor = 100;
@@ -237,4 +238,76 @@ function associateInOrder(
     checkerWeights[best]! += fileWeight;
   }
   return associations;
+}
+
+/** Packs expensive import groups first, favoring queues that already contain their siblings or use their dependencies. */
+export function clusteredCheckerQueues(
+  files: readonly SourceFile[],
+  order: readonly number[],
+  cost: readonly number[],
+  imports: readonly (readonly number[])[],
+  libraryCost: readonly number[],
+  groups: readonly number[][],
+  count: number,
+): number[][] {
+  const grouped = new Set<number>();
+  const entries: number[][] = groups.slice();
+  for (const group of groups) for (const i of group) grouped.add(i);
+  let total = 0;
+  for (const i of order) {
+    total += cost[i]!;
+    if (!grouped.has(i)) entries.push([i]);
+  }
+  const entryCost = (entry: readonly number[]): number => {
+    let sum = 0;
+    for (const i of entry) sum += cost[i]!;
+    return sum;
+  };
+  entries.sort((a, b) => entryCost(b) - entryCost(a) || a[0]! - b[0]!);
+  const ceiling = (total / count) * 1.25;
+  const queues: number[][] = [];
+  const loads: number[] = [];
+  const dirs: Set<string>[] = [];
+  const used: Set<number>[] = [];
+  for (let c = 0; c < count; c++) {
+    queues.push([]);
+    loads.push(0);
+    dirs.push(new Set<string>());
+    used.push(new Set<number>());
+  }
+  for (const entry of entries) {
+    const weight = entryCost(entry);
+    const directories = new Set<string>();
+    const dependencies = new Set<number>();
+    for (const i of entry) {
+      directories.add(getDirectoryPath(files[i]!.path));
+      dependencies.add(i);
+      for (const dependency of imports[i]!) dependencies.add(dependency);
+    }
+    let least = 0;
+    let best = -1;
+    let bestScore = Infinity;
+    for (let c = 0; c < count; c++) {
+      const load = loads[c]!;
+      if (load < loads[least]!) least = c;
+      if (load + weight > ceiling) continue;
+      let directoryAffinity = 0;
+      let importAffinity = 0;
+      for (const directory of directories) if (dirs[c]!.has(directory)) directoryAffinity += weight / directories.size;
+      for (const dependency of dependencies)
+        if (used[c]!.has(dependency)) importAffinity += libraryCost[dependency]! + cost[dependency]!;
+      const score = load - 2 * directoryAffinity - Math.min(weight, importAffinity);
+      if (score < bestScore || (score === bestScore && load < loads[best]!)) {
+        best = c;
+        bestScore = score;
+      }
+    }
+    const owner = best < 0 ? least : best;
+    loads[owner]! += weight;
+    for (const i of entry) queues[owner]!.push(i);
+    for (const directory of directories) dirs[owner]!.add(directory);
+    for (const dependency of dependencies) used[owner]!.add(dependency);
+  }
+  for (const queue of queues) queue.sort((a, b) => cost[b]! - cost[a]! || a - b);
+  return queues;
 }

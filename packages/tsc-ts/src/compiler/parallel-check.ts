@@ -2,18 +2,10 @@
  * Checking on several threads (`--checkers N`).
  *
  * In scriptc builds the main thread starts N checker threads and only collects their results
- * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Checking a file is not
- * independent of the files its checker checked before it: a checker caches the types it resolves, and
- * where an infinitely circular instantiation (TS5115) is reported depends on that state. So every
- * file's checker, and its place in that checker's order, are fixed before checking starts: the files
- * are spread over the checkers from the program's import graph (`checkerAssociation`), and each
- * checker checks its own files in program order (`planStaticSchedule`, `takePosition`). No checker
- * takes a file from another while checking, and checkers do not share results, so a run reports the
- * same diagnostics every time, whatever order the checkers finish in. The threads send back the
- * semantic diagnostics of their files (and under `noEmit` with declarations, their declaration
- * diagnostics) and their global diagnostics, and the main thread reports them like a single checker
- * would. When the program emits, each checker also emits the files it checks, right after checking
- * each one, as tsgo emits on its checkers, and sends back what it wrote (`checkersEmit`).
+ * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. The static schedule fixes each
+ * file's checker and its order because a checker's type caches can affect diagnostics such as TS5115.
+ * Full native no-emit checks can first try locality-clustered queues with work stealing, replaying
+ * the static schedule if that pass hits a checker limit or leaves files unchecked.
  *
  * Emitting without checking reports no diagnostics, so those threads keep the schedule that balances
  * their work (`planSchedule`): the costliest files first, groups of files that share costly
@@ -61,7 +53,7 @@ import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
 import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
-import { checkerAssociation } from './checker-association.js';
+import { checkerAssociation, clusteredCheckerQueues } from './checker-association.js';
 import {
   forbiddenWords,
   isForbidden,
@@ -892,8 +884,8 @@ function isExternalModuleFile(file: SourceFile): boolean {
  * The shared schedule (an Int32Array over a SharedArrayBuffer). Header: [0] the cursor of the
  * shared queue, [1] a lock, [2] the number of leading positions of the order that every checker
  * takes from the shared queue first, -1 when the whole order is one shared queue, or `staticSchedule`
- * when each checker takes only its own range (`planStaticSchedule`), [3] the number
- * of checkers, [4] the number of positions with costs (0 for none), [5] the number of libraries, [6]
+ * when each checker takes only its own range (`planStaticSchedule`), or `stealingSchedule` for
+ * local queues with atomic head and tail offsets and prefix costs. [3] is the number of checkers, [4] the number of positions with costs (0 for none), [5] the number of libraries, [6]
  * the words of a set of libraries, [7] the number of library references. Then, for each checker, the
  * start and end of its range of positions; with costs, for each position the text length of its file
  * and the start of its libraries in the library references (one more start at the end), the library
@@ -923,6 +915,10 @@ const scheduleHeader = 8;
  * the type, so which checker checks a file, and in which order, is part of the diagnostics.
  */
 export const staticSchedule = -3;
+
+const stealingSchedule = -4;
+const queueOffsetMask = 0xffff;
+const queueHeadStep = 0x10000;
 
 export function newSchedule(count: number, positions = 0, libraries = 0, references = 0): SharedArrayBuffer {
   const words = (libraries + 31) >> 5;
@@ -977,7 +973,7 @@ export class SchedulePlan {
   }
 
   length(position: number): number {
-    return this.data[position]!;
+    return this.data[position | 0]!;
   }
 
   /** The start of the libraries of `position` in the references (`referenceStart(position + 1)` is its end). */
@@ -1066,6 +1062,7 @@ export function takePosition(
   if (reserved.length > 0) return reserved.shift()!;
   const heavy = Atomics.load(schedule, 2);
   if (heavy === staticSchedule) return takeOwnPosition(schedule, index);
+  if (heavy === stealingSchedule) return takeClusteredPosition(schedule, index, plan!);
   if (heavy < 0) {
     const k = Atomics.add(schedule, 0, 1);
     return k < length ? k : -1;
@@ -1102,6 +1099,44 @@ export function takePosition(
   markResolved(schedule, plan, index, lo);
   Atomics.store(schedule, 1, 0);
   return lo;
+}
+
+/** Claims one endpoint by swapping both offsets together, so the owner and thieves cannot both take the last file. */
+function takeClusteredPosition(schedule: Int32Array, index: number, plan: SchedulePlan): number {
+  const own = (scheduleHeader + 2 * index) | 0;
+  const start = Atomics.load(schedule, own);
+  const stateAt = (own + 1) | 0;
+  for (;;) {
+    const state = Atomics.load(schedule, stateAt);
+    const head = state >>> 16;
+    if (head === (state & queueOffsetMask)) break;
+    if (Atomics.compareExchange(schedule, stateAt, state, (state + queueHeadStep) | 0) === state) return start + head;
+  }
+  const count = Atomics.load(schedule, 3);
+  for (;;) {
+    let bestAt = -1;
+    let bestState = 0;
+    let bestPosition = -1;
+    let bestCost = 0;
+    for (let c = 0; c < count; c++) {
+      if (c === index) continue;
+      const at = (scheduleHeader + 2 * c) | 0;
+      const state = Atomics.load(schedule, (at + 1) | 0);
+      const head = state >>> 16;
+      const tail = state & queueOffsetMask;
+      if (head === tail) continue;
+      const base = Atomics.load(schedule, at);
+      const cost = plan.length((base + tail) | 0) - plan.length((base + head) | 0);
+      if (cost <= bestCost) continue;
+      bestCost = cost;
+      bestAt = (at + 1) | 0;
+      bestState = state;
+      bestPosition = base + tail - 1;
+    }
+    if (bestAt < 0) return -1;
+    if (Atomics.compareExchange(schedule, bestAt | 0, bestState, (bestState - 1) | 0) === bestState)
+      return bestPosition;
+  }
 }
 
 /** The next position of checker `index`'s own range in a static schedule, or -1 when it has none left. */
@@ -1335,10 +1370,20 @@ export class CheckPlan {
 export function scheduleOf(plan: CheckPlan, count: number): SharedArrayBuffer {
   const buffer = newSchedule(count, plan.lengths.length, plan.libraryCosts.length, plan.references);
   const schedule = new Int32Array(buffer);
-  if (plan.lengths.length > 0)
-    fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
+  if (plan.heavy === stealingSchedule) {
+    const layout = new PlanLayout(schedule);
+    for (let p = 0; p < plan.lengths.length; p++) schedule[(layout.lengths + p) | 0] = plan.lengths[p]!;
+    for (let k = 0; k < plan.ranges.length; k += 2) {
+      const start = plan.ranges[k]!;
+      schedule[(scheduleHeader + k) | 0] = start;
+      schedule[(scheduleHeader + k + 1) | 0] = plan.ranges[k + 1]! - start;
+    }
+  } else {
+    if (plan.lengths.length > 0)
+      fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
+    for (let k = 0; k < plan.ranges.length; k++) Atomics.store(schedule, (scheduleHeader + k) | 0, plan.ranges[k]!);
+  }
   Atomics.store(schedule, 2, plan.heavy);
-  for (let k = 0; k < plan.ranges.length; k++) Atomics.store(schedule, scheduleHeader + k, plan.ranges[k]!);
   return buffer;
 }
 
@@ -1691,6 +1736,40 @@ export function planStaticSchedule(
   return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
 }
 
+/** Gives checkers heaviest-first local queues and prefix costs for choosing which queue to steal from. */
+export function planClusteredSchedule(
+  checked: CheckedProgram,
+  count: number,
+  costs = costOrder(checked),
+): CheckPlan | undefined {
+  const fileCosts = costs.cost;
+  const queues = clusteredCheckerQueues(
+    checked.program.getSourceFiles(),
+    costs.order,
+    fileCosts,
+    costs.imports,
+    costs.libraryCost,
+    checkGroups(checked, count, groupLoad, costs),
+    count,
+  );
+  const order: number[] = [];
+  const ranges: number[] = [];
+  const prefix = [0];
+  let total = 0;
+  for (const i of costs.order) total += fileCosts[i]!;
+  const scale = Math.max(1, total / 1_000_000_000);
+  for (const queue of queues) {
+    if (queue.length > queueOffsetMask) return undefined;
+    const start = order.length;
+    for (const i of queue) {
+      order.push(i);
+      prefix.push(prefix[prefix.length - 1]! + Math.max(1, Math.round(fileCosts[i]! / scale)));
+    }
+    ranges.push(start, order.length);
+  }
+  return new CheckPlan(order, stealingSchedule, ranges, prefix, [], [], 0);
+}
+
 /** With TSC_TS_CHECKERS_TRACE: the single-threaded checker's statistics, like a checker thread's. */
 export function traceSingleChecker(checked: CheckedProgram): void {
   if (process.env.TSC_TS_CHECKERS_TRACE === undefined) return;
@@ -1989,8 +2068,8 @@ export function checkFromQueue(
   const plan = schedulePlan(counter);
   // A checker in a static schedule never hands its files to another: whether a file's checker had
   // resolved a type before it reached the file is part of the file's diagnostics.
-  const staticOrder = Atomics.load(counter, 2) === staticSchedule;
-  const retirement = staticOrder ? 0 : retirementMemory(index);
+  const scheduleKind = Atomics.load(counter, 2);
+  const retirement = scheduleKind === staticSchedule || scheduleKind === stealingSchedule ? 0 : retirementMemory(index);
   let memoryReadAt = 0;
   let more = false;
   let left: number[] = [];
@@ -2446,7 +2525,6 @@ export function startParallelCheck(
   let count = checkers;
   const start = performance.now();
   const program = checked.program;
-  const files = program.getSourceFiles();
   const trace = process.env.TSC_TS_CHECKERS_TRACE !== undefined;
   const shared = sharesPublishedGraphs;
   const epoch = Date.now();
@@ -2511,6 +2589,74 @@ export function startParallelCheck(
       }
     }
   }
+  const options = program.options;
+  const canSteal =
+    checking &&
+    count > 1 &&
+    shared &&
+    !mainThreadChecks(shared) &&
+    !checked.globalsInFileDiagnostics &&
+    options.checkers === undefined &&
+    options.noEmit === true &&
+    !isIncremental(options) &&
+    shareThreads !== true;
+  const clustered = canSteal ? planClusteredSchedule(checked, count, costOf()) : undefined;
+  runCheckPlan(
+    checked,
+    count,
+    clustered ?? plan,
+    clustered === undefined ? undefined : plan,
+    done,
+    start,
+    epoch,
+    orderStart,
+    emits,
+    emitKinds,
+    checking,
+    emitsTo,
+    declarationsTo,
+    config,
+  );
+}
+
+/** Identifies recursion and complexity diagnostics whose presence or wording can depend on checker caches. */
+function hasCheckerLimit(diagnostics: readonly Diagnostic[]): boolean {
+  for (const diagnostic of diagnostics) {
+    switch (diagnostic.code) {
+      case 2321:
+      case 2589:
+      case 2590:
+      case 2615:
+      case 2859:
+      case 5114:
+      case 5115:
+        return true;
+    }
+    if (hasCheckerLimit(diagnostic.messageChain) || hasCheckerLimit(diagnostic.relatedInformation)) return true;
+  }
+  return false;
+}
+
+function runCheckPlan(
+  checked: CheckedProgram,
+  count: number,
+  plan: CheckPlan,
+  fallback: CheckPlan | undefined,
+  done: (checkTime: number) => void,
+  start: number,
+  epoch: number,
+  orderStart: number,
+  emits: boolean,
+  emitKinds: number[] | undefined,
+  checking: boolean,
+  emitsTo: (EmitResult | undefined)[] | undefined,
+  declarationsTo: (Diagnostic[] | undefined)[] | undefined,
+  config: RunConfig | undefined,
+): void {
+  const program = checked.program;
+  const files = program.getSourceFiles();
+  const trace = process.env.TSC_TS_CHECKERS_TRACE !== undefined;
+  const shared = sharesPublishedGraphs;
   const staticOrder = plan.staticOrder;
   const order = plan.order;
   const units = plan.units;
@@ -2549,6 +2695,9 @@ export function startParallelCheck(
   const firstThread = mainChecks ? 1 : 0;
   let remaining = count - firstThread;
   let ownDone = false;
+  let replayNeeded = false;
+  const speculativeCounts: (readonly number[])[] = [];
+  const speculativeGlobals: Diagnostic[] = [];
   /** The sharing window's timer, where the threads share results; cleared when they are done. */
   let shareStopTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   const finish = (): void => {
@@ -2560,6 +2709,30 @@ export function startParallelCheck(
       mark('emitted on checker threads');
       done(performance.now() - start);
       return;
+    }
+    if (fallback !== undefined) {
+      if (replayNeeded || order.some((i) => perFile[i] === undefined)) {
+        if (trace) process.stderr.write('checkers: replaying the static diagnostic schedule\n');
+        runCheckPlan(
+          checked,
+          count,
+          fallback,
+          undefined,
+          done,
+          start,
+          Date.now(),
+          performance.now(),
+          emits,
+          emitKinds,
+          checking,
+          emitsTo,
+          declarationsTo,
+          config,
+        );
+        return;
+      }
+      for (const counts of speculativeCounts) checked.addCheckerCounts(counts);
+      for (const d of speculativeGlobals) checked.parallelGlobalDiagnostics.push(d);
     }
     if (checking) {
       joinRanges(checked, units, perUnit, perFile);
@@ -2597,7 +2770,17 @@ export function startParallelCheck(
     done(performance.now() - start);
   };
   const record = (result: CheckerResult): void => {
-    checked.addCheckerCounts(result.counts);
+    if (fallback === undefined) checked.addCheckerCounts(result.counts);
+    else {
+      speculativeCounts.push(result.counts);
+      for (const d of result.globals) speculativeGlobals.push(d);
+      if (
+        hasCheckerLimit(result.globals) ||
+        result.diagnostics.some((diagnostics) => hasCheckerLimit(diagnostics)) ||
+        result.declarations.some((diagnostics) => hasCheckerLimit(diagnostics))
+      )
+        replayNeeded = true;
+    }
     if (declarationsTo !== undefined) {
       for (let k = 0; k < result.declarations.length; k++) declarationsTo[result.files[k]!] = result.declarations[k]!;
       if (trace)
@@ -2620,7 +2803,7 @@ export function startParallelCheck(
     for (let k = 0; k < result.emits.length; k++) perFileEmits[result.files[k]!] = result.emits[k]!;
     for (const u of result.units) perUnit[u] = 1;
     for (const u of result.reportingUnits) perUnit[u] = 2;
-    for (const d of result.globals) checked.parallelGlobalDiagnostics.push(d);
+    if (fallback === undefined) for (const d of result.globals) checked.parallelGlobalDiagnostics.push(d);
     if (trace) {
       const st = result.stats;
       const rel = (t: number | undefined): string => (t === undefined ? '?' : String(t - epoch));
@@ -2661,6 +2844,7 @@ export function startParallelCheck(
       `prephase: ${prephase ? 'runs' : 'skipped'}, ${libraryRoots.length} library roots, ${Math.round(rootChars / 1000)}K chars\n`,
     );
   const sharing =
+    fallback === undefined &&
     (prephase || (sharesResults && (!staticOrder || pinnedSharing))) &&
     shared &&
     !mainChecks &&
@@ -2749,6 +2933,7 @@ export function startParallelCheck(
 // oxfmt-ignore
     worker.on('error', (error: unknown) => { // scriptc-allow SC6107 throwing builds an error whose constructor is resolved at run time
 
+      if (fallback !== undefined) replayNeeded = true;
       // Sharing results (TSC_TS_SHARE) is still checked for such failures, which the main thread hides otherwise.
 // oxfmt-ignore
       if (trace || sharesResults) process.stderr.write(`checkers: thread ${i} failed: ${String(error)}\n`); // scriptc-allow SC6107 the callback comes from the Node worker runtime
