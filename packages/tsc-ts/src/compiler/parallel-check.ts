@@ -25,7 +25,9 @@ import { lazyLibrariesAllowed } from './lazy-libraries.js';
 import { mark, markAt, timeline } from './timeline.js';
 import type { Worker } from 'node:worker_threads';
 import { publish, sharesPublishedGraphs } from '@scriptc/threads';
-import { lastNodeIdValue } from './ast.js';
+import { type BindingElement, getBody, type Node, NodeVisitor, type SourceFile, lastNodeIdValue } from './ast.js';
+import { getRootDeclaration, isPartOfParameterDeclaration } from './binder-utilities.js';
+import { SyntaxKind } from './syntax-kind.js';
 import {
   declarationDiagnosticsOfFile,
   EmitIndexes,
@@ -47,13 +49,13 @@ import { DeclarationSignatureWriter } from './incremental.js';
 import { useLazyJSDocTable } from './parser.js';
 import type { CheckedProgram } from './program-checker.js';
 import type { Program } from './program.js';
-import type { SourceFile } from './ast.js';
 import { lastSymbolIdValue } from './symbol.js';
 import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
 import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
-import { checkerAssociation, clusteredCheckerQueues } from './checker-association.js';
+import { checkerAssociation } from './checker-association.js';
+import { getDirectoryPath } from './path.js';
 import {
   forbiddenWords,
   isForbidden,
@@ -966,10 +968,12 @@ export class SchedulePlan {
   readonly layout: PlanLayout;
   /** The schedule from its first length up to the sets of resolved libraries. */
   private readonly data: Int32Array;
+  private readonly resolvedLocal: Int32Array;
 
   constructor(schedule: Int32Array) {
     this.layout = new PlanLayout(schedule);
     this.data = schedule.slice(this.layout.lengths, this.layout.resolved);
+    this.resolvedLocal = new Int32Array(this.layout.words);
   }
 
   length(position: number): number {
@@ -978,20 +982,44 @@ export class SchedulePlan {
 
   /** The start of the libraries of `position` in the references (`referenceStart(position + 1)` is its end). */
   referenceStart(position: number): number {
-    return this.data[this.layout.starts - this.layout.lengths + position]!;
+    return this.data[(this.layout.starts - this.layout.lengths + position) | 0]!;
   }
 
   reference(k: number): number {
-    return this.data[this.layout.references - this.layout.lengths + k]!;
+    return this.data[(this.layout.references - this.layout.lengths + k) | 0]!;
   }
 
   cost(library: number): number {
-    return this.data[this.layout.costs - this.layout.lengths + library]!;
+    return this.data[(this.layout.costs - this.layout.lengths + library) | 0]!;
   }
 
   /** The number of files of the group starting at `position` (0 or 1 for a file of its own). */
   group(position: number): number {
-    return this.data[this.layout.groups - this.layout.lengths + position]!;
+    return this.data[(this.layout.groups - this.layout.lengths + position) | 0]!;
+  }
+
+  /** Whether this checker has already recorded resolving `library` locally. */
+  isLocalResolved(library: number): boolean {
+    return (this.resolvedLocal[library >> 5]! & (1 << (library & 31))) !== 0;
+  }
+
+  /** Records in both thread-local state and shared schedule that `checker` resolves `position`'s libraries. */
+  markLocalResolved(schedule: Int32Array, checker: number, position: number): void {
+    if (this.layout.words === 0) return;
+    const start = this.referenceStart(position);
+    const end = this.referenceStart((position + 1) | 0);
+    if (start === end) return;
+    const set = (this.layout.resolved + checker * this.layout.words) | 0;
+    for (let r = start; r < end; r++) {
+      const library = this.reference(r);
+      const word = library >> 5;
+      const bit = 1 << (library & 31);
+      const prev = this.resolvedLocal[word]!;
+      if ((prev & bit) === 0) {
+        this.resolvedLocal[word] = prev | bit;
+        Atomics.or(schedule, (set + word) | 0, bit);
+      }
+    }
   }
 
   /** A copy of the set of libraries `checker` has resolved. */
@@ -1101,7 +1129,7 @@ export function takePosition(
   return lo;
 }
 
-/** Claims one endpoint by swapping both offsets together, so the owner and thieves cannot both take the last file. */
+/** Claims one endpoint by swapping both offsets together, avoiding cold library steals that cost more than leaving work to the warm owner. */
 function takeClusteredPosition(schedule: Int32Array, index: number, plan: SchedulePlan): number {
   const own = (scheduleHeader + 2 * index) | 0;
   const start = Atomics.load(schedule, own);
@@ -1110,14 +1138,20 @@ function takeClusteredPosition(schedule: Int32Array, index: number, plan: Schedu
     const state = Atomics.load(schedule, stateAt);
     const head = state >>> 16;
     if (head === (state & queueOffsetMask)) break;
-    if (Atomics.compareExchange(schedule, stateAt, state, (state + queueHeadStep) | 0) === state) return start + head;
+    if (Atomics.compareExchange(schedule, stateAt, state, (state + queueHeadStep) | 0) === state) {
+      const pos = (start + head) | 0;
+      plan.markLocalResolved(schedule, index, pos);
+      return pos;
+    }
   }
   const count = Atomics.load(schedule, 3);
+  const hasLibraries = plan.layout.words > 0;
   for (;;) {
     let bestAt = -1;
     let bestState = 0;
     let bestPosition = -1;
     let bestCost = 0;
+    let bestWarm = false;
     for (let c = 0; c < count; c++) {
       if (c === index) continue;
       const at = (scheduleHeader + 2 * c) | 0;
@@ -1126,16 +1160,50 @@ function takeClusteredPosition(schedule: Int32Array, index: number, plan: Schedu
       const tail = state & queueOffsetMask;
       if (head === tail) continue;
       const base = Atomics.load(schedule, at);
-      const cost = plan.length((base + tail) | 0) - plan.length((base + head) | 0);
-      if (cost <= bestCost) continue;
-      bestCost = cost;
-      bestAt = (at + 1) | 0;
-      bestState = state;
-      bestPosition = base + tail - 1;
+      const hi = (base + tail - 1) | 0;
+      const lo = (base + head - 1) | 0;
+      const victimRemaining = plan.group(hi) - (lo >= 0 ? plan.group(lo) : 0);
+      let coldPenalty = 0;
+      if (hasLibraries) {
+        const rStart = plan.referenceStart(hi);
+        const rEnd = plan.referenceStart((hi + 1) | 0);
+        for (let r = rStart; r < rEnd; r++) {
+          const lib = plan.reference(r);
+          if (!plan.isLocalResolved(lib)) coldPenalty += plan.cost(lib);
+        }
+      }
+      let score = victimRemaining;
+      if (coldPenalty > 0) {
+        const stolenLen = plan.length(hi);
+        let ownerCold = 0;
+        const ownerSet = (plan.layout.resolved + c * plan.layout.words) | 0;
+        const rStart = plan.referenceStart(hi);
+        const rEnd = plan.referenceStart((hi + 1) | 0);
+        for (let r = rStart; r < rEnd; r++) {
+          const lib = plan.reference(r);
+          if ((Atomics.load(schedule, (ownerSet + (lib >> 5)) | 0) & (1 << (lib & 31))) === 0)
+            ownerCold += plan.cost(lib);
+        }
+        const ownerRemaining = victimRemaining + ownerCold;
+        const thiefCost = stolenLen + coldPenalty;
+        if (thiefCost >= ownerRemaining) continue;
+        if (ownerCold === 0 && coldPenalty > stolenLen * 4) continue;
+        score = ownerRemaining - thiefCost;
+      }
+      const isWarm = coldPenalty === 0;
+      if (bestAt < 0 || (isWarm && !bestWarm) || (isWarm === bestWarm && score > bestCost)) {
+        bestWarm = isWarm;
+        bestCost = score;
+        bestAt = (at + 1) | 0;
+        bestState = state;
+        bestPosition = hi;
+      }
     }
     if (bestAt < 0) return -1;
-    if (Atomics.compareExchange(schedule, bestAt | 0, bestState, (bestState - 1) | 0) === bestState)
+    if (Atomics.compareExchange(schedule, bestAt | 0, bestState, (bestState - 1) | 0) === bestState) {
+      plan.markLocalResolved(schedule, index, bestPosition);
       return bestPosition;
+    }
   }
 }
 
@@ -1371,8 +1439,8 @@ export function scheduleOf(plan: CheckPlan, count: number): SharedArrayBuffer {
   const buffer = newSchedule(count, plan.lengths.length, plan.libraryCosts.length, plan.references);
   const schedule = new Int32Array(buffer);
   if (plan.heavy === stealingSchedule) {
-    const layout = new PlanLayout(schedule);
-    for (let p = 0; p < plan.lengths.length; p++) schedule[(layout.lengths + p) | 0] = plan.lengths[p]!;
+    if (plan.lengths.length > 0)
+      fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
     for (let k = 0; k < plan.ranges.length; k += 2) {
       const start = plan.ranges[k]!;
       schedule[(scheduleHeader + k) | 0] = start;
@@ -1736,38 +1804,334 @@ export function planStaticSchedule(
   return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
 }
 
-/** Gives checkers heaviest-first local queues and prefix costs for choosing which queue to steal from. */
+/** Detects renamed binding elements inside bodiless signatures, which `checkSourceFileRange` skips checking. */
+class RenamedTypeBindingFinder extends NodeVisitor {
+  found = false;
+
+  visitNode(node: Node): boolean {
+    if (this.found) return true;
+    if (node.kind === SyntaxKind.BindingElement) {
+      const element = node as BindingElement;
+      if (
+        element.propertyName !== undefined &&
+        element.name !== undefined &&
+        element.name.kind === SyntaxKind.Identifier &&
+        isPartOfParameterDeclaration(element)
+      ) {
+        const rootParent = getRootDeclaration(element).parent;
+        if (rootParent !== undefined) {
+          const body = getBody(rootParent);
+          if (body === undefined || (body.pos === body.end && body.pos >= 0)) {
+            this.found = true;
+            return true;
+          }
+        }
+      }
+    }
+    return node.forEachChild(this);
+  }
+}
+
+/** Whether `file` contains any renamed binding element inside a bodiless type signature. */
+function hasRenamedBindingElementInType(file: SourceFile): boolean {
+  const finder = new RenamedTypeBindingFinder();
+  file.forEachChild(finder);
+  return finder.found;
+}
+
+/** Whether every module import in `file` resolved, avoiding range splits on files guaranteed to report TS2307. */
+function hasUnresolvedModule(program: Program, file: SourceFile): boolean {
+  for (const resolved of program.resolvedModulesOf(file)) if (resolved.resolvedFileName === '') return true;
+  return false;
+}
+
+/** Splits monolithic declaration files and clean-eligible heavy source files into balanced statement ranges. */
+function clusteredRangeUnits(
+  checked: CheckedProgram,
+  count: number,
+  textLength: readonly number[],
+  costs: CheckCosts,
+  grouped: ReadonlySet<number>,
+): number[] {
+  const units: number[] = [];
+  const mode = process.env.TSC_TS_RANGES;
+  if (count < 2 || mode === '0') return units;
+  const program = checked.program;
+  const options = program.options;
+  const canSplitSource = options.noUnusedLocals !== true && options.noUnusedParameters !== true;
+  const files = program.getSourceFiles();
+  let totalOwn = 0;
+  for (const i of costs.order) totalOwn += textLength[i]!;
+  const avgShare = totalOwn / count;
+  for (const i of costs.order) {
+    if (grouped.has(i)) continue;
+    const file = files[i]!;
+    const statements = file.statements.nodes;
+    let n = 0;
+    if (file.isDeclarationFile) {
+      if (mode !== 'all' && costs.cost[i]! <= avgShare) continue;
+      n = Math.min(
+        statements.length,
+        mode === 'all'
+          ? count
+          : Math.min(rangesPerChecker * count, Math.ceil((rangesPerShare * costs.cost[i]!) / avgShare)),
+      );
+    } else if (canSplitSource && statements.length >= 24 && file.diagnostics.length === 0) {
+      let maxLib = 0;
+      for (const lib of costs.libraries[i]!) {
+        const c = costs.libraryCost[lib]!;
+        if (c > maxLib) maxLib = c;
+      }
+      const len = textLength[i]!;
+      if (len >= 35_000 && maxLib >= 100_000) {
+        n = Math.min(count, 4, Math.max(2, Math.round(len / 15_000)));
+      } else if (len >= avgShare * 0.45 && statements.length >= 32) {
+        n = Math.min(count, 4, Math.ceil((2 * len) / avgShare));
+      }
+      if (n >= 2) {
+        let maxStmtLen = 0;
+        for (const stmt of statements) {
+          const stmtLen = stmt.end - stmt.pos;
+          if (stmtLen > maxStmtLen) maxStmtLen = stmtLen;
+        }
+        if (
+          maxStmtLen > file.text.length * 0.35 ||
+          hasUnresolvedModule(program, file) ||
+          hasRenamedBindingElementInType(file)
+        )
+          n = 0;
+      }
+    }
+    if (n < 2) continue;
+    const text = file.text.length;
+    let start = 0;
+    for (let r = 1; r <= n && start < statements.length; r++) {
+      let end = statements.length;
+      if (r < n) {
+        const target = (text * r) / n;
+        end = start + 1;
+        while (end < statements.length && statements[end - 1]!.end < target) end++;
+      }
+      units.push(i, start, end);
+      start = end;
+    }
+  }
+  return units;
+}
+
+/** Packs files and split statement ranges into library-aware clustered queues. */
+function buildLibraryClusteredQueues(
+  files: readonly SourceFile[],
+  textLength: readonly number[],
+  costs: CheckCosts,
+  groups: readonly number[][],
+  units: readonly number[],
+  count: number,
+): number[][] {
+  const grouped = new Set<number>();
+  const split = new Set<number>();
+  for (let u = 0; u < units.length; u += 3) split.add(units[u]!);
+  const entries: number[][] = [];
+  for (const group of groups) {
+    entries.push(group);
+    for (const i of group) grouped.add(i);
+  }
+  let totalOwn = 0;
+  for (const i of costs.order) {
+    totalOwn += textLength[i]!;
+    if (!grouped.has(i) && !split.has(i)) entries.push([i]);
+  }
+  const libColdFactor = 0.5;
+  const avgShare = totalOwn / count;
+  const ceiling = avgShare * 1.25;
+  const queues: number[][] = [];
+  const loads: number[] = [];
+  const dirs: Set<string>[] = [];
+  const usedFiles: Set<number>[] = [];
+  const usedLibs: Set<number>[] = [];
+  for (let c = 0; c < count; c++) {
+    queues.push([]);
+    loads.push(0);
+    dirs.push(new Set<string>());
+    usedFiles.push(new Set<number>());
+    usedLibs.push(new Set<number>());
+  }
+  const unitCount = units.length / 3;
+  for (let u = 0; u < unitCount;) {
+    const fileIndex = units[3 * u]!;
+    const fileLibs = costs.libraries[fileIndex]!;
+    const fileDir = getDirectoryPath(files[fileIndex]!.path);
+    const takenCheckers = new Set<number>();
+    while (u < unitCount && units[3 * u] === fileIndex) {
+      const ownWeight = unitLength(files[fileIndex]!, units, u);
+      let best = -1;
+      let bestScore = Infinity;
+      for (let c = 0; c < count; c++) {
+        if (takenCheckers.has(c)) continue;
+        const load = loads[c]!;
+        let marginalLib = 0;
+        for (const lib of fileLibs) {
+          if (!usedLibs[c]!.has(lib)) marginalLib += libColdFactor * costs.libraryCost[lib]!;
+        }
+        const score = load + ownWeight + marginalLib;
+        if (score < bestScore || (score === bestScore && load < loads[best]!)) {
+          best = c;
+          bestScore = score;
+        }
+      }
+      if (best < 0) best = 0;
+      takenCheckers.add(best);
+      let addedLib = 0;
+      for (const lib of fileLibs) {
+        if (!usedLibs[best]!.has(lib)) {
+          usedLibs[best]!.add(lib);
+          addedLib += libColdFactor * costs.libraryCost[lib]!;
+        }
+      }
+      loads[best]! += ownWeight + addedLib;
+      queues[best]!.push(-1 - u);
+      dirs[best]!.add(fileDir);
+      usedFiles[best]!.add(fileIndex);
+      for (const dep of costs.imports[fileIndex]!) usedFiles[best]!.add(dep);
+      u++;
+    }
+  }
+  const entryWeights: number[] = [];
+  const entryOrder: number[] = [];
+  for (let idx = 0; idx < entries.length; idx++) {
+    const entry = entries[idx]!;
+    let own = 0;
+    let libTotal = 0;
+    const seenLibs = new Set<number>();
+    for (const i of entry) {
+      own += textLength[i]!;
+      for (const lib of costs.libraries[i]!) {
+        if (!seenLibs.has(lib)) {
+          seenLibs.add(lib);
+          libTotal += costs.libraryCost[lib]!;
+        }
+      }
+    }
+    entryWeights.push(own + libColdFactor * libTotal);
+    entryOrder.push(idx);
+  }
+  entryOrder.sort((a, b) => entryWeights[b]! - entryWeights[a]! || entries[a]![0]! - entries[b]![0]!);
+  for (const idx of entryOrder) {
+    const entry = entries[idx]!;
+    let ownWeight = 0;
+    const directories = new Set<string>();
+    const dependencies = new Set<number>();
+    const entryLibs = new Set<number>();
+    for (const i of entry) {
+      ownWeight += textLength[i]!;
+      directories.add(getDirectoryPath(files[i]!.path));
+      dependencies.add(i);
+      for (const dep of costs.imports[i]!) dependencies.add(dep);
+      for (const lib of costs.libraries[i]!) entryLibs.add(lib);
+    }
+    let best = 0;
+    let bestScore = Infinity;
+    for (let c = 0; c < count; c++) {
+      const load = loads[c]!;
+      let marginalLib = 0;
+      for (const lib of entryLibs) {
+        if (!usedLibs[c]!.has(lib)) marginalLib += libColdFactor * costs.libraryCost[lib]!;
+      }
+      let score: number;
+      if (marginalLib > 0) {
+        score = Math.max(load, avgShare) + ownWeight + marginalLib;
+      } else if (load + ownWeight <= ceiling) {
+        let directoryAffinity = 0;
+        let importAffinity = 0;
+        for (const directory of directories)
+          if (dirs[c]!.has(directory)) directoryAffinity += ownWeight / directories.size;
+        for (const dependency of dependencies)
+          if (usedFiles[c]!.has(dependency)) importAffinity += textLength[dependency]!;
+        score = load + ownWeight - 2 * directoryAffinity - Math.min(ownWeight, importAffinity);
+      } else {
+        score = load + ownWeight;
+      }
+      if (score < bestScore || (score === bestScore && load < loads[best]!)) {
+        best = c;
+        bestScore = score;
+      }
+    }
+    let addedLib = 0;
+    for (const lib of entryLibs) {
+      if (!usedLibs[best]!.has(lib)) {
+        usedLibs[best]!.add(lib);
+        addedLib += libColdFactor * costs.libraryCost[lib]!;
+      }
+    }
+    loads[best]! += ownWeight + addedLib;
+    for (const i of entry) queues[best]!.push(i);
+    for (const directory of directories) dirs[best]!.add(directory);
+    for (const dependency of dependencies) usedFiles[best]!.add(dependency);
+  }
+  const itemWeight = (k: number): number =>
+    k < 0 ? unitLength(files[units[-3 * k - 3]!]!, units, -1 - k) : textLength[k]!;
+  for (const queue of queues)
+    queue.sort((a, b) => {
+      if (a < 0 !== b < 0) return a < 0 ? -1 : 1;
+      return itemWeight(b) - itemWeight(a) || a - b;
+    });
+  return queues;
+}
+
+/** Gives checkers heaviest-first local queues with library-aware prefix costs and statement ranges for work stealing. */
 export function planClusteredSchedule(
   checked: CheckedProgram,
   count: number,
   costs = costOrder(checked),
 ): CheckPlan | undefined {
-  const fileCosts = costs.cost;
-  const queues = clusteredCheckerQueues(
-    checked.program.getSourceFiles(),
-    costs.order,
-    fileCosts,
-    costs.imports,
-    costs.libraryCost,
-    checkGroups(checked, count, groupLoad, costs),
-    count,
-  );
+  const files = checked.program.getSourceFiles();
+  const textLength = textLengths(checked.program);
+  const groups = checkGroups(checked, count, groupLoad, costs);
+  const grouped = new Set<number>();
+  for (const group of groups) for (const i of group) grouped.add(i);
+  const units = clusteredRangeUnits(checked, count, textLength, costs, grouped);
+  const queues = buildLibraryClusteredQueues(files, textLength, costs, groups, units, count);
   const order: number[] = [];
   const ranges: number[] = [];
-  const prefix = [0];
-  let total = 0;
-  for (const i of costs.order) total += fileCosts[i]!;
-  const scale = Math.max(1, total / 1_000_000_000);
+  let totalOwn = 0;
+  for (const i of costs.order) totalOwn += textLength[i]!;
+  let maxLib = 0;
+  for (const c of costs.libraryCost) if (c > maxLib) maxLib = c;
+  const scale = Math.max(1, (totalOwn + maxLib) / 500_000_000);
+  const lengths: number[] = [];
+  const prefix: number[] = [];
+  const libraryIds = new Map<number, number>();
+  const libraryCosts: number[] = [];
+  const libraries: number[][] = [];
+  let references = 0;
+  let runningPrefix = 0;
   for (const queue of queues) {
     if (queue.length > queueOffsetMask) return undefined;
     const start = order.length;
-    for (const i of queue) {
-      order.push(i);
-      prefix.push(prefix[prefix.length - 1]! + Math.max(1, Math.round(fileCosts[i]! / scale)));
+    for (const entry of queue) {
+      order.push(entry);
+      const fileIndex = entry < 0 ? units[3 * (-1 - entry)]! : entry;
+      const rawLen = entry < 0 ? unitLength(files[fileIndex]!, units, -1 - entry) : textLength[fileIndex]!;
+      const len = Math.max(1, Math.round(rawLen / scale));
+      lengths.push(len);
+      runningPrefix += len;
+      prefix.push(runningPrefix);
+      const ids: number[] = [];
+      for (const k of costs.libraries[fileIndex]!) {
+        let id = libraryIds.get(k);
+        if (id === undefined) {
+          id = libraryCosts.length;
+          libraryIds.set(k, id);
+          libraryCosts.push(Math.max(1, Math.round(costs.libraryCost[k]! / scale)));
+        }
+        ids.push(id);
+      }
+      libraries.push(ids);
+      references += ids.length;
     }
     ranges.push(start, order.length);
   }
-  return new CheckPlan(order, stealingSchedule, ranges, prefix, [], [], 0);
+  return new CheckPlan(order, stealingSchedule, ranges, lengths, libraries, libraryCosts, references, prefix, units);
 }
 
 /** With TSC_TS_CHECKERS_TRACE: the single-threaded checker's statistics, like a checker thread's. */
@@ -2711,7 +3075,11 @@ function runCheckPlan(
       return;
     }
     if (fallback !== undefined) {
-      if (replayNeeded || order.some((i) => perFile[i] === undefined)) {
+      if (
+        replayNeeded ||
+        order.some((i) => i >= 0 && perFile[i] === undefined) ||
+        perUnit.some((state) => state === 0)
+      ) {
         if (trace) process.stderr.write('checkers: replaying the static diagnostic schedule\n');
         runCheckPlan(
           checked,
