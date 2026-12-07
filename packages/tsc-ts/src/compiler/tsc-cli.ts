@@ -626,8 +626,9 @@ function parseThreadsPay(sys: System, fs: CachedFileSystem, config: ProjectConfi
   const lib = options.lib;
   if (lib === undefined) {
     const name = getDefaultLibFileName(options);
-    // The default libraries of these targets reference dom (`lib.d.ts`, `lib.es2022.full.d.ts`).
-    return name === 'lib.d.ts' || name.endsWith('.full.d.ts');
+    // The default libraries of these targets reference dom (`lib.d.ts`, `lib.es6.d.ts`,
+    // `lib.es2022.full.d.ts`); the ES2015 target keeps the old `es6` name.
+    return name === 'lib.d.ts' || name === 'lib.es6.d.ts' || name.endsWith('.full.d.ts');
   }
   for (const name of lib) if (largeLibraries.has(getLibFileName(name))) return true;
   return false;
