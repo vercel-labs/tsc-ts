@@ -14,7 +14,20 @@ import { availableParallelism } from 'node:os';
  * count; a quota below one CPU, which the native runtime's count ignores, lowers it to one. The text and
  * root parameters are for the tests.
  */
-export function availableCpus(membershipText: string = readMembership(), root: string = '/sys/fs/cgroup'): number {
+const cgroupRoot = '/sys/fs/cgroup';
+
+/** The CPUs answered for this process, once read: a run asks several times, and the limit cannot change. */
+let processCpus = 0;
+
+export function availableCpus(membershipText?: string, root?: string): number {
+  if (membershipText === undefined && root === undefined) {
+    if (processCpus === 0) processCpus = cpusOf(readMembership(), cgroupRoot);
+    return processCpus;
+  }
+  return cpusOf(membershipText ?? readMembership(), root ?? cgroupRoot);
+}
+
+function cpusOf(membershipText: string, root: string): number {
   const cpus = Math.max(1, availableParallelism());
   const quota = cgroupCpuQuota(membershipText, root);
   return quota > 0 && quota < cpus ? quota : cpus;

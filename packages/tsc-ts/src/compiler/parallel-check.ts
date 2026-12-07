@@ -630,18 +630,23 @@ export function checkersFittingMemory(
   return Math.max(1, 1 + Math.floor((memoryShare * memory - peak) / perChecker));
 }
 
+/** The memory limit answered once for this process: a run asks several times, and it cannot change. */
+let processMemoryLimit = 0;
+
 /**
  * The memory this process may use, in bytes: the smallest of the total, its constrained memory, and
  * the limits of its cgroup (`cgroupMemoryLimit`).
  */
 export function memoryLimit(): number {
+  if (processMemoryLimit !== 0) return processMemoryLimit;
   let limit = totalmem();
   const constrained = process.constrainedMemory();
   if (constrained > 0 && constrained < limit) limit = constrained;
   const cgroup = cgroupMemoryLimit();
   if (cgroup > 0 && cgroup < limit) limit = cgroup;
-  return limit;
+  return (processMemoryLimit = limit);
 }
+
 
 /** The program whose text lengths `textLengths` holds. */
 let lengthsProgram: Program | undefined = undefined;
