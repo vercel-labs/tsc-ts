@@ -727,6 +727,92 @@ const cases = [
       '/input.ts 2590 31500 9 Expression produces a union type that is too complex to represent.',
     ],
   },
+  {
+    // The pinned 7.1.0-beta oracle reports TS7031 for every element of a parameter's binding pattern
+    // that its initializer lacks, but TypeScript reverted that change upstream (microsoft/TypeScript#65556)
+    // and tsc 7.0.2 reports none. tsc-ts follows the revert: only the initializer's own type is padded.
+    name: 'contextual typing of a destructured parameter with a default initializer (issue #426)',
+    source: [
+      'export const show: (options?: { duration?: number }) => number = ({ duration } = {}) => duration ?? 0;',
+      'function wrap<Args extends unknown[]>(_: (...args: Args) => void) {}',
+      'wrap(({ cancelable } = {}) => {});',
+    ],
+    expected: [],
+    differsFromOracle: true,
+  },
+  {
+    // As above, the oracle also reports the spurious TS7031; the 2322 shows the JSDoc type still
+    // reaches `duration`.
+    name: 'contextual typing of a JavaScript function from a JSDoc type, with a default initializer',
+    source: [
+      '// @allowJs: true',
+      '// @checkJs: true',
+      '// @filename: main.js',
+      '/** @type {(options?: { duration?: number }) => number} */',
+      'export const show = ({ duration } = {}) => {',
+      '  /** @type {string} */',
+      '  const s = duration;',
+      '  return s.length;',
+      '};',
+    ],
+    expected: ["/input.js 2322 194 1 Type 'number | undefined' is not assignable to type 'string'."],
+    differsFromOracle: true,
+  },
+  {
+    // As above, the oracle also reports the spurious TS7031.
+    name: 'contextual typing of a JavaScript object literal method from a JSDoc type, with a default initializer',
+    source: [
+      '// @allowJs: true',
+      '// @checkJs: true',
+      '// @filename: main.js',
+      '/** @typedef {{ show(options?: { duration?: number }): number }} Queue */',
+      '/** @type {Queue} */',
+      'export const q = {',
+      '  show({ duration } = {}) {',
+      '    /** @type {string} */',
+      '    const s = duration;',
+      '    return s.length;',
+      '  },',
+      '};',
+    ],
+    expected: ["/input.js 2322 236 1 Type 'number | undefined' is not assignable to type 'string'."],
+    differsFromOracle: true,
+  },
+  {
+    // As above, the oracle reports a spurious TS7031 on `duration` of the nested pattern instead of
+    // the 2322 here. A default inside the pattern keeps its own type in both.
+    name: 'contextual typing of nested binding patterns and a default inside the pattern',
+    source: [
+      'export const nested: (options?: { inner?: { duration?: number } }) => number = ({ inner: { duration } = {} } = {}) => {',
+      '  const s: string = duration;',
+      '  return s.length;',
+      '};',
+      'export const defaulted: (options?: { duration?: number }) => number = ({ duration = 1 } = {}) => {',
+      '  const s: string = duration;',
+      '  return s.length;',
+      '};',
+    ],
+    expected: [
+      "/input.ts 2322 128 1 Type 'number | undefined' is not assignable to type 'string'.",
+      "/input.ts 2322 279 1 Type 'number' is not assignable to type 'string'.",
+    ],
+    differsFromOracle: true,
+  },
+  {
+    // An array element without a default is implicitly any in tsc 7.0.2 and the oracle alike.
+    name: 'contextual typing of array binding patterns with a default initializer',
+    source: [
+      'export const tuple: (options?: [number?]) => number = ([duration] = []) => duration ?? 0;',
+      'export const tupleDefault: (options?: [number?]) => number = ([duration = 1] = []) => {',
+      '  const s: string = duration;',
+      '  return s.length;',
+      '};',
+    ],
+    expected: [
+      "/input.ts 7031 56 8 Binding element 'duration' implicitly has an 'any' type.",
+      "/input.ts 2322 186 1 Type 'number' is not assignable to type 'string'.",
+    ],
+  },
 ];
 
 test(
