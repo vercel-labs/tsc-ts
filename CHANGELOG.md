@@ -4,13 +4,32 @@
 
 <!-- release:start -->
 
+## 0.2.0
+
+### Highlights
+
+- **scriptc 0.5.1 and strict release builds:** tsc-ts builds with scriptc 0.5.1 and the two-phase profile collected with it. Optimized builds now compile with scriptc's strict mode, which fails on code that runs slower than its types allow: conversions that copy, functions that fall back to the dynamic tier, and other performance findings. The few sites that remain on a runtime boundary carry an explicit `// scriptc-allow` comment with the reason.
+- **Less checker work:** an alias's instantiation cache key is built once per instantiation instead of twice, and a checker no longer counts the parser's speculative nodes by creating them.
+- **Deterministic diagnostics with several checkers:** files are assigned to checkers from the program's import graph before checking starts, and each checker checks its own files in program order, so a run's diagnostics, their text and their order do not depend on thread timing.
+- **Batch API queries:** `getPropertyOfTypes` returns the property of each named type in one request, and `areTypesAssignable` answers many source/target pairs at once. Each answers exactly as the single-query endpoints do.
+- **Checker admission within a memory budget:** `--checkers N` is now a maximum. A run admits the checkers its memory estimate fits, never fewer than four, and `--extendedDiagnostics` reports `measured: memory fits X of N`. A pinned count is still a pin for the run's learning rules.
+- **API sessions release program memory:** a program an API session no longer keeps is freed, so a long session or several clients stay at a steady size. The command line executable is unaffected and the API server ships as its own executable.
+- **Lazier startup:** default library files load when a program first reaches them, so a run starts without reading libraries it does not use. Declaration files that several checkers share are resolved once before checking starts.
+
+### Behavior changes
+
+- `--checkers N` is a maximum; the run reports the count it admitted.
+- Diagnostics requests accept `context: false`, which leaves out `startPosition`, `endPosition` and `sourceLines` for clients that read diagnostics without printing them. Without the field the answer is unchanged.
+- Type arguments are checked before their constraints, as TypeScript 7 does, which can change which diagnostic a failing constraint reports.
+- `TSC_TS_NODE_STORE=1` runs a verification pass that mirrors every node into a columnar store and reports reads that disagree with it. The flag is for development.
+
+<!-- release:end -->
+
 ## 0.1.5
 
 ### Highlights
 
 - **TypeScript 5.9 where the JavaScript API is used:** the CI test selection, the API and library tests, the docs example check, the benchmark and the exactness tools call TypeScript's JavaScript API, which TypeScript 7 does not ship. They now import it as `typescript-5.9`, an npm alias of `typescript@5.9.3`, so the version they need is named where they use it, while `typescript` stays at 5.9 for `tsc` and the docs build; builds, emitted files and diagnostics are unchanged.
-
-<!-- release:end -->
 
 ## 0.1.4
 
