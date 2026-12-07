@@ -8343,6 +8343,8 @@ export class SourceFile extends Node {
    * so it falls back to a full-tree walk for it.
    */
   aliasMarkerNeedsFullWalk: boolean;
+  /** Set by the binder when a property of a function or object is assigned, an expando declaration. */
+  hasExpandoAssignment: boolean;
 
   // Set by the grammar checks of a parse thread (checker-grammar.ts).
   /** The diagnostics the parse thread's grammar walk reported for this file. */
@@ -8407,6 +8409,7 @@ export class SourceFile extends Node {
     this.patternAmbientModules = emptyPatternAmbientModules;
     this.globalExports = undefined;
     this.aliasMarkerNeedsFullWalk = false;
+    this.hasExpandoAssignment = false;
     this.grammarDiagnostics = undefined;
     this.grammarResidualNodes = undefined;
     this.grammarAmbientReports = emptyNumbers;

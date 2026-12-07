@@ -854,6 +854,7 @@ class Binder extends NodeVisitor {
             this.bindExportsOrObjectDefineProperty(node);
             break;
           case JSDeclarationKind.Property:
+            this.file.hasExpandoAssignment = true;
             this.bindExpandoPropertyAssignment(node);
             break;
           case JSDeclarationKind.ThisProperty:
