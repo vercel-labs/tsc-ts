@@ -347,10 +347,12 @@ const maxQueuedWhileMatching = 12;
 const maxQueuedAhead = 48;
 
 /**
- * Root files from which parse threads start: below this, a program parses and binds on the main
- * thread, which costs less for a small program and lets its libraries be loaded lazily.
+ * Text of the root files, in bytes, from which parse threads start: below this, a program parses and
+ * binds on the main thread, which costs less for a small program and lets its libraries be loaded
+ * lazily. A file count is a poor proxy: four files of a few kilobytes parse in well under the time a
+ * thread takes to start.
  */
-const spawnOnRoots = 4;
+const spawnOnBytes = 256 * 1024;
 
 /** Libraries that take a parse thread 50 ms or more: nothing is queued behind them. */
 export const largeLibraries = new Set(['lib.dom.d.ts', 'lib.webworker.d.ts']);
@@ -379,7 +381,8 @@ export class ParseSession {
   private finished = false;
   /** Whether the parse threads were started; a small program's are started only if it grows past them. */
   private startedThreads = false;
-  private hinted = 0;
+  /** Text of the root files queued so far, in bytes, deciding whether parse threads start. */
+  private rootBytes = 0;
   private readonly configFileName: string;
   private readonly counter: SharedArrayBuffer;
   /** Until `start`: root files are still being matched, and more may come. */
@@ -458,9 +461,9 @@ export class ParseSession {
   }
 
   /**
-   * Starts the parse threads, once the program is known to have enough root files (or one large
-   * enough) for them to pay: a program of a few small root files parses and binds on this thread,
-   * and its libraries can then be loaded lazily (file-loader.ts).
+   * Starts the parse threads, once the program is known to have enough root text (or one large file)
+   * for them to pay: a program of a few small root files parses and binds on this thread, and its
+   * libraries can then be loaded lazily (file-loader.ts).
    */
   // oxfmt-ignore
   private spawnThreads(): void { // scriptc-allow SC6107 a runtime class method is called dynamically
@@ -508,20 +511,22 @@ export class ParseSession {
   /** A root file the config's `include` patterns matched, while they are still being matched. */
   hint(fileName: string): void {
     const size = this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(fileName, this.currentDirectory), 0);
-    this.hinted++;
-    if (!this.startedThreads && (this.hinted >= spawnOnRoots || size >= largeFile)) this.spawnThreads();
+    this.rootBytes += size;
+    if (!this.startedThreads && (size >= largeFile || this.rootBytes >= spawnOnBytes)) this.spawnThreads();
     this.dispatch();
   }
 
   /** Queues the program's root files, and calls `done` once every prepared file is available. */
   start(rootNames: readonly string[], done: () => void): void {
     let large = false;
-    for (const name of rootNames)
-      if (this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(name, this.currentDirectory), 0) >= largeFile)
-        large = true;
+    for (const name of rootNames) {
+      const size = this.queue.push(LoadKind.Root, getNormalizedAbsolutePath(name, this.currentDirectory), 0);
+      if (size >= largeFile) large = true;
+      this.rootBytes += size;
+    }
     this.matching = false;
     this.done = done;
-    if (!this.startedThreads && (rootNames.length >= spawnOnRoots || large)) this.spawnThreads();
+    if (!this.startedThreads && (large || this.rootBytes >= spawnOnBytes)) this.spawnThreads();
     else if (!this.startedThreads) mark('parse start, serial');
     if (this.trace && this.chunks > 0)
       process.stderr.write(`parsers: ${this.chunks} chunks out while the config was read\n`);
