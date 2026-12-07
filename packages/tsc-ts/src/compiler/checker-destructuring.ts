@@ -467,7 +467,9 @@ function padObjectLiteralType(c: Checker, t: Type, pattern: Node): Type {
   const missingElements: BindingElement[] = [];
   for (const node of getElements(pattern)!.nodes) {
     const e = node as BindingElement;
-    if (e.dotDotDotToken !== undefined) continue;
+    // Only an element with a default has a type of its own to add; tsgo reports a missing element
+    // without one when the binding pattern is checked, not here.
+    if (e.initializer === undefined) continue;
     const name = getPropertyNameFromBindingElement(c, e);
     if (name !== undefined && getPropertyOfType(c, t, name) === undefined) missingElements.push(e);
   }
@@ -476,7 +478,7 @@ function padObjectLiteralType(c: Checker, t: Type, pattern: Node): Type {
   for (const prop of getPropertiesOfObjectType(c, t)) members.set(prop.name, prop);
   for (const e of missingElements) {
     const symbol = c.newSymbol(SymbolFlags.Property | SymbolFlags.Optional, getPropertyNameFromBindingElement(c, e)!);
-    c.symbolTypes.set(getSymbolId(symbol), getTypeFromBindingElement(c, e, false, true));
+    c.symbolTypes.set(getSymbolId(symbol), getTypeFromBindingElement(c, e, false, false));
     members.set(symbol.name, symbol);
   }
   const result = createAnonymousType(c, t.symbol, members, [], [], getIndexInfosOfType(c, t));
