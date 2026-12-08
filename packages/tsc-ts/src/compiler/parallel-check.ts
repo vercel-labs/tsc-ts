@@ -1090,7 +1090,7 @@ export function takePosition(
   if (reserved.length > 0) return reserved.shift()!;
   const heavy = Atomics.load(schedule, 2);
   if (heavy === staticSchedule) return takeOwnPosition(schedule, index);
-  if (heavy === stealingSchedule) return takeClusteredPosition(schedule, index, plan!);
+  if (heavy === stealingSchedule) return takeClusteredPosition(schedule, index, plan);
   if (heavy < 0) {
     const k = Atomics.add(schedule, 0, 1);
     return k < length ? k : -1;
@@ -1130,7 +1130,8 @@ export function takePosition(
 }
 
 /** Claims one endpoint by swapping both offsets together, avoiding cold library steals that cost more than leaving work to the warm owner. */
-function takeClusteredPosition(schedule: Int32Array, index: number, plan: SchedulePlan): number {
+function takeClusteredPosition(schedule: Int32Array, index: number, plan: SchedulePlan | undefined): number {
+  if (plan === undefined) return -1;
   const own = (scheduleHeader + 2 * index) | 0;
   const start = Atomics.load(schedule, own);
   const stateAt = (own + 1) | 0;
@@ -1858,7 +1859,11 @@ function clusteredRangeUnits(
   if (count < 2 || mode === '0') return units;
   const program = checked.program;
   const options = program.options;
-  const canSplitSource = options.noUnusedLocals !== true && options.noUnusedParameters !== true;
+  const canSplitSource =
+    options.noUnusedLocals !== true &&
+    options.noUnusedParameters !== true &&
+    options.importHelpers !== true &&
+    options.isolatedDeclarations !== true;
   const files = program.getSourceFiles();
   let totalOwn = 0;
   for (const i of costs.order) totalOwn += textLength[i]!;
@@ -1876,7 +1881,12 @@ function clusteredRangeUnits(
           ? count
           : Math.min(rangesPerChecker * count, Math.ceil((rangesPerShare * costs.cost[i]!) / avgShare)),
       );
-    } else if (canSplitSource && statements.length >= 24 && file.diagnostics.length === 0) {
+    } else if (
+      canSplitSource &&
+      statements.length >= 24 &&
+      file.diagnostics.length === 0 &&
+      file.commentDirectives.length === 0
+    ) {
       let maxLib = 0;
       for (const lib of costs.libraries[i]!) {
         const c = costs.libraryCost[lib]!;
@@ -2084,6 +2094,7 @@ export function planClusteredSchedule(
   count: number,
   costs = costOrder(checked),
 ): CheckPlan | undefined {
+  if (costs.order.length === 0) return undefined;
   const files = checked.program.getSourceFiles();
   const textLength = textLengths(checked.program);
   const groups = checkGroups(checked, count, groupLoad, costs);
@@ -2961,7 +2972,11 @@ export function startParallelCheck(
     !mainThreadChecks(shared) &&
     !checked.globalsInFileDiagnostics &&
     options.checkers === undefined &&
+    config?.checkersSource !== Source.Pinned &&
+    process.env.TSC_TS_CHECKERS !== 'fixed' &&
     options.noEmit === true &&
+    options.noCheck !== true &&
+    !checkersReportDeclarations(checked) &&
     !isIncremental(options) &&
     shareThreads !== true;
   const clustered = canSteal ? planClusteredSchedule(checked, count, costOf()) : undefined;
@@ -2988,6 +3003,7 @@ function hasCheckerLimit(diagnostics: readonly Diagnostic[]): boolean {
   for (const diagnostic of diagnostics) {
     switch (diagnostic.code) {
       case 2321:
+      case 2563:
       case 2589:
       case 2590:
       case 2615:
@@ -3078,7 +3094,7 @@ function runCheckPlan(
       if (
         replayNeeded ||
         order.some((i) => i >= 0 && perFile[i] === undefined) ||
-        perUnit.some((state) => state === 0)
+        perUnit.some((state) => state !== 1)
       ) {
         if (trace) process.stderr.write('checkers: replaying the static diagnostic schedule\n');
         runCheckPlan(
