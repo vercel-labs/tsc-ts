@@ -241,6 +241,7 @@ import { Diagnostic, type DiagnosticMessage, Diagnostics, messageCode } from './
 import { JSDocParser } from './jsdoc.js';
 import { ModuleKind } from './module-resolution-types.js';
 import { isDeclarationFileName, isExternalModuleNameRelative } from './path.js';
+import { sortStable } from './sort.js';
 import {
   Scanner,
   ScannerErrorReporter,
@@ -906,15 +907,7 @@ export class Parser extends ScannerErrorReporter {
     if (this.reparsedClones.length === 0) result.reparsedClones = emptyNodes;
     else {
       const clones = this.reparsedClones.slice();
-      for (let i = 1; i < clones.length; i++) {
-        const clone = clones[i]!;
-        let j = i - 1;
-        while (j >= 0 && compareNodePositions(clones[j]!, clone) > 0) {
-          clones[j + 1] = clones[j]!;
-          j--;
-        }
-        clones[j + 1] = clone;
-      }
+      sortStable(clones, compareNodePositions);
       result.reparsedClones = clones;
     }
     setExternalModuleIndicator(result);

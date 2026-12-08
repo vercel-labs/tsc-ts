@@ -136,6 +136,45 @@ test('the kept base paths match the old full scan on ordinary configs', { skip }
   }
 });
 
+test('a very deep literal include is kept in linear time', { skip }, async () => {
+  const { readDirectory, unlimitedDepth } = await load('compiler/vfs-match.js');
+  const { DirectoryEntries } = await load('compiler/file-system.js');
+  const depth = 50_000;
+  const deep = 'a/'.repeat(depth) + 'dir';
+  const fs = {
+    useCaseSensitiveFileNames: false,
+    realpath: (path) => path,
+    getAccessibleEntries: () => new DirectoryEntries([], [], undefined),
+  };
+  const start = performance.now();
+  readDirectory(fs, '/app', '/app', ['.ts'], [], [deep], unlimitedDepth);
+  const elapsed = performance.now() - start;
+  // Walking ancestors with a string rebuilt per level costs the square of the depth; the components
+  // walk stays linear.
+  assert.ok(elapsed < 2_000, `a path ${depth} levels deep took ${elapsed.toFixed(0)}ms`);
+});
+
+test('a drive-relative base keeps the drive root separate', { skip }, async () => {
+  const { readDirectory, unlimitedDepth } = await load('compiler/vfs-match.js');
+  const { DirectoryEntries } = await load('compiler/file-system.js');
+  const visited = [];
+  const fs = {
+    useCaseSensitiveFileNames: true,
+    realpath: (path) => path,
+    getAccessibleEntries: (path) => {
+      visited.push(path);
+      return path === 'C:/shared'
+        ? new DirectoryEntries(['x.ts'], [], undefined)
+        : new DirectoryEntries([], [], undefined);
+    },
+  };
+  // `../**\/*.ts` has the drive-relative base `C:`, which does not contain the drive root `C:/`:
+  // `C:/shared` must remain a base path and its files must be read.
+  const files = readDirectory(fs, 'C:/app', 'C:/app', ['.ts'], [], ['../**/*.ts', '../shared/**/*.ts'], unlimitedDepth);
+  assert.deepEqual(visited, ['C:/app', 'C:', 'C:/shared']);
+  assert.deepEqual(files, ['C:/shared/x.ts']);
+});
+
 test('the include walk visits base paths in sorted order', { skip }, async () => {
   const { readDirectory, unlimitedDepth } = await load('compiler/vfs-match.js');
   const { DirectoryEntries } = await load('compiler/file-system.js');
