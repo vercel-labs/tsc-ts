@@ -1359,6 +1359,10 @@ export class FileLoader {
       // (lib.dom.d.ts declares `url` and `resolve`), without naming the interface. The parser sets
       // the flag on the file, so trivia between the tokens does not matter.
       if ((file.flags & NodeFlags.PossiblyContainsImportMeta) !== 0) return true;
+      // A global script can observe the global object's members without naming them (`var g = this`,
+      // then `keyof typeof g`); the stub would leave dom's members out of its inferred types and
+      // declaration emit, so a script parses dom eagerly.
+      if (file.externalModuleIndicator === undefined) return true;
       for (const identifier of file.identifierTexts)
         if (identifier === 'globalThis' || dom.has(identifier)) return true;
     }
