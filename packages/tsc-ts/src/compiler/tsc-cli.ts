@@ -35,7 +35,7 @@ import { generateTSConfig } from './init.js';
 import { isIncremental, type CompilerOptions } from './options.js';
 import { combinePaths, getDirectoryPath, normalizePath } from './path.js';
 import { checkerThreads } from './parallel-check.js';
-import { largeLibraries, ParseSession, parallelParse, reportPreparedFiles } from './parallel-parse.js';
+import { largeLibraries, ParseSession, parallelParse, reportPreparedFiles, spawnOnBytes } from './parallel-parse.js';
 import { getDefaultLibFileName, getLibFileName } from './program-utilities.js';
 import { preParseConfig, type RunConfig } from './run-config.js';
 import { openRecord } from './run-record-read.js';
@@ -72,6 +72,8 @@ export abstract class System extends CommandLineHost {
   abstract hasEnvironmentVariable(name: string): boolean;
   abstract write(text: string): void;
   abstract fileExists(path: string): boolean;
+  /** The file's size in bytes, or `undefined` if it cannot be read. */
+  abstract fileSize(path: string): number | undefined;
   abstract directoryExists(path: string): boolean;
   abstract writeFile(path: string, text: string): boolean;
   /** Sorted entries of a directory; empty if it can't be read. */
@@ -544,7 +546,73 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
     checkerThreads(config.options.checkers, config.options.singleThreaded) > 1
   )
     assignSymbolIdsAtCreation();
+  // Without parse threads (Node.js, --singleThreaded), a small program that can leave the shipped
+  // libraries it does not use unparsed still does: the loader stubs lib.dom.d.ts and parses it only
+  // if a file the program loads uses or declares one of its globals (file-loader.ts). A program that
+  // uses dom parses it as before, and a large program keeps parsing its libraries the way it did:
+  // deciding costs a scan of the root files' text.
+  if (serialLazyLibraries(sys, fs, config) && serialLazyProgram(sys, config)) {
+    const host = new SystemCompilerHost(sys, fs, locale);
+    return createProgram(host, new FileLoader(host, config, true));
+  }
   return createProgram();
+}
+
+/**
+ * DOM globals common enough to look for before building the full DOM name set: a program that names
+ * one parses dom eagerly, as it did before lazy libraries existed without parse threads. A rarer dom
+ * global is still caught by the loader's own check after the stub (`needsLazyDefaultLibrary`), which
+ * parses dom then; only the stub's small cost is paid.
+ */
+const commonDomGlobal =
+  /\b(?:document|window|self|globalThis|navigator|location|history|localStorage|sessionStorage|fetch|XMLHttpRequest|HTMLElement|HTMLDivElement|HTMLInputElement|HTMLCanvasElement|Element|Node|Event|EventTarget|CustomEvent|MutationObserver|File|Blob|FileReader|URL|URLSearchParams|FormData|Headers|Request|Response|WebSocket|Worker|MessageChannel|MessagePort|AbortController|AbortSignal|DOMException|performance|crypto)\b/;
+
+/**
+ * Whether a small program without parse threads leaves lib.dom.d.ts unparsed. Only the root files'
+ * size and a scan for common DOM names run here, not the full decision: reading 4,000 dom names and
+ * every root identifier cost about 2% of a DOM-using program's startup even when the answer was to
+ * parse dom eagerly. A triple-slash reference, a common DOM global, automatic type packages, or a
+ * large program parses dom as before; anything else gets the lazy stub, and the loader parses dom if
+ * a file it loads names a global the scan missed (`needsLazyDefaultLibrary`).
+ */
+function serialLazyProgram(sys: System, config: ProjectConfig): boolean {
+  let text = 0;
+  for (const fileName of config.fileNames) {
+    const size = sys.fileSize(fileName);
+    if (size === undefined) return false;
+    text += size;
+    if (text > spawnOnBytes) return false;
+  }
+  for (const fileName of config.fileNames) {
+    // Through the system, as every other file read: network paths are refused there.
+    const source = sys.readFile(fileName);
+    if (source === undefined) return false;
+    if (commonDomGlobal.test(source) || /^[ \t]*\/\/\/[ \t]*<reference/m.test(source)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a program without parse threads can leave the shipped libraries it does not use unparsed.
+ * The loader decides from the files it loads (`needsLazyDefaultLibrary`), so this only rules out what
+ * stubbing a default library would handle wrongly or more slowly: libraries chosen explicitly,
+ * automatic type packages, and JavaScript root files, whose JSDoc globals the loader does not see.
+ */
+function serialLazyLibraries(sys: System, fs: CachedFileSystem, config: ProjectConfig): boolean {
+  if (!lazyLibrariesAllowed() || process.env.TSC_TS_LAZY_LIBS === '0') return false;
+  const options = config.options;
+  if (options.lib !== undefined || options.libReplacement === true) return false;
+  if ((options.types !== undefined && options.types.length > 0) || options.typeRoots !== undefined) return false;
+  const configDirectory =
+    options.configFilePath !== undefined ? getDirectoryPath(options.configFilePath) : sys.currentDirectory;
+  if (
+    fs.directoryExists(combinePaths(configDirectory, 'node_modules/@types')) ||
+    fs.directoryExists(combinePaths(sys.currentDirectory, 'node_modules/@types'))
+  )
+    return false;
+  // A JavaScript root can declare globals through JSDoc, which the loader's check does not read.
+  for (const fileName of config.fileNames) if (isJavaScriptFileName(fileName)) return false;
+  return true;
 }
 
 /** How a program's libraries are loaded: lazily, serially without stubs, or on parse threads. */

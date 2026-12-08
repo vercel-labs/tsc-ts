@@ -131,6 +131,15 @@ class NodeSystem extends System {
     }
   }
 
+  fileSize(path: string): number | undefined {
+    if (isNetworkPath(path)) return undefined;
+    try {
+      return statSync(this.toOsPath(path)).size;
+    } catch {
+      return undefined;
+    }
+  }
+
   directoryExists(path: string): boolean {
     if (isNetworkPath(path)) return false;
     try {
