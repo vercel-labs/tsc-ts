@@ -133,6 +133,51 @@ export function hasExtension(path: string): boolean {
   return getBaseFileName(path).includes('.');
 }
 
+/**
+ * Orders base paths in place the way the include walk visits them, stably: equal paths keep their
+ * input order. A hand-written merge sort rather than `Array.prototype.sort` with a comparator,
+ * which does not stay strict-clean under scriptc, and O(n log n) rather than quadratic: a project's
+ * `include` list is arbitrary, and a long one must not keep the compiler from reading a directory.
+ */
+export function sortBasePaths(basePaths: string[], caseSensitive: boolean): void {
+  const length = basePaths.length;
+  if (length < 2) return;
+  const scratch = basePaths.slice();
+  for (let width = 1; width < length; width *= 2) {
+    for (let start = 0; start < length; start += width * 2) {
+      const middle = start + width < length ? start + width : length;
+      const end = start + width * 2 < length ? start + width * 2 : length;
+      let left = start;
+      let right = middle;
+      let out = start;
+      while (left < middle && right < end) {
+        const order = caseSensitive
+          ? compareCodePoints(basePaths[left]!, basePaths[right]!)
+          : compareStringsCaseInsensitive(basePaths[left]!, basePaths[right]!);
+        if (order <= 0) {
+          scratch[out] = basePaths[left]!;
+          left++;
+        } else {
+          scratch[out] = basePaths[right]!;
+          right++;
+        }
+        out++;
+      }
+      while (left < middle) {
+        scratch[out] = basePaths[left]!;
+        left++;
+        out++;
+      }
+      while (right < end) {
+        scratch[out] = basePaths[right]!;
+        right++;
+        out++;
+      }
+    }
+    for (let i = 0; i < length; i++) basePaths[i] = scratch[i]!;
+  }
+}
+
 /** `path` and the literal prefixes of `includes` that are not inside it or each other. */
 function getBasePaths(path: string, includes: readonly string[], caseSensitive: boolean): string[] {
   const basePaths = [path];
@@ -142,20 +187,7 @@ function getBasePaths(path: string, includes: readonly string[], caseSensitive: 
     const absolute = isRootedDiskPath(include) ? include : normalizePath(combinePaths(path, include));
     includeBasePaths.push(getIncludeBasePath(absolute));
   }
-  for (let i = 1; i < includeBasePaths.length; i++) {
-    const path = includeBasePaths[i]!;
-    let j = i - 1;
-    while (
-      j >= 0 &&
-      (caseSensitive
-        ? compareCodePoints(includeBasePaths[j]!, path) > 0
-        : compareStringsCaseInsensitive(includeBasePaths[j]!, path) > 0)
-    ) {
-      includeBasePaths[j + 1] = includeBasePaths[j]!;
-      j--;
-    }
-    includeBasePaths[j + 1] = path;
-  }
+  sortBasePaths(includeBasePaths, caseSensitive);
   for (const includeBasePath of includeBasePaths) {
     let contained = false;
     for (const basePath of basePaths) {
