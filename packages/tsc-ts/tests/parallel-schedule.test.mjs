@@ -35,6 +35,7 @@ const {
   newSchedule,
   packResult,
   planSchedule,
+  planStaticSchedule,
   rangeUnits,
   retirementMemory,
   retires,
@@ -676,6 +677,91 @@ test('a checker checks the statement ranges it takes, and tells which found diag
     // Packed for postMessage and back.
     const back = unpackResult(structuredClone(packResult(result, c.program)), c.program, new Map());
     assert.deepEqual([back.units, back.reportingUnits], [result.units, result.reportingUnits]);
+  }
+});
+
+function staticProject(sources, options = {}) {
+  const dir = tempDir('tsc-ts-parallel-static-');
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { noEmit: true, types: [], noLib: true, skipLibCheck: true, module: 'nodenext', ...options },
+      files: Object.keys(sources),
+    }),
+  );
+  for (const [name, text] of Object.entries(sources)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  const work = executeCommandLine(createNodeSystem(bundledLibs, ''), ['-p', dir]);
+  assert.equal(work.kind, 'compile');
+  return new CheckedProgram(work.program);
+}
+
+function checkerFiles(plan, count) {
+  return Array.from({ length: count }, (_, i) => plan.order.slice(plan.ranges[i * 2], plan.ranges[i * 2 + 1]));
+}
+
+test('static checking is deterministic and orders each checker range by program index', () => {
+  const c = checked();
+  const plan = planStaticSchedule(c, 2);
+  const replay = planStaticSchedule(c, 2);
+  assert.equal(plan.staticOrder, true);
+  assert.deepEqual(plan.order, replay.order);
+  assert.deepEqual(plan.ranges, replay.ranges);
+  const members = checkerFiles(plan, 2);
+  for (const files of members)
+    assert.deepEqual(
+      files,
+      [...files].sort((a, b) => a - b),
+    );
+  assert.deepEqual(
+    members
+      .flat()
+      .map((i) => baseName(c.program, i))
+      .sort(),
+    ['adapter.ts', 'big.ts', 'small.ts'],
+  );
+});
+
+test('large skipped declarations do not consume the checked files’ load budget', () => {
+  const sources = { 'large.d.ts': 'export interface Large { field: string }\n'.repeat(5_000) };
+  for (let i = 0; i < 16; i++) sources[`src/${i}.ts`] = 'export const value = 1;\n';
+  const c = staticProject(sources);
+  const members = checkerFiles(planStaticSchedule(c, 4), 4);
+  assert.deepEqual(
+    members.map((files) => files.length),
+    [4, 4, 4, 4],
+  );
+  assert.ok(members.flat().every((i) => !c.program.getSourceFiles()[i].isDeclarationFile));
+});
+
+test('static checking co-locates files reaching the same heavy declaration through different imports', () => {
+  const sources = { 'heavy.d.ts': 'export interface Shape { value: string }\n'.repeat(1_000) };
+  for (const name of ['a', 'b', 'c', 'd']) {
+    sources[`${name}.d.ts`] = "export type { Shape } from './heavy.js';\n";
+    sources[`${name}/shared.ts`] = `import type { Shape } from '../${name}.js';\nexport type Value = Shape;\n`;
+  }
+  for (let i = 0; i < 12; i++)
+    sources[`unrelated/${i}.ts`] = 'export type Value = { value: string; description: string };\n';
+  const c = staticProject(sources);
+  const names = checkerFiles(planStaticSchedule(c, 4), 4).map((files) => files.map((i) => baseName(c.program, i)));
+  assert.equal(names.flat().filter((name) => name === 'shared.ts').length, 4);
+  assert.equal(names.filter((files) => files.includes('shared.ts')).length, 1);
+  assert.ok(names.filter((files) => files.some((name) => name !== 'shared.ts')).length > 1);
+});
+
+test('static checking handles one checker and empty checked orders', () => {
+  const c = staticProject({ 'b.ts': 'export const b = 1;', 'a.ts': 'export const a = 1;' });
+  const single = planStaticSchedule(c, 1, [1, 0]);
+  assert.equal(single.staticOrder, true);
+  assert.deepEqual(single.order, [0, 1]);
+  assert.deepEqual(single.ranges, [0, 2]);
+  const noCheck = staticProject({ 'a.ts': 'export const a = 1;' }, { noCheck: true });
+  for (const empty of [planStaticSchedule(noCheck, 3), planStaticSchedule(c, 3, [])]) {
+    assert.equal(empty.staticOrder, true);
+    assert.deepEqual(empty.order, []);
+    assert.deepEqual(empty.ranges, [0, 0, 0, 0, 0, 0]);
   }
 });
 

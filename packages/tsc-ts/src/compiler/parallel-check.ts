@@ -2,10 +2,18 @@
  * Checking on several threads (`--checkers N`).
  *
  * In scriptc builds the main thread starts N checker threads and only collects their results
- * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. The static schedule fixes each
- * file's checker and its order because a checker's type caches can affect diagnostics such as TS5115.
- * Full native no-emit checks can first try locality-clustered queues with work stealing, replaying
- * the static schedule if that pass hits a checker limit or leaves files unchecked.
+ * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Checking a file is not
+ * independent of the files its checker checked before it: a checker caches the types it resolves, and
+ * where an infinitely circular instantiation (TS5115) is reported depends on that state. So every
+ * file's checker, and its place in that checker's order, are fixed before checking starts: the files
+ * are spread over the checkers by their own text and the libraries they reach, and each
+ * checker checks its own files in program order (`planStaticSchedule`, `takePosition`). No checker
+ * takes a file from another while checking, and checkers do not share results, so a run reports the
+ * same diagnostics every time, whatever order the checkers finish in. The threads send back the
+ * semantic diagnostics of their files (and under `noEmit` with declarations, their declaration
+ * diagnostics) and their global diagnostics, and the main thread reports them like a single checker
+ * would. When the program emits, each checker also emits the files it checks, right after checking
+ * each one, as tsgo emits on its checkers, and sends back what it wrote (`checkersEmit`).
  *
  * Emitting without checking reports no diagnostics, so those threads keep the schedule that balances
  * their work (`planSchedule`): the costliest files first, groups of files that share costly
@@ -25,9 +33,7 @@ import { lazyLibrariesAllowed } from './lazy-libraries.js';
 import { mark, markAt, timeline } from './timeline.js';
 import type { Worker } from 'node:worker_threads';
 import { publish, sharesPublishedGraphs } from '@scriptc/threads';
-import { type BindingElement, getBody, type Node, NodeVisitor, type SourceFile, lastNodeIdValue } from './ast.js';
-import { getRootDeclaration, isPartOfParameterDeclaration } from './binder-utilities.js';
-import { SyntaxKind } from './syntax-kind.js';
+import { lastNodeIdValue } from './ast.js';
 import {
   declarationDiagnosticsOfFile,
   EmitIndexes,
@@ -49,12 +55,12 @@ import { DeclarationSignatureWriter } from './incremental.js';
 import { useLazyJSDocTable } from './parser.js';
 import type { CheckedProgram } from './program-checker.js';
 import type { Program } from './program.js';
+import type { SourceFile } from './ast.js';
 import { lastSymbolIdValue } from './symbol.js';
 import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
 import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
-import { checkerAssociation } from './checker-association.js';
 import { getDirectoryPath } from './path.js';
 import {
   forbiddenWords,
@@ -98,6 +104,9 @@ import type { RecordShape } from './run-records.js';
 
 // The tests of the scheduler read these here, next to the plans they choose between.
 export { autoCheckers, libraryBoundCount };
+
+/** Keeps the standalone import-graph association available in CLI-entrypoint builds. */
+export { checkerAssociation } from './checker-association.js';
 
 /**
  * `TSC_TS_SHARE` for a run without a run configuration (the emit threads, which share no program to
@@ -748,8 +757,7 @@ export function checkedFiles(checked: CheckedProgram): number[] {
 /**
  * What the signals rules read of a program's files (`checkSignals`): the files to check, the
  * unchecked modules each imports, and the program files each imports. It leaves out the estimated
- * cost of each file and the library costs, which only the schedule that balances emitting reads;
- * those walk every unchecked module a file's imports reach.
+ * file and library costs for the schedules, which walk every unchecked module a file's imports reach.
  */
 class CheckStructure {
   constructor(
@@ -771,8 +779,12 @@ class CheckCosts {
     readonly cost: number[],
     /** The libraries (indices) each file of `order` imports, by index. */
     readonly libraries: number[][],
-    /** What resolving a library costs a checker the first time (`libraryFirstUseShare` of the text it reaches), by index. */
+    /** The cost of a library's own text, by index. */
     readonly libraryCost: number[],
+    /** What resolving a library root costs a checker the first time (`libraryFirstUseShare` of the text it reaches). */
+    readonly libraryReachCost: number[],
+    /** The library files each imported library root reaches, including itself. */
+    readonly libraryReach: ReadonlyMap<number, ReadonlySet<number>>,
     /** The program files (indices) each file imports (`ProcessedFiles.addedFiles`), by index. */
     readonly imports: readonly (readonly number[])[],
   ) {}
@@ -829,10 +841,10 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
   const order = structure.order;
   const librariesOf = structure.libraries;
   const cost: number[] = [];
-  const libraryCost: number[] = [];
+  const libraryReachCost: number[] = [];
   for (let i = 0; i < files.length; i++) {
     cost.push(0);
-    libraryCost.push(0);
+    libraryReachCost.push(0);
   }
   const length = textLengths(program);
   for (const i of order) cost[i] = length[i]!;
@@ -848,6 +860,7 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
   for (const i of order) for (const k of librariesOf[i]!) importers.set(k, (importers.get(k) ?? 0) + 1);
   // The text length of the libraries each library reaches (itself included).
   const reach = new Map<number, number>();
+  const libraryReach = new Map<number, ReadonlySet<number>>();
   const reachOf = (root: number): number => {
     let total = reach.get(root);
     if (total !== undefined) return total;
@@ -864,18 +877,19 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
         }
     }
     reach.set(root, total);
+    libraryReach.set(root, seen);
     return total;
   };
   for (let n = 0; n < order.length; n++) {
     const i = order[n]!;
     let share = 0;
     for (const k of librariesOf[i]!) {
-      libraryCost[k] = libraryFirstUseShare * reachOf(k);
+      libraryReachCost[k] = libraryFirstUseShare * reachOf(k);
       share += reachOf(k) / importers.get(k)!;
     }
     cost[i] = cost[i]! + libraryCostShare * share;
   }
-  return new CheckCosts(order, cost, librariesOf, libraryCost, edges);
+  return new CheckCosts(order, cost, librariesOf, length, libraryReachCost, libraryReach, edges);
 }
 
 function isExternalModuleFile(file: SourceFile): boolean {
@@ -886,8 +900,8 @@ function isExternalModuleFile(file: SourceFile): boolean {
  * The shared schedule (an Int32Array over a SharedArrayBuffer). Header: [0] the cursor of the
  * shared queue, [1] a lock, [2] the number of leading positions of the order that every checker
  * takes from the shared queue first, -1 when the whole order is one shared queue, or `staticSchedule`
- * when each checker takes only its own range (`planStaticSchedule`), or `stealingSchedule` for
- * local queues with atomic head and tail offsets and prefix costs. [3] is the number of checkers, [4] the number of positions with costs (0 for none), [5] the number of libraries, [6]
+ * when each checker takes only its own range (`planStaticSchedule`), [3] the number
+ * of checkers, [4] the number of positions with costs (0 for none), [5] the number of libraries, [6]
  * the words of a set of libraries, [7] the number of library references. Then, for each checker, the
  * start and end of its range of positions; with costs, for each position the text length of its file
  * and the start of its libraries in the library references (one more start at the end), the library
@@ -917,10 +931,6 @@ const scheduleHeader = 8;
  * the type, so which checker checks a file, and in which order, is part of the diagnostics.
  */
 export const staticSchedule = -3;
-
-const stealingSchedule = -4;
-const queueOffsetMask = 0xffff;
-const queueHeadStep = 0x10000;
 
 export function newSchedule(count: number, positions = 0, libraries = 0, references = 0): SharedArrayBuffer {
   const words = (libraries + 31) >> 5;
@@ -968,58 +978,32 @@ export class SchedulePlan {
   readonly layout: PlanLayout;
   /** The schedule from its first length up to the sets of resolved libraries. */
   private readonly data: Int32Array;
-  private readonly resolvedLocal: Int32Array;
 
   constructor(schedule: Int32Array) {
     this.layout = new PlanLayout(schedule);
     this.data = schedule.slice(this.layout.lengths, this.layout.resolved);
-    this.resolvedLocal = new Int32Array(this.layout.words);
   }
 
   length(position: number): number {
-    return this.data[position | 0]!;
+    return this.data[position]!;
   }
 
   /** The start of the libraries of `position` in the references (`referenceStart(position + 1)` is its end). */
   referenceStart(position: number): number {
-    return this.data[(this.layout.starts - this.layout.lengths + position) | 0]!;
+    return this.data[this.layout.starts - this.layout.lengths + position]!;
   }
 
   reference(k: number): number {
-    return this.data[(this.layout.references - this.layout.lengths + k) | 0]!;
+    return this.data[this.layout.references - this.layout.lengths + k]!;
   }
 
   cost(library: number): number {
-    return this.data[(this.layout.costs - this.layout.lengths + library) | 0]!;
+    return this.data[this.layout.costs - this.layout.lengths + library]!;
   }
 
   /** The number of files of the group starting at `position` (0 or 1 for a file of its own). */
   group(position: number): number {
-    return this.data[(this.layout.groups - this.layout.lengths + position) | 0]!;
-  }
-
-  /** Whether this checker has already recorded resolving `library` locally. */
-  isLocalResolved(library: number): boolean {
-    return (this.resolvedLocal[library >> 5]! & (1 << (library & 31))) !== 0;
-  }
-
-  /** Records in both thread-local state and shared schedule that `checker` resolves `position`'s libraries. */
-  markLocalResolved(schedule: Int32Array, checker: number, position: number): void {
-    if (this.layout.words === 0) return;
-    const start = this.referenceStart(position);
-    const end = this.referenceStart((position + 1) | 0);
-    if (start === end) return;
-    const set = (this.layout.resolved + checker * this.layout.words) | 0;
-    for (let r = start; r < end; r++) {
-      const library = this.reference(r);
-      const word = library >> 5;
-      const bit = 1 << (library & 31);
-      const prev = this.resolvedLocal[word]!;
-      if ((prev & bit) === 0) {
-        this.resolvedLocal[word] = prev | bit;
-        Atomics.or(schedule, (set + word) | 0, bit);
-      }
-    }
+    return this.data[this.layout.groups - this.layout.lengths + position]!;
   }
 
   /** A copy of the set of libraries `checker` has resolved. */
@@ -1090,7 +1074,6 @@ export function takePosition(
   if (reserved.length > 0) return reserved.shift()!;
   const heavy = Atomics.load(schedule, 2);
   if (heavy === staticSchedule) return takeOwnPosition(schedule, index);
-  if (heavy === stealingSchedule) return takeClusteredPosition(schedule, index, plan);
   if (heavy < 0) {
     const k = Atomics.add(schedule, 0, 1);
     return k < length ? k : -1;
@@ -1127,85 +1110,6 @@ export function takePosition(
   markResolved(schedule, plan, index, lo);
   Atomics.store(schedule, 1, 0);
   return lo;
-}
-
-/** Claims one endpoint by swapping both offsets together, avoiding cold library steals that cost more than leaving work to the warm owner. */
-function takeClusteredPosition(schedule: Int32Array, index: number, plan: SchedulePlan | undefined): number {
-  if (plan === undefined) return -1;
-  const own = (scheduleHeader + 2 * index) | 0;
-  const start = Atomics.load(schedule, own);
-  const stateAt = (own + 1) | 0;
-  for (;;) {
-    const state = Atomics.load(schedule, stateAt);
-    const head = state >>> 16;
-    if (head === (state & queueOffsetMask)) break;
-    if (Atomics.compareExchange(schedule, stateAt, state, (state + queueHeadStep) | 0) === state) {
-      const pos = (start + head) | 0;
-      plan.markLocalResolved(schedule, index, pos);
-      return pos;
-    }
-  }
-  const count = Atomics.load(schedule, 3);
-  const hasLibraries = plan.layout.words > 0;
-  for (;;) {
-    let bestAt = -1;
-    let bestState = 0;
-    let bestPosition = -1;
-    let bestCost = 0;
-    let bestWarm = false;
-    for (let c = 0; c < count; c++) {
-      if (c === index) continue;
-      const at = (scheduleHeader + 2 * c) | 0;
-      const state = Atomics.load(schedule, (at + 1) | 0);
-      const head = state >>> 16;
-      const tail = state & queueOffsetMask;
-      if (head === tail) continue;
-      const base = Atomics.load(schedule, at);
-      const hi = (base + tail - 1) | 0;
-      const lo = (base + head - 1) | 0;
-      const victimRemaining = plan.group(hi) - (lo >= 0 ? plan.group(lo) : 0);
-      let coldPenalty = 0;
-      if (hasLibraries) {
-        const rStart = plan.referenceStart(hi);
-        const rEnd = plan.referenceStart((hi + 1) | 0);
-        for (let r = rStart; r < rEnd; r++) {
-          const lib = plan.reference(r);
-          if (!plan.isLocalResolved(lib)) coldPenalty += plan.cost(lib);
-        }
-      }
-      let score = victimRemaining;
-      if (coldPenalty > 0) {
-        const stolenLen = plan.length(hi);
-        let ownerCold = 0;
-        const ownerSet = (plan.layout.resolved + c * plan.layout.words) | 0;
-        const rStart = plan.referenceStart(hi);
-        const rEnd = plan.referenceStart((hi + 1) | 0);
-        for (let r = rStart; r < rEnd; r++) {
-          const lib = plan.reference(r);
-          if ((Atomics.load(schedule, (ownerSet + (lib >> 5)) | 0) & (1 << (lib & 31))) === 0)
-            ownerCold += plan.cost(lib);
-        }
-        const ownerRemaining = victimRemaining + ownerCold;
-        const thiefCost = stolenLen + coldPenalty;
-        if (thiefCost >= ownerRemaining) continue;
-        if (ownerCold === 0 && coldPenalty > stolenLen * 4) continue;
-        score = ownerRemaining - thiefCost;
-      }
-      const isWarm = coldPenalty === 0;
-      if (bestAt < 0 || (isWarm && !bestWarm) || (isWarm === bestWarm && score > bestCost)) {
-        bestWarm = isWarm;
-        bestCost = score;
-        bestAt = (at + 1) | 0;
-        bestState = state;
-        bestPosition = hi;
-      }
-    }
-    if (bestAt < 0) return -1;
-    if (Atomics.compareExchange(schedule, bestAt | 0, bestState, (bestState - 1) | 0) === bestState) {
-      plan.markLocalResolved(schedule, index, bestPosition);
-      return bestPosition;
-    }
-  }
 }
 
 /** The next position of checker `index`'s own range in a static schedule, or -1 when it has none left. */
@@ -1439,20 +1343,10 @@ export class CheckPlan {
 export function scheduleOf(plan: CheckPlan, count: number): SharedArrayBuffer {
   const buffer = newSchedule(count, plan.lengths.length, plan.libraryCosts.length, plan.references);
   const schedule = new Int32Array(buffer);
-  if (plan.heavy === stealingSchedule) {
-    if (plan.lengths.length > 0)
-      fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
-    for (let k = 0; k < plan.ranges.length; k += 2) {
-      const start = plan.ranges[k]!;
-      schedule[(scheduleHeader + k) | 0] = start;
-      schedule[(scheduleHeader + k + 1) | 0] = plan.ranges[k + 1]! - start;
-    }
-  } else {
-    if (plan.lengths.length > 0)
-      fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
-    for (let k = 0; k < plan.ranges.length; k++) Atomics.store(schedule, (scheduleHeader + k) | 0, plan.ranges[k]!);
-  }
+  if (plan.lengths.length > 0)
+    fillScheduleCosts(schedule, plan.lengths, plan.libraries, plan.libraryCosts, plan.groups);
   Atomics.store(schedule, 2, plan.heavy);
+  for (let k = 0; k < plan.ranges.length; k++) Atomics.store(schedule, scheduleHeader + k, plan.ranges[k]!);
   return buffer;
 }
 
@@ -1758,7 +1652,7 @@ export function planSchedule(
       if (id === undefined) {
         id = libraryCosts.length;
         libraryIds.set(k, id);
-        libraryCosts.push(costs.libraryCost[k]!);
+        libraryCosts.push(costs.libraryReachCost[k]!);
       }
       ids.push(id);
     }
@@ -1774,375 +1668,123 @@ export function planSchedule(
   return new CheckPlan(planned, heavyCount, ranges, lengths, libraries, libraryCosts, references, groupAt, units);
 }
 
-/**
- * Plans checking with `count` checkers where every file's checker is fixed before checking starts
- * (`checkerAssociation`): the positions are the checked files in checker order, each checker's files
- * in program order, and each checker takes only its own range (`takePosition`). A checker's caches
- * decide where it reports an infinitely circular instantiation, so a file's diagnostics can depend on
- * what its checker checked before it; the association and the order here depend only on the program,
- * so every run reports the same diagnostics.
- */
+/** Fixes each checked file's checker and its place in program order before any checker starts. */
 export function planStaticSchedule(
   checked: CheckedProgram,
   count: number,
   checkedOrder: readonly number[] = checkedFiles(checked),
+  costs?: CheckCosts,
 ): CheckPlan {
-  const files = checked.program.getSourceFiles();
-  const association = checkerAssociation(checked.program, count);
-  const checkedFile: boolean[] = [];
-  for (let i = 0; i < files.length; i++) checkedFile.push(false);
-  for (const i of checkedOrder) checkedFile[i] = true;
-  const members: number[][] = [];
-  for (let c = 0; c < association.count; c++) members.push([]);
-  for (let i = 0; i < files.length; i++) if (checkedFile[i]!) members[association.checkers[i]!]!.push(i);
-  const order: number[] = [];
   const ranges: number[] = [];
-  for (let c = 0; c < count; c++) {
-    const start = order.length;
-    for (const i of members[c] ?? []) order.push(i);
-    ranges.push(start, order.length);
+  if (count <= 1 || checkedOrder.length === 0) {
+    const order = count === 1 ? checkedOrder.slice().sort((a, b) => a - b) : [];
+    for (let c = 0; c < count; c++) ranges.push(0, order.length);
+    return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
   }
-  return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
-}
 
-/** Detects renamed binding elements inside bodiless signatures, which `checkSourceFileRange` skips checking. */
-class RenamedTypeBindingFinder extends NodeVisitor {
-  found = false;
+  costs ??= costOrder(checked);
+  const files = checked.program.getSourceFiles();
+  const length = textLengths(checked.program);
+  const included = new Set(checkedOrder);
+  const ungrouped = new Set(checkedOrder);
+  const groups: number[][] = [];
+  for (const group of checkGroups(checked, count, groupLoad, costs)) {
+    const members = group.filter((i) => ungrouped.delete(i));
+    if (members.length > 0) groups.push(members);
+  }
+  for (const i of ungrouped) groups.push([i]);
 
-  visitNode(node: Node): boolean {
-    if (this.found) return true;
-    if (node.kind === SyntaxKind.BindingElement) {
-      const element = node as BindingElement;
-      if (
-        element.propertyName !== undefined &&
-        element.name !== undefined &&
-        element.name.kind === SyntaxKind.Identifier &&
-        isPartOfParameterDeclaration(element)
-      ) {
-        const rootParent = getRootDeclaration(element).parent;
-        if (rootParent !== undefined) {
-          const body = getBody(rootParent);
-          if (body === undefined || (body.pos === body.end && body.pos >= 0)) {
-            this.found = true;
-            return true;
-          }
-        }
-      }
+  const importers = new Map<number, number[]>();
+  for (const i of included) {
+    for (const k of costs.imports[i]!) {
+      if (!included.has(k)) continue;
+      let by = importers.get(k);
+      if (by === undefined) importers.set(k, (by = []));
+      by.push(i);
     }
-    return node.forEachChild(this);
-  }
-}
-
-/** Whether `file` contains any renamed binding element inside a bodiless type signature. */
-function hasRenamedBindingElementInType(file: SourceFile): boolean {
-  const finder = new RenamedTypeBindingFinder();
-  file.forEachChild(finder);
-  return finder.found;
-}
-
-/** Whether every module import in `file` resolved, avoiding range splits on files guaranteed to report TS2307. */
-function hasUnresolvedModule(program: Program, file: SourceFile): boolean {
-  for (const resolved of program.resolvedModulesOf(file)) if (resolved.resolvedFileName === '') return true;
-  return false;
-}
-
-/** Splits monolithic declaration files and clean-eligible heavy source files into balanced statement ranges. */
-function clusteredRangeUnits(
-  checked: CheckedProgram,
-  count: number,
-  textLength: readonly number[],
-  costs: CheckCosts,
-  grouped: ReadonlySet<number>,
-): number[] {
-  const units: number[] = [];
-  const mode = process.env.TSC_TS_RANGES;
-  if (count < 2 || mode === '0') return units;
-  const program = checked.program;
-  const options = program.options;
-  const canSplitSource =
-    options.noUnusedLocals !== true &&
-    options.noUnusedParameters !== true &&
-    options.importHelpers !== true &&
-    options.isolatedDeclarations !== true;
-  const files = program.getSourceFiles();
-  let totalOwn = 0;
-  for (const i of costs.order) totalOwn += textLength[i]!;
-  const avgShare = totalOwn / count;
-  for (const i of costs.order) {
-    if (grouped.has(i)) continue;
-    const file = files[i]!;
-    const statements = file.statements.nodes;
-    let n = 0;
-    if (file.isDeclarationFile) {
-      if (mode !== 'all' && costs.cost[i]! <= avgShare) continue;
-      n = Math.min(
-        statements.length,
-        mode === 'all'
-          ? count
-          : Math.min(rangesPerChecker * count, Math.ceil((rangesPerShare * costs.cost[i]!) / avgShare)),
-      );
-    } else if (
-      canSplitSource &&
-      statements.length >= 24 &&
-      file.diagnostics.length === 0 &&
-      file.commentDirectives.length === 0
-    ) {
-      let maxLib = 0;
-      for (const lib of costs.libraries[i]!) {
-        const c = costs.libraryCost[lib]!;
-        if (c > maxLib) maxLib = c;
-      }
-      const len = textLength[i]!;
-      if (len >= 35_000 && maxLib >= 100_000) {
-        n = Math.min(count, 4, Math.max(2, Math.round(len / 15_000)));
-      } else if (len >= avgShare * 0.45 && statements.length >= 32) {
-        n = Math.min(count, 4, Math.ceil((2 * len) / avgShare));
-      }
-      if (n >= 2) {
-        let maxStmtLen = 0;
-        for (const stmt of statements) {
-          const stmtLen = stmt.end - stmt.pos;
-          if (stmtLen > maxStmtLen) maxStmtLen = stmtLen;
-        }
-        if (
-          maxStmtLen > file.text.length * 0.35 ||
-          hasUnresolvedModule(program, file) ||
-          hasRenamedBindingElementInType(file)
-        )
-          n = 0;
-      }
-    }
-    if (n < 2) continue;
-    const text = file.text.length;
-    let start = 0;
-    for (let r = 1; r <= n && start < statements.length; r++) {
-      let end = statements.length;
-      if (r < n) {
-        const target = (text * r) / n;
-        end = start + 1;
-        while (end < statements.length && statements[end - 1]!.end < target) end++;
-      }
-      units.push(i, start, end);
-      start = end;
-    }
-  }
-  return units;
-}
-
-/** Packs files and split statement ranges into library-aware clustered queues. */
-function buildLibraryClusteredQueues(
-  files: readonly SourceFile[],
-  textLength: readonly number[],
-  costs: CheckCosts,
-  groups: readonly number[][],
-  units: readonly number[],
-  count: number,
-): number[][] {
-  const grouped = new Set<number>();
-  const split = new Set<number>();
-  for (let u = 0; u < units.length; u += 3) split.add(units[u]!);
-  const entries: number[][] = [];
-  for (const group of groups) {
-    entries.push(group);
-    for (const i of group) grouped.add(i);
-  }
-  let totalOwn = 0;
-  for (const i of costs.order) {
-    totalOwn += textLength[i]!;
-    if (!grouped.has(i) && !split.has(i)) entries.push([i]);
   }
   const libColdFactor = 0.5;
-  const avgShare = totalOwn / count;
-  const ceiling = avgShare * 1.25;
-  const queues: number[][] = [];
-  const loads: number[] = [];
-  const dirs: Set<string>[] = [];
-  const usedFiles: Set<number>[] = [];
-  const usedLibs: Set<number>[] = [];
-  for (let c = 0; c < count; c++) {
-    queues.push([]);
-    loads.push(0);
-    dirs.push(new Set<string>());
-    usedFiles.push(new Set<number>());
-    usedLibs.push(new Set<number>());
-  }
-  const unitCount = units.length / 3;
-  for (let u = 0; u < unitCount;) {
-    const fileIndex = units[3 * u]!;
-    const fileLibs = costs.libraries[fileIndex]!;
-    const fileDir = getDirectoryPath(files[fileIndex]!.path);
-    const takenCheckers = new Set<number>();
-    while (u < unitCount && units[3 * u] === fileIndex) {
-      const ownWeight = unitLength(files[fileIndex]!, units, u);
-      let best = -1;
-      let bestScore = Infinity;
-      for (let c = 0; c < count; c++) {
-        if (takenCheckers.has(c)) continue;
-        const load = loads[c]!;
-        let marginalLib = 0;
-        for (const lib of fileLibs) {
-          if (!usedLibs[c]!.has(lib)) marginalLib += libColdFactor * costs.libraryCost[lib]!;
-        }
-        const score = load + ownWeight + marginalLib;
-        if (score < bestScore || (score === bestScore && load < loads[best]!)) {
-          best = c;
-          bestScore = score;
-        }
-      }
-      if (best < 0) best = 0;
-      takenCheckers.add(best);
-      let addedLib = 0;
-      for (const lib of fileLibs) {
-        if (!usedLibs[best]!.has(lib)) {
-          usedLibs[best]!.add(lib);
-          addedLib += libColdFactor * costs.libraryCost[lib]!;
-        }
-      }
-      loads[best]! += ownWeight + addedLib;
-      queues[best]!.push(-1 - u);
-      dirs[best]!.add(fileDir);
-      usedFiles[best]!.add(fileIndex);
-      for (const dep of costs.imports[fileIndex]!) usedFiles[best]!.add(dep);
-      u++;
-    }
-  }
-  const entryWeights: number[] = [];
-  const entryOrder: number[] = [];
-  for (let idx = 0; idx < entries.length; idx++) {
-    const entry = entries[idx]!;
-    let own = 0;
-    let libTotal = 0;
-    const seenLibs = new Set<number>();
-    for (const i of entry) {
-      own += textLength[i]!;
-      for (const lib of costs.libraries[i]!) {
-        if (!seenLibs.has(lib)) {
-          seenLibs.add(lib);
-          libTotal += costs.libraryCost[lib]!;
-        }
-      }
-    }
-    entryWeights.push(own + libColdFactor * libTotal);
-    entryOrder.push(idx);
-  }
-  entryOrder.sort((a, b) => entryWeights[b]! - entryWeights[a]! || entries[a]![0]! - entries[b]![0]!);
-  for (const idx of entryOrder) {
-    const entry = entries[idx]!;
-    let ownWeight = 0;
+  const libraryCost = costs.libraryCost;
+  const librariesOf = costs.libraries;
+  const libraryReach = costs.libraryReach;
+  const imports = costs.imports;
+  let totalOwn = 0;
+  const entries = groups.map((members) => {
+    const libraries = new Set<number>();
     const directories = new Set<string>();
-    const dependencies = new Set<number>();
-    const entryLibs = new Set<number>();
-    for (const i of entry) {
-      ownWeight += textLength[i]!;
-      directories.add(getDirectoryPath(files[i]!.path));
-      dependencies.add(i);
-      for (const dep of costs.imports[i]!) dependencies.add(dep);
-      for (const lib of costs.libraries[i]!) entryLibs.add(lib);
+    const neighbors = new Set<number>();
+    let first = members[0]!;
+    let own = 0;
+    for (const i of members) {
+      first = Math.min(first, i);
+      own += length[i]!;
+      directories.add(getDirectoryPath(files[i]!.fileName));
+      for (const from of importers.get(i) ?? []) neighbors.add(from);
+      for (const to of imports[i]!) if (included.has(to)) neighbors.add(to);
+      for (const root of librariesOf[i]!) for (const lib of libraryReach.get(root)!) libraries.add(lib);
     }
+    let weight = own;
+    for (const lib of libraries) weight += libColdFactor * libraryCost[lib]!;
+    totalOwn += own;
+    return { members, first, own, libraries, directories, neighbors, weight };
+  });
+  entries.sort((a, b) => b.weight - a.weight || a.first - b.first);
+
+  const avgOwn = totalOwn / count;
+  const ceiling = avgOwn * 1.08;
+  const assigned = new Map<number, number>();
+  const checkers = Array.from({ length: count }, () => ({
+    files: [] as number[],
+    libraries: new Set<number>(),
+    directories: new Set<string>(),
+    load: 0,
+  }));
+  for (const entry of entries) {
     let best = 0;
+    let bestOverflow = Infinity;
     let bestScore = Infinity;
     for (let c = 0; c < count; c++) {
-      const load = loads[c]!;
-      let marginalLib = 0;
-      for (const lib of entryLibs) {
-        if (!usedLibs[c]!.has(lib)) marginalLib += libColdFactor * costs.libraryCost[lib]!;
+      const checker = checkers[c]!;
+      const load = checker.load;
+      const overflow = Math.max(0, load + entry.own - ceiling);
+      if (overflow > bestOverflow) continue;
+      let score = load;
+      if (overflow === 0) {
+        let marginalLib = 0;
+        for (const lib of entry.libraries)
+          if (!checker.libraries.has(lib)) marginalLib += libColdFactor * libraryCost[lib]!;
+        score += marginalLib;
+        if (marginalLib === 0) {
+          let affinity = false;
+          for (const dir of entry.directories) if (checker.directories.has(dir)) affinity = true;
+          for (const i of entry.neighbors) if (assigned.get(i) === c) affinity = true;
+          if (affinity) score -= Math.min(entry.own, avgOwn * 0.25);
+        }
       }
-      let score: number;
-      if (marginalLib > 0) {
-        score = Math.max(load, avgShare) + ownWeight + marginalLib;
-      } else if (load + ownWeight <= ceiling) {
-        let directoryAffinity = 0;
-        let importAffinity = 0;
-        for (const directory of directories)
-          if (dirs[c]!.has(directory)) directoryAffinity += ownWeight / directories.size;
-        for (const dependency of dependencies)
-          if (usedFiles[c]!.has(dependency)) importAffinity += textLength[dependency]!;
-        score = load + ownWeight - 2 * directoryAffinity - Math.min(ownWeight, importAffinity);
-      } else {
-        score = load + ownWeight;
-      }
-      if (score < bestScore || (score === bestScore && load < loads[best]!)) {
+      if (overflow < bestOverflow || score < bestScore || (score === bestScore && load < checkers[best]!.load)) {
         best = c;
+        bestOverflow = overflow;
         bestScore = score;
       }
     }
-    let addedLib = 0;
-    for (const lib of entryLibs) {
-      if (!usedLibs[best]!.has(lib)) {
-        usedLibs[best]!.add(lib);
-        addedLib += libColdFactor * costs.libraryCost[lib]!;
-      }
+    const checker = checkers[best]!;
+    checker.load += entry.own;
+    for (const i of entry.members) {
+      checker.files.push(i);
+      assigned.set(i, best);
     }
-    loads[best]! += ownWeight + addedLib;
-    for (const i of entry) queues[best]!.push(i);
-    for (const directory of directories) dirs[best]!.add(directory);
-    for (const dependency of dependencies) usedFiles[best]!.add(dependency);
+    for (const lib of entry.libraries) checker.libraries.add(lib);
+    for (const dir of entry.directories) checker.directories.add(dir);
   }
-  const itemWeight = (k: number): number =>
-    k < 0 ? unitLength(files[units[-3 * k - 3]!]!, units, -1 - k) : textLength[k]!;
-  for (const queue of queues)
-    queue.sort((a, b) => {
-      if (a < 0 !== b < 0) return a < 0 ? -1 : 1;
-      return itemWeight(b) - itemWeight(a) || a - b;
-    });
-  return queues;
-}
 
-/** Gives checkers heaviest-first local queues with library-aware prefix costs and statement ranges for work stealing. */
-export function planClusteredSchedule(
-  checked: CheckedProgram,
-  count: number,
-  costs = costOrder(checked),
-): CheckPlan | undefined {
-  if (costs.order.length === 0) return undefined;
-  const files = checked.program.getSourceFiles();
-  const textLength = textLengths(checked.program);
-  const groups = checkGroups(checked, count, groupLoad, costs);
-  const grouped = new Set<number>();
-  for (const group of groups) for (const i of group) grouped.add(i);
-  const units = clusteredRangeUnits(checked, count, textLength, costs, grouped);
-  const queues = buildLibraryClusteredQueues(files, textLength, costs, groups, units, count);
   const order: number[] = [];
-  const ranges: number[] = [];
-  let totalOwn = 0;
-  for (const i of costs.order) totalOwn += textLength[i]!;
-  let maxLib = 0;
-  for (const c of costs.libraryCost) if (c > maxLib) maxLib = c;
-  const scale = Math.max(1, (totalOwn + maxLib) / 500_000_000);
-  const lengths: number[] = [];
-  const prefix: number[] = [];
-  const libraryIds = new Map<number, number>();
-  const libraryCosts: number[] = [];
-  const libraries: number[][] = [];
-  let references = 0;
-  let runningPrefix = 0;
-  for (const queue of queues) {
-    if (queue.length > queueOffsetMask) return undefined;
+  for (const checker of checkers) {
     const start = order.length;
-    for (const entry of queue) {
-      order.push(entry);
-      const fileIndex = entry < 0 ? units[3 * (-1 - entry)]! : entry;
-      const rawLen = entry < 0 ? unitLength(files[fileIndex]!, units, -1 - entry) : textLength[fileIndex]!;
-      const len = Math.max(1, Math.round(rawLen / scale));
-      lengths.push(len);
-      runningPrefix += len;
-      prefix.push(runningPrefix);
-      const ids: number[] = [];
-      for (const k of costs.libraries[fileIndex]!) {
-        let id = libraryIds.get(k);
-        if (id === undefined) {
-          id = libraryCosts.length;
-          libraryIds.set(k, id);
-          libraryCosts.push(Math.max(1, Math.round(costs.libraryCost[k]! / scale)));
-        }
-        ids.push(id);
-      }
-      libraries.push(ids);
-      references += ids.length;
-    }
+    checker.files.sort((a, b) => a - b);
+    for (const i of checker.files) order.push(i);
     ranges.push(start, order.length);
   }
-  return new CheckPlan(order, stealingSchedule, ranges, lengths, libraries, libraryCosts, references, prefix, units);
+  return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
 }
 
 /** With TSC_TS_CHECKERS_TRACE: the single-threaded checker's statistics, like a checker thread's. */
@@ -2443,8 +2085,8 @@ export function checkFromQueue(
   const plan = schedulePlan(counter);
   // A checker in a static schedule never hands its files to another: whether a file's checker had
   // resolved a type before it reached the file is part of the file's diagnostics.
-  const scheduleKind = Atomics.load(counter, 2);
-  const retirement = scheduleKind === staticSchedule || scheduleKind === stealingSchedule ? 0 : retirementMemory(index);
+  const staticOrder = Atomics.load(counter, 2) === staticSchedule;
+  const retirement = staticOrder ? 0 : retirementMemory(index);
   let memoryReadAt = 0;
   let more = false;
   let left: number[] = [];
@@ -2900,6 +2542,7 @@ export function startParallelCheck(
   let count = checkers;
   const start = performance.now();
   const program = checked.program;
+  const files = program.getSourceFiles();
   const trace = process.env.TSC_TS_CHECKERS_TRACE !== undefined;
   const shared = sharesPublishedGraphs;
   const epoch = Date.now();
@@ -2912,8 +2555,6 @@ export function startParallelCheck(
       );
   }
   const orderStart = performance.now();
-  // A static schedule needs only the set of checked files; the estimated costs of the files (and the
-  // library costs the signals rules read) are computed only for the emit schedule or where a rule reads them.
   const checkedOrder = checkedFiles(checked);
   let structure: CheckStructure | undefined = undefined;
   const structureOf = (): CheckStructure => (structure ??= checkStructure(checked, checkedOrder));
@@ -2923,7 +2564,14 @@ export function startParallelCheck(
   // depend on the order the checkers finish in; emitting alone does not report diagnostics, so it
   // keeps the schedule that balances the checkers' work.
   const planFor = (checkers: number): CheckPlan =>
-    checking ? planStaticSchedule(checked, checkers, checkedOrder) : planSchedule(checked, checkers, costOf(), false);
+    checking
+      ? planStaticSchedule(
+          checked,
+          checkers,
+          checkedOrder,
+          checkers > 1 && checkedOrder.length > 0 ? costOf() : undefined,
+        )
+      : planSchedule(checked, checkers, costOf(), false);
   let plan = planFor(count);
   const signals = checkSignals(checked, plan, structureOf, count, config);
   if (config !== undefined) config.signals = signals;
@@ -2964,79 +2612,6 @@ export function startParallelCheck(
       }
     }
   }
-  const options = program.options;
-  const canSteal =
-    checking &&
-    count > 1 &&
-    shared &&
-    !mainThreadChecks(shared) &&
-    !checked.globalsInFileDiagnostics &&
-    options.checkers === undefined &&
-    config?.checkersSource !== Source.Pinned &&
-    process.env.TSC_TS_CHECKERS !== 'fixed' &&
-    options.noEmit === true &&
-    options.noCheck !== true &&
-    !checkersReportDeclarations(checked) &&
-    !isIncremental(options) &&
-    shareThreads !== true;
-  const clustered = canSteal ? planClusteredSchedule(checked, count, costOf()) : undefined;
-  runCheckPlan(
-    checked,
-    count,
-    clustered ?? plan,
-    clustered === undefined ? undefined : plan,
-    done,
-    start,
-    epoch,
-    orderStart,
-    emits,
-    emitKinds,
-    checking,
-    emitsTo,
-    declarationsTo,
-    config,
-  );
-}
-
-/** Identifies recursion and complexity diagnostics whose presence or wording can depend on checker caches. */
-function hasCheckerLimit(diagnostics: readonly Diagnostic[]): boolean {
-  for (const diagnostic of diagnostics) {
-    switch (diagnostic.code) {
-      case 2321:
-      case 2563:
-      case 2589:
-      case 2590:
-      case 2615:
-      case 2859:
-      case 5114:
-      case 5115:
-        return true;
-    }
-    if (hasCheckerLimit(diagnostic.messageChain) || hasCheckerLimit(diagnostic.relatedInformation)) return true;
-  }
-  return false;
-}
-
-function runCheckPlan(
-  checked: CheckedProgram,
-  count: number,
-  plan: CheckPlan,
-  fallback: CheckPlan | undefined,
-  done: (checkTime: number) => void,
-  start: number,
-  epoch: number,
-  orderStart: number,
-  emits: boolean,
-  emitKinds: number[] | undefined,
-  checking: boolean,
-  emitsTo: (EmitResult | undefined)[] | undefined,
-  declarationsTo: (Diagnostic[] | undefined)[] | undefined,
-  config: RunConfig | undefined,
-): void {
-  const program = checked.program;
-  const files = program.getSourceFiles();
-  const trace = process.env.TSC_TS_CHECKERS_TRACE !== undefined;
-  const shared = sharesPublishedGraphs;
   const staticOrder = plan.staticOrder;
   const order = plan.order;
   const units = plan.units;
@@ -3075,9 +2650,6 @@ function runCheckPlan(
   const firstThread = mainChecks ? 1 : 0;
   let remaining = count - firstThread;
   let ownDone = false;
-  let replayNeeded = false;
-  const speculativeCounts: (readonly number[])[] = [];
-  const speculativeGlobals: Diagnostic[] = [];
   /** The sharing window's timer, where the threads share results; cleared when they are done. */
   let shareStopTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   const finish = (): void => {
@@ -3089,34 +2661,6 @@ function runCheckPlan(
       mark('emitted on checker threads');
       done(performance.now() - start);
       return;
-    }
-    if (fallback !== undefined) {
-      if (
-        replayNeeded ||
-        order.some((i) => i >= 0 && perFile[i] === undefined) ||
-        perUnit.some((state) => state !== 1)
-      ) {
-        if (trace) process.stderr.write('checkers: replaying the static diagnostic schedule\n');
-        runCheckPlan(
-          checked,
-          count,
-          fallback,
-          undefined,
-          done,
-          start,
-          Date.now(),
-          performance.now(),
-          emits,
-          emitKinds,
-          checking,
-          emitsTo,
-          declarationsTo,
-          config,
-        );
-        return;
-      }
-      for (const counts of speculativeCounts) checked.addCheckerCounts(counts);
-      for (const d of speculativeGlobals) checked.parallelGlobalDiagnostics.push(d);
     }
     if (checking) {
       joinRanges(checked, units, perUnit, perFile);
@@ -3154,17 +2698,7 @@ function runCheckPlan(
     done(performance.now() - start);
   };
   const record = (result: CheckerResult): void => {
-    if (fallback === undefined) checked.addCheckerCounts(result.counts);
-    else {
-      speculativeCounts.push(result.counts);
-      for (const d of result.globals) speculativeGlobals.push(d);
-      if (
-        hasCheckerLimit(result.globals) ||
-        result.diagnostics.some((diagnostics) => hasCheckerLimit(diagnostics)) ||
-        result.declarations.some((diagnostics) => hasCheckerLimit(diagnostics))
-      )
-        replayNeeded = true;
-    }
+    checked.addCheckerCounts(result.counts);
     if (declarationsTo !== undefined) {
       for (let k = 0; k < result.declarations.length; k++) declarationsTo[result.files[k]!] = result.declarations[k]!;
       if (trace)
@@ -3187,7 +2721,7 @@ function runCheckPlan(
     for (let k = 0; k < result.emits.length; k++) perFileEmits[result.files[k]!] = result.emits[k]!;
     for (const u of result.units) perUnit[u] = 1;
     for (const u of result.reportingUnits) perUnit[u] = 2;
-    if (fallback === undefined) for (const d of result.globals) checked.parallelGlobalDiagnostics.push(d);
+    for (const d of result.globals) checked.parallelGlobalDiagnostics.push(d);
     if (trace) {
       const st = result.stats;
       const rel = (t: number | undefined): string => (t === undefined ? '?' : String(t - epoch));
@@ -3228,7 +2762,6 @@ function runCheckPlan(
       `prephase: ${prephase ? 'runs' : 'skipped'}, ${libraryRoots.length} library roots, ${Math.round(rootChars / 1000)}K chars\n`,
     );
   const sharing =
-    fallback === undefined &&
     (prephase || (sharesResults && (!staticOrder || pinnedSharing))) &&
     shared &&
     !mainChecks &&
@@ -3317,7 +2850,6 @@ function runCheckPlan(
 // oxfmt-ignore
     worker.on('error', (error: unknown) => { // scriptc-allow SC6107 throwing builds an error whose constructor is resolved at run time
 
-      if (fallback !== undefined) replayNeeded = true;
       // Sharing results (TSC_TS_SHARE) is still checked for such failures, which the main thread hides otherwise.
 // oxfmt-ignore
       if (trace || sharesResults) process.stderr.write(`checkers: thread ${i} failed: ${String(error)}\n`); // scriptc-allow SC6107 the callback comes from the Node worker runtime
