@@ -57,7 +57,10 @@ test('single-threaded startup loads libraries as tsgo does', { skip }, () => {
     writeFileSync(join(dir, 'src', 'main.ts'), source);
     writeFileSync(
       join(dir, 'tsconfig.json'),
-      JSON.stringify({ compilerOptions: { declaration: true, emitDeclarationOnly: true, types: [] }, include: ['src'] }),
+      JSON.stringify({
+        compilerOptions: { declaration: true, emitDeclarationOnly: true, types: [] },
+        include: ['src'],
+      }),
     );
     const ours = run(tscTs, dir, ['-p', '.', '--singleThreaded', '--pretty', 'false', '--outDir', 'out-ours']);
     const reference = run([tsgo], dir, ['-p', '.', '--pretty', 'false', '--outDir', 'out-tsgo']);
