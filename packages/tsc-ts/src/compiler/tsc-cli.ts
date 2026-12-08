@@ -3,7 +3,6 @@
  * tsconfig.json, `--showConfig`, program construction and `--listFilesOnly`.
  */
 import { domGlobalNameSet, lazyLibrariesAllowed, libGlobalNameSet } from './lazy-libraries.js';
-import { readFileSync, statSync } from 'node:fs';
 import { mark } from './timeline.js';
 import { FileBuildInfoReader, readBuildInfoProgram, type Snapshot } from './incremental.js';
 import {
@@ -73,6 +72,8 @@ export abstract class System extends CommandLineHost {
   abstract hasEnvironmentVariable(name: string): boolean;
   abstract write(text: string): void;
   abstract fileExists(path: string): boolean;
+  /** The file's size in bytes, or `undefined` if it cannot be read. */
+  abstract fileSize(path: string): number | undefined;
   abstract directoryExists(path: string): boolean;
   abstract writeFile(path: string, text: string): boolean;
   /** Sorted entries of a directory; empty if it can't be read. */
@@ -550,7 +551,7 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
   // if a file the program loads uses or declares one of its globals (file-loader.ts). A program that
   // uses dom parses it as before, and a large program keeps parsing its libraries the way it did:
   // deciding costs a scan of the root files' text.
-  if (serialLazyLibraries(sys, fs, config) && serialLazyProgram(config)) {
+  if (serialLazyLibraries(sys, fs, config) && serialLazyProgram(sys, config)) {
     const host = new SystemCompilerHost(sys, fs, locale);
     return createProgram(host, new FileLoader(host, config, true));
   }
@@ -574,23 +575,18 @@ const commonDomGlobal =
  * large program parses dom as before; anything else gets the lazy stub, and the loader parses dom if
  * a file it loads names a global the scan missed (`needsLazyDefaultLibrary`).
  */
-function serialLazyProgram(config: ProjectConfig): boolean {
+function serialLazyProgram(sys: System, config: ProjectConfig): boolean {
   let text = 0;
   for (const fileName of config.fileNames) {
-    try {
-      text += statSync(fileName).size;
-    } catch {
-      return false;
-    }
+    const size = sys.fileSize(fileName);
+    if (size === undefined) return false;
+    text += size;
     if (text > spawnOnBytes) return false;
   }
   for (const fileName of config.fileNames) {
-    let source: string;
-    try {
-      source = readFileSync(fileName, 'utf8');
-    } catch {
-      return false;
-    }
+    // Through the system, as every other file read: network paths are refused there.
+    const source = sys.readFile(fileName);
+    if (source === undefined) return false;
     if (commonDomGlobal.test(source) || /^[ \t]*\/\/\/[ \t]*<reference/m.test(source)) return false;
   }
   return true;
