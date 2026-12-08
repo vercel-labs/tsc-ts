@@ -61,6 +61,7 @@ import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
 import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
+import { checkerAssociation } from './checker-association.js';
 import { getDirectoryPath } from './path.js';
 import {
   forbiddenWords,
@@ -106,7 +107,7 @@ import type { RecordShape } from './run-records.js';
 export { autoCheckers, libraryBoundCount };
 
 /** Keeps the standalone import-graph association available in CLI-entrypoint builds. */
-export { checkerAssociation } from './checker-association.js';
+export { checkerAssociation };
 
 /**
  * `TSC_TS_SHARE` for a run without a run configuration (the emit threads, which share no program to
@@ -783,8 +784,8 @@ class CheckCosts {
     readonly libraryCost: number[],
     /** What resolving a library root costs a checker the first time (`libraryFirstUseShare` of the text it reaches). */
     readonly libraryReachCost: number[],
-    /** The library files each imported library root reaches, including itself. */
-    readonly libraryReach: ReadonlyMap<number, ReadonlySet<number>>,
+    /** Bounded transitive library closures by root, or `undefined` when the closure budget was exceeded. */
+    readonly libraryReach: ReadonlyMap<number, Int32Array> | undefined,
     /** The program files (indices) each file imports (`ProcessedFiles.addedFiles`), by index. */
     readonly imports: readonly (readonly number[])[],
   ) {}
@@ -834,8 +835,15 @@ const libraryCostShare = 0.25;
  */
 const libraryFirstUseShare = 1;
 
+/** Maximum total library indices retained across all root closures during static planning. */
+const maxLibraryClosureEntries = 65_536;
+
 /** The estimated cost of checking each file of `structure.order` (indices into the program files). */
-function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCosts {
+function checkCosts(
+  checked: CheckedProgram,
+  structure: CheckStructure,
+  closureBudget = maxLibraryClosureEntries,
+): CheckCosts {
   const program = checked.program;
   const files = program.getSourceFiles();
   const order = structure.order;
@@ -860,7 +868,9 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
   for (const i of order) for (const k of librariesOf[i]!) importers.set(k, (importers.get(k) ?? 0) + 1);
   // The text length of the libraries each library reaches (itself included).
   const reach = new Map<number, number>();
-  const libraryReach = new Map<number, ReadonlySet<number>>();
+  const libraryReach = new Map<number, Int32Array>();
+  let closureEntries = 0;
+  let closureExceeded = false;
   const reachOf = (root: number): number => {
     let total = reach.get(root);
     if (total !== undefined) return total;
@@ -877,7 +887,18 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
         }
     }
     reach.set(root, total);
-    libraryReach.set(root, seen);
+    if (!closureExceeded) {
+      if (closureEntries + seen.size <= closureBudget) {
+        const list = new Int32Array(seen.size);
+        let at = 0;
+        for (const id of seen) list[at++] = id;
+        libraryReach.set(root, list);
+        closureEntries += seen.size;
+      } else {
+        closureExceeded = true;
+        libraryReach.clear();
+      }
+    }
     return total;
   };
   for (let n = 0; n < order.length; n++) {
@@ -889,7 +910,15 @@ function checkCosts(checked: CheckedProgram, structure: CheckStructure): CheckCo
     }
     cost[i] = cost[i]! + libraryCostShare * share;
   }
-  return new CheckCosts(order, cost, librariesOf, length, libraryReachCost, libraryReach, edges);
+  return new CheckCosts(
+    order,
+    cost,
+    librariesOf,
+    length,
+    libraryReachCost,
+    closureExceeded ? undefined : libraryReach,
+    edges,
+  );
 }
 
 function isExternalModuleFile(file: SourceFile): boolean {
@@ -1668,12 +1697,33 @@ export function planSchedule(
   return new CheckPlan(planned, heavyCount, ranges, lengths, libraries, libraryCosts, references, groupAt, units);
 }
 
+/** Deterministic direct-edge static schedule used when transitive library closure expansion exceeds its budget. */
+function planDirectStaticSchedule(checked: CheckedProgram, count: number, checkedOrder: readonly number[]): CheckPlan {
+  const files = checked.program.getSourceFiles();
+  const association = checkerAssociation(checked.program, count);
+  const checkedFile: boolean[] = [];
+  for (let i = 0; i < files.length; i++) checkedFile.push(false);
+  for (const i of checkedOrder) checkedFile[i] = true;
+  const members: number[][] = [];
+  for (let c = 0; c < association.count; c++) members.push([]);
+  for (let i = 0; i < files.length; i++) if (checkedFile[i]!) members[association.checkers[i]!]!.push(i);
+  const order: number[] = [];
+  const ranges: number[] = [];
+  for (let c = 0; c < count; c++) {
+    const start = order.length;
+    for (const i of members[c] ?? []) order.push(i);
+    ranges.push(start, order.length);
+  }
+  return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
+}
+
 /** Fixes each checked file's checker and its place in program order before any checker starts. */
 export function planStaticSchedule(
   checked: CheckedProgram,
   count: number,
   checkedOrder: readonly number[] = checkedFiles(checked),
   costs?: CheckCosts,
+  closureBudget = maxLibraryClosureEntries,
 ): CheckPlan {
   const ranges: number[] = [];
   if (count <= 1 || checkedOrder.length === 0) {
@@ -1682,7 +1732,15 @@ export function planStaticSchedule(
     return new CheckPlan(order, staticSchedule, ranges, [], [], [], 0, [], [], true);
   }
 
-  costs ??= costOrder(checked);
+  if (costs === undefined) {
+    const structure = checkStructure(checked);
+    costs = checkCosts(checked, structure, closureBudget);
+    const cost = costs.cost;
+    structure.order.sort((a, b) => cost[b]! - cost[a]! || a - b);
+  }
+  const libraryReach = costs.libraryReach;
+  if (libraryReach === undefined) return planDirectStaticSchedule(checked, count, checkedOrder);
+
   const files = checked.program.getSourceFiles();
   const length = textLengths(checked.program);
   const included = new Set(checkedOrder);
@@ -1705,12 +1763,22 @@ export function planStaticSchedule(
   }
   const libColdFactor = 0.5;
   const libraryCost = costs.libraryCost;
+  const libraryReachCost = costs.libraryReachCost;
   const librariesOf = costs.libraries;
-  const libraryReach = costs.libraryReach;
   const imports = costs.imports;
+  const seenStamp = new Int32Array(files.length);
+  let stamp = 0;
+  const nextStamp = (): number => {
+    if (stamp === 0x7fffffff) {
+      seenStamp.fill(0);
+      stamp = 0;
+    }
+    return ++stamp;
+  };
+
   let totalOwn = 0;
   const entries = groups.map((members) => {
-    const libraries = new Set<number>();
+    const roots: number[] = [];
     const directories = new Set<string>();
     const neighbors = new Set<number>();
     let first = members[0]!;
@@ -1721,21 +1789,38 @@ export function planStaticSchedule(
       directories.add(getDirectoryPath(files[i]!.fileName));
       for (const from of importers.get(i) ?? []) neighbors.add(from);
       for (const to of imports[i]!) if (included.has(to)) neighbors.add(to);
-      for (const root of librariesOf[i]!) for (const lib of libraryReach.get(root)!) libraries.add(lib);
+      for (const root of librariesOf[i]!) if (roots.indexOf(root) < 0) roots.push(root);
     }
     let weight = own;
-    for (const lib of libraries) weight += libColdFactor * libraryCost[lib]!;
+    if (roots.length === 1) {
+      weight += libColdFactor * libraryReachCost[roots[0]!]!;
+    } else if (roots.length > 1) {
+      const mark = nextStamp();
+      for (const root of roots) {
+        const reached = libraryReach.get(root);
+        if (reached === undefined) continue;
+        for (let r = 0; r < reached.length; r++) {
+          const lib = reached[r]!;
+          if (seenStamp[lib]! !== mark) {
+            seenStamp[lib] = mark;
+            weight += libColdFactor * libraryCost[lib]!;
+          }
+        }
+      }
+    }
     totalOwn += own;
-    return { members, first, own, libraries, directories, neighbors, weight };
+    return { members, first, own, roots, directories, neighbors, weight };
   });
   entries.sort((a, b) => b.weight - a.weight || a.first - b.first);
 
   const avgOwn = totalOwn / count;
   const ceiling = avgOwn * 1.08;
+  const libraryWords = (files.length + 31) >>> 5;
   const assigned = new Map<number, number>();
   const checkers = Array.from({ length: count }, () => ({
     files: [] as number[],
-    libraries: new Set<number>(),
+    roots: new Set<number>(),
+    libraries: new Uint32Array(libraryWords),
     directories: new Set<string>(),
     load: 0,
   }));
@@ -1751,8 +1836,23 @@ export function planStaticSchedule(
       let score = load;
       if (overflow === 0) {
         let marginalLib = 0;
-        for (const lib of entry.libraries)
-          if (!checker.libraries.has(lib)) marginalLib += libColdFactor * libraryCost[lib]!;
+        if (entry.roots.length > 0) {
+          let mark = 0;
+          const bits = checker.libraries;
+          for (const root of entry.roots) {
+            if (checker.roots.has(root)) continue;
+            const reached = libraryReach.get(root);
+            if (reached === undefined) continue;
+            if (mark === 0) mark = nextStamp();
+            for (let r = 0; r < reached.length; r++) {
+              const lib = reached[r]!;
+              if (seenStamp[lib]! !== mark && (bits[lib >>> 5]! & (1 << (lib & 31))) === 0) {
+                seenStamp[lib] = mark;
+                marginalLib += libColdFactor * libraryCost[lib]!;
+              }
+            }
+          }
+        }
         score += marginalLib;
         if (marginalLib === 0) {
           let affinity = false;
@@ -1773,7 +1873,17 @@ export function planStaticSchedule(
       checker.files.push(i);
       assigned.set(i, best);
     }
-    for (const lib of entry.libraries) checker.libraries.add(lib);
+    const bits = checker.libraries;
+    for (const root of entry.roots) {
+      if (checker.roots.has(root)) continue;
+      checker.roots.add(root);
+      const reached = libraryReach.get(root);
+      if (reached === undefined) continue;
+      for (let r = 0; r < reached.length; r++) {
+        const lib = reached[r]!;
+        bits[lib >>> 5] = bits[lib >>> 5]! | (1 << (lib & 31));
+      }
+    }
     for (const dir of entry.directories) checker.directories.add(dir);
   }
 

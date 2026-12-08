@@ -765,6 +765,27 @@ test('static checking handles one checker and empty checked orders', () => {
   }
 });
 
+test('static checking falls back to direct-edge association when declaration closures exceed the budget', () => {
+  const sources = { 'heavy.d.ts': 'export interface Shape { value: string }\n'.repeat(100) };
+  for (const name of ['a', 'b', 'c', 'd']) {
+    sources[`${name}.d.ts`] = "export type { Shape } from './heavy.js';\n";
+    sources[`${name}/shared.ts`] = `import type { Shape } from '../${name}.js';\nexport type Value = Shape;\n`;
+  }
+  const c = staticProject(sources);
+  const plan = planStaticSchedule(c, 4, undefined, undefined, 2);
+  const replay = planStaticSchedule(c, 4, undefined, undefined, 2);
+  assert.equal(plan.staticOrder, true);
+  assert.deepEqual(plan.order, replay.order);
+  assert.deepEqual(plan.ranges, replay.ranges);
+  const members = checkerFiles(plan, 4);
+  for (const files of members)
+    assert.deepEqual(
+      files,
+      [...files].sort((a, b) => a - b),
+    );
+  assert.equal(members.flat().length, 4);
+});
+
 test('a static schedule gives each checker only its own range, in order, and never steals', () => {
   // planStaticSchedule lays out the checked files grouped by checker, each checker's files in program
   // order: three files for checker 0 and three for checker 1 here.
