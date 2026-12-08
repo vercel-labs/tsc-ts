@@ -10,17 +10,18 @@ import { DirectoryEntries, type FileSystem } from './file-system.js';
 import {
   combinePaths,
   compareStringsCaseInsensitive,
-  containsPath,
   equateStringsCaseInsensitive,
   fileExtensionIsOneOf,
   getBaseFileName,
   getCanonicalFileName,
   getDirectoryPath,
   getPathComponents,
+  getRootLength,
   isRootedDiskPath,
   normalizePath,
   reducePathComponents,
   removeTrailingDirectorySeparator,
+  toFileNameLowerCase,
 } from './path.js';
 
 export const enum MatchUsage {
@@ -178,6 +179,25 @@ export function sortBasePaths(basePaths: string[], caseSensitive: boolean): void
   }
 }
 
+/**
+ * The key `containsPath` compares paths by: a root (a drive or UNC share) is case-insensitive, and
+ * the rest is case-insensitive only when `caseSensitive` is false.
+ */
+function containmentKey(path: string, caseSensitive: boolean): string {
+  if (!caseSensitive) return toFileNameLowerCase(path);
+  const rootLength = getRootLength(path);
+  return toFileNameLowerCase(path.slice(0, rootLength)) + path.slice(rootLength);
+}
+
+/**
+ * `basePath` as `containsPath` resolves it against `path`, without a trailing separator (a root
+ * keeps it): its components are what containment compares.
+ */
+function effectiveBasePath(path: string, basePath: string): string {
+  const effective = normalizePath(combinePaths(path, basePath));
+  return effective.length > getRootLength(effective) ? removeTrailingDirectorySeparator(effective) : effective;
+}
+
 /** `path` and the literal prefixes of `includes` that are not inside it or each other. */
 function getBasePaths(path: string, includes: readonly string[], caseSensitive: boolean): string[] {
   const basePaths = [path];
@@ -188,15 +208,29 @@ function getBasePaths(path: string, includes: readonly string[], caseSensitive: 
     includeBasePaths.push(getIncludeBasePath(absolute));
   }
   sortBasePaths(includeBasePaths, caseSensitive);
+  // containsPath resolves both paths against `path`, and a kept path contains a candidate exactly
+  // when it is one of the candidate's directory ancestors. Checking each candidate's ancestors
+  // against the kept paths is linear in the include count, unlike comparing every kept path.
+  const keptPaths = new Set<string>();
+  keptPaths.add(containmentKey(effectiveBasePath(path, path), caseSensitive));
   for (const includeBasePath of includeBasePaths) {
+    const effectivePath = effectiveBasePath(path, includeBasePath);
     let contained = false;
-    for (const basePath of basePaths) {
-      if (containsPath(basePath, includeBasePath, caseSensitive, path)) {
-        contained = true;
-        break;
+    if (effectivePath !== '') {
+      for (let ancestor = effectivePath; ;) {
+        if (keptPaths.has(containmentKey(ancestor, caseSensitive))) {
+          contained = true;
+          break;
+        }
+        const parent = getDirectoryPath(ancestor);
+        if (parent === ancestor || parent === '') break;
+        ancestor = parent;
       }
     }
-    if (!contained) basePaths.push(includeBasePath);
+    if (!contained) {
+      basePaths.push(includeBasePath);
+      keptPaths.add(containmentKey(effectivePath, caseSensitive));
+    }
   }
   return basePaths;
 }

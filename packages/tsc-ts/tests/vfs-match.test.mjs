@@ -52,12 +52,12 @@ test('base paths keep the order Array.prototype.sort gave them', { skip }, async
   }
 });
 
-test('a long include list in reverse order is read quickly', { skip }, async () => {
+test('a long include list of distinct prefixes outside the root is read quickly', { skip }, async () => {
   const { readDirectory, unlimitedDepth } = await load('compiler/vfs-match.js');
   const { DirectoryEntries } = await load('compiler/file-system.js');
   const count = 100_000;
   const includes = [];
-  for (let i = count - 1; i >= 0; i--) includes.push('src' + String(i).padStart(6, '0') + '/**/*.ts');
+  for (let i = count - 1; i >= 0; i--) includes.push('/outside/src' + String(i).padStart(6, '0') + '/**/*.ts');
   const fs = {
     useCaseSensitiveFileNames: true,
     realpath: (path) => path,
@@ -68,9 +68,72 @@ test('a long include list in reverse order is read quickly', { skip }, async () 
   const elapsed = performance.now() - start;
 
   assert.equal(files.length, 0);
-  // A quadratic sort of these base paths runs for minutes before the first directory is read; this
-  // stays far below even a slow machine's share.
+  // A quadratic containment scan runs for minutes before the first directory is read; this stays far
+  // below even a slow machine's share.
   assert.ok(elapsed < 10_000, `reading ${count} includes took ${elapsed.toFixed(0)}ms`);
+});
+
+test('the kept base paths match the old full scan on ordinary configs', { skip }, async () => {
+  const { readDirectory, unlimitedDepth } = await load('compiler/vfs-match.js');
+  const { DirectoryEntries } = await load('compiler/file-system.js');
+  const { compareCodePoints } = await load('compiler/diagnostics.js');
+  const { combinePaths, compareStringsCaseInsensitive, containsPath, normalizePath } = await load('compiler/path.js');
+  // `includeBasePaths` are the specs without their wildcard tail, which is what `getIncludeBasePath`
+  // keeps for these absolute specs.
+  const cases = [
+    { path: '/app', includes: ['/x/a/**/*.ts', '/x/a-b/**/*.ts', '/x/a/b/**/*.ts', '/x/z/**/*.ts'] },
+    {
+      path: '/workspace/app',
+      includes: [
+        '/workspace/Middle/**/*.ts',
+        '/workspace/alpha/**/*.ts',
+        '/workspace/alpha/nested/**/*.ts',
+        '/workspace/zeta/**/*.ts',
+      ],
+    },
+    { path: '/app', includes: ['/app/src/**/*.ts', '/app/src/deep/**/*.ts', '/app/test/**/*.ts'] },
+    {
+      path: '/workspace/app',
+      includes: ['../zeta/**/*.ts', '../alpha/**/*.ts', '../alpha/nested/**/*.ts', '../Middle/**/*.ts'],
+    },
+    {
+      path: '/workspace/app/',
+      includes: ['../zeta/**/*.ts', '../alpha/**/*.ts', '../alpha/nested/**/*.ts'],
+    },
+    {
+      caseSensitive: false,
+      path: '/workspace/App',
+      includes: ['/workspace/alpha/**/*.ts', '/workspace/alpha/nested/**/*.ts', '/workspace/Zeta/**/*.ts'],
+    },
+  ];
+  for (const { caseSensitive = true, path, includes } of cases) {
+    const compare = caseSensitive ? compareCodePoints : compareStringsCaseInsensitive;
+    const includeBasePaths = includes.map((include) =>
+      normalizePath(combinePaths(path, include.slice(0, include.indexOf('/**/*.ts')))),
+    );
+    const expected = [path];
+    for (const includeBasePath of [...includeBasePaths].sort(compare)) {
+      let contained = false;
+      for (const basePath of expected) {
+        if (containsPath(basePath, includeBasePath, caseSensitive, path)) {
+          contained = true;
+          break;
+        }
+      }
+      if (!contained) expected.push(includeBasePath);
+    }
+    const visits = [];
+    const fs = {
+      useCaseSensitiveFileNames: caseSensitive,
+      realpath: (fileName) => fileName,
+      getAccessibleEntries: (directory) => {
+        visits.push(directory);
+        return new DirectoryEntries([], [], undefined);
+      },
+    };
+    readDirectory(fs, path, path, ['.ts'], [], includes, unlimitedDepth);
+    assert.deepEqual(visits, expected);
+  }
 });
 
 test('the include walk visits base paths in sorted order', { skip }, async () => {
