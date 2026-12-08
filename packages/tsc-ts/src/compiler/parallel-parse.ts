@@ -352,7 +352,7 @@ const maxQueuedAhead = 48;
  * lazily. A file count is a poor proxy: four files of a few kilobytes parse in well under the time a
  * thread takes to start.
  */
-const spawnOnBytes = 256 * 1024;
+export const spawnOnBytes = 256 * 1024;
 
 /** Libraries that take a parse thread 50 ms or more: nothing is queued behind them. */
 export const largeLibraries = new Set(['lib.dom.d.ts', 'lib.webworker.d.ts']);
