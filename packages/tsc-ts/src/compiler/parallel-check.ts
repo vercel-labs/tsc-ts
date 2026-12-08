@@ -49,6 +49,7 @@ import {
   type DiagnosticFormatOptions,
   formatDiagnostic,
   formattedReports,
+  messageText,
   RepopulateInfo,
 } from './diagnostics.js';
 import { EmitOnly, EmitResult } from './emitter.js';
@@ -2429,6 +2430,50 @@ export function shareWithCheckers(checked: CheckedProgram): void {
   checked.sharedWithCheckers = true;
 }
 
+/** The messages a checker reports when it stops an instantiation at its depth limit (`TS5114`, `TS5115`, `TS2589`). */
+function isInstantiationLimitDiagnostic(d: Diagnostic): boolean {
+  const text = messageText(d.message);
+  return (
+    text.startsWith('Instantiations of type {0} appear infinitely circular') ||
+    text.startsWith('Instantiations of the following types appear infinitely circular') ||
+    text.startsWith('Type instantiation is excessively deep')
+  );
+}
+
+/**
+ * Keeps one diagnostic per instantiation-limit message, at the first file and position it was reported at.
+ * Which checker reaches the limit, and the node it reports at, depends on what that checker had resolved
+ * before; with the shared queue that is a matter of timing, so two runs could name different nodes for the
+ * same circular type (or the same node twice). The messages name the circular types, so a message's set is the
+ * program's; the kept node is the smallest (file, position) reported, which does not depend on the order the
+ * checkers finish in.
+ */
+export function canonicalizeInstantiationDiagnostics(perFile: (Diagnostic[] | undefined)[]): void {
+  const first = new Map<string, { file: number; pos: number }>();
+  for (let file = 0; file < perFile.length; file++) {
+    const list = perFile[file];
+    if (list === undefined) continue;
+    for (const d of list) {
+      if (!isInstantiationLimitDiagnostic(d)) continue;
+      const key = String(d.message) + '\0' + d.args.join('\0');
+      const seen = first.get(key);
+      if (seen === undefined || file < seen.file || (file === seen.file && d.pos < seen.pos))
+        first.set(key, { file, pos: d.pos });
+    }
+  }
+  if (first.size === 0) return;
+  for (let file = 0; file < perFile.length; file++) {
+    const list = perFile[file];
+    if (list === undefined) continue;
+    const kept = list.filter((d) => {
+      if (!isInstantiationLimitDiagnostic(d)) return true;
+      const at = first.get(String(d.message) + '\0' + d.args.join('\0'))!;
+      return at.file === file && at.pos === d.pos;
+    });
+    if (kept.length !== list.length) perFile[file] = kept;
+  }
+}
+
 /**
  * Checks `checked` on `checkers` threads and calls `done` once they are done. With `emits`, each thread
  * emits the files it checks (`emitKinds` limits what). With `checking` false, the threads only emit:
@@ -2585,6 +2630,7 @@ export function startParallelCheck(
           left++;
         }
       if (trace && left > 0) process.stderr.write(`checkers: the main thread checked ${left} files\n`);
+      canonicalizeInstantiationDiagnostics(perFile);
       checked.checkedInParallel = perFile;
     }
     mark('all checked');
