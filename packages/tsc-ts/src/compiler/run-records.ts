@@ -548,7 +548,8 @@ export function writeRecord(
 }
 
 /** An error's message for the section: its first line, without the stack. */
-function messageOf(error: unknown): string {
+// oxfmt-ignore
+function messageOf(error: unknown): string { // scriptc-allow SC6107 String() of an arbitrary thrown value must call its toString, as Node does
   const text = error instanceof Error ? error.message : String(error);
   const line = text.split('\n')[0] ?? '';
   return line === '' ? 'write failed' : line;

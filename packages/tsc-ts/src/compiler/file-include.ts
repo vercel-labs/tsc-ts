@@ -580,8 +580,14 @@ export class IncludeProcessor {
       return copy;
     };
     const reasons = new Map<string, FileIncludeReason[]>();
-    for (const [path, list] of this.fileIncludeReasons)
-      reasons.set(path, list.some((reason) => reason.file === replaced) ? list.map(renew) : list);
+    for (const [path, list] of this.fileIncludeReasons) {
+      if (!list.some((reason) => reason.file === replaced)) reasons.set(path, list);
+      else {
+        const renewedReasons: FileIncludeReason[] = [];
+        for (const reason of list) renewedReasons.push(renew(reason));
+        reasons.set(path, renewedReasons);
+      }
+    }
     const renewed: ProcessingDiagnostic[] = [];
     for (const diagnostic of created) renewed.push(diagnostic.withReason(renew));
     return new IncludeProcessor(reasons, renewed);

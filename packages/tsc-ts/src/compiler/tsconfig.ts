@@ -35,6 +35,7 @@ import {
 import type { FileSystem } from './file-system.js';
 import { isValidLocale } from './locale.js';
 import { ModuleResolutionHost, resolveConfig } from './module-resolution.js';
+import { sortStable } from './sort.js';
 import {
   compilerOptionsByName,
   OptionNameMap,
@@ -1335,7 +1336,9 @@ export class ConfigParser {
     }
     const extendedSourceFiles = new Set(file.extendedSourceFiles);
     for (const name of result.extendedSourceFiles) extendedSourceFiles.add(name);
-    file.extendedSourceFiles = [...extendedSourceFiles].sort(compareCodePoints);
+    const extensionSources = [...extendedSourceFiles];
+    sortStable(extensionSources, compareCodePoints);
+    file.extendedSourceFiles = extensionSources;
     own.options = mergeCompilerOptions(result.options, ownOptions, nullKeysOfCompilerOptions(raw));
     return own;
   }

@@ -552,7 +552,7 @@ function recheckInParallel(
   startParallelCheck(
     checked,
     threads,
-    finish,
+    (checkTime) => finish(checkTime),
     true,
     incrementalProgram.emitKindsOnCheckers(files),
     incrementalProgram.checksOnCheckers,

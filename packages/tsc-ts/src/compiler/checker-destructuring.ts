@@ -44,6 +44,7 @@ import {
   TupleElementInfo,
   type Type,
   TypeFlags,
+  UnionType,
   type TypeReference,
 } from './checker-types.js';
 import {
@@ -269,11 +270,20 @@ export function getBindingElementTypeFromParentType(
     const index = getElements(pattern)!.nodes.indexOf(declaration);
     if (declaration.dotDotDotToken !== undefined) {
       // A rest element of a tuple gets the remaining elements; of an array, the same array type.
-      const baseConstraint = mapType(c, parentType, (u) =>
+      const baseConstraint = mapType(c, parentType, (u): Type | undefined =>
         (u.flags & TypeFlags.InstantiableNonPrimitive) !== 0 ? getBaseConstraintOrType(c, u) : u,
       );
-      t = everyType(baseConstraint, isTupleType)
-        ? mapType(c, baseConstraint, (u) => sliceTupleType(c, u, index, 0))
+      const constituents =
+        (baseConstraint.flags & TypeFlags.Union) !== 0 ? (baseConstraint as UnionType).types : [baseConstraint];
+      let allTuples = true;
+      for (const constituent of constituents) {
+        if (!isTupleType(constituent)) {
+          allTuples = false;
+          break;
+        }
+      }
+      t = allTuples
+        ? mapType(c, baseConstraint, (u): Type | undefined => sliceTupleType(c, u, index, 0))
         : createArrayType(c, elementType);
     } else if (isArrayLikeType(c, parentType)) {
       const declaredType =

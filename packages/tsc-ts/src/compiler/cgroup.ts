@@ -122,7 +122,7 @@ function cpuMaxValue(file: string): number {
   if (text === '' || text === 'max') return 0;
   const fields = text.split(/\s+/);
   const parts: number[] = [];
-  for (const field of fields) parts.push(Number(field));
+  for (const field of fields) parts.push(decimalValue(field));
   return wholeCpus(parts[0]!, parts[1] ?? 100_000);
 }
 
@@ -135,7 +135,7 @@ function memoryLimitValue(file: string): number {
     return 0;
   }
   if (text === '' || text === 'max') return 0;
-  const value = Number(text);
+  const value = decimalValue(text);
   // cgroup v1 reports no limit as a page-aligned value near 2^63.
   return Number.isFinite(value) && value > 0 && value < 2 ** 62 ? value : 0;
 }
@@ -148,8 +148,30 @@ function numberIn(file: string): number {
   } catch {
     return 0;
   }
-  const value = Number(text);
+  const value = decimalValue(text);
   return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * The decimal integer `text` spells, or `NaN` where it is not one. A cgroup file holds plain decimal
+ * integers ("max" is handled by the callers), so this reads the value without the runtime's generic
+ * string-to-number conversion.
+ */
+function decimalValue(text: string): number {
+  let index = 0;
+  let negative = false;
+  if (text.charCodeAt(0) === 0x2d) {
+    negative = true;
+    index = 1;
+  }
+  if (index === text.length) return Number.NaN;
+  let value = 0;
+  for (; index < text.length; index++) {
+    const digit = text.charCodeAt(index) - 0x30;
+    if (digit < 0 || digit > 9) return Number.NaN;
+    value = value * 10 + digit;
+  }
+  return negative ? -value : value;
 }
 
 /** The whole CPUs `quota` microseconds per `period` microseconds allow, at least one where there is one. */

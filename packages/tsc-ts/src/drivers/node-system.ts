@@ -258,12 +258,24 @@ function compareUtf8(a: string, b: string): number {
   return Buffer.compare(x, y);
 }
 
+/** The whole number `text` spells, or 0 where it is not one (read without the runtime's coercion). */
+function wholeNumber(text: string | undefined): number {
+  if (text === undefined || text === '') return 0;
+  let value = 0;
+  for (let index = 0; index < text.length; index++) {
+    const digit = text.charCodeAt(index) - 0x30;
+    if (digit < 0 || digit > 9) return 0;
+    value = value * 10 + digit;
+  }
+  return value;
+}
+
 /** Columns of the terminal, from `stty` since there's no portable API for it. */
 function terminalWidth(): number {
   const result = spawnSync('stty', ['size'], { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
   if (result.status !== 0) return 0;
-  const columns = Number(result.stdout.trim().split(' ')[1]);
-  return Number.isInteger(columns) ? columns : 0;
+  const columns = wholeNumber(result.stdout.trim().split(' ')[1]);
+  return columns;
 }
 
 /**
