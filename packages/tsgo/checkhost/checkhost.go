@@ -186,6 +186,9 @@ func (p *Program) CommonSourceDirectory() tspath.RootedDirectoryPath { return "/
 
 func (p *Program) GetSymlinkCache() *symlinks.KnownSymlinks { return nil }
 func (p *Program) ContentMapperExtensions() []string        { return nil }
+func (p *Program) ContentMapperExtensionForFileName(fileName tspath.RootedFilePath) string {
+	return ""
+}
 func (p *Program) ContentMapperExtensionRewrites() []tspath.ExtensionRewrite {
 	return nil
 }

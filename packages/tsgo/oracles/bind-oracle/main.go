@@ -49,9 +49,9 @@ func symbol(s *ast.Symbol) string {
 }
 
 func sortedNames(table ast.SymbolTable) []string {
-	names := make([]string, 0, len(table))
-	for name := range table {
-		names = append(names, name)
+	names := make([]string, 0, table.Len())
+	for i := 0; i < table.Len(); i++ {
+		names = append(names, table.KeyAt(i))
 	}
 	slices.Sort(names)
 	return names
@@ -105,7 +105,7 @@ func (x *ids) flow(f *ast.FlowNode) string {
 func (x *ids) table(table ast.SymbolTable) string {
 	parts := []string{}
 	for _, name := range sortedNames(table) {
-		parts = append(parts, fmt.Sprintf("%q=%s", name, x.sym(table[name])))
+		parts = append(parts, fmt.Sprintf("%q=%s", name, x.sym(table.Get(name))))
 	}
 	return "{" + strings.Join(parts, " ") + "}"
 }
@@ -193,9 +193,9 @@ func main() {
 		x.nodes[n] = len(order)
 		order = append(order, n)
 		fmt.Fprintf(w, "%d %d %d %d %d %s %s", depth, n.Kind, n.Pos(), n.End(), n.Flags, symbol(n.Symbol()), symbol(n.LocalSymbol()))
-		if locals := n.Locals(); len(locals) > 0 {
+		if locals := n.Locals(); locals.Len() > 0 {
 			for _, name := range sortedNames(locals) {
-				fmt.Fprintf(w, " %s", symbol(locals[name]))
+				fmt.Fprintf(w, " %s", symbol(locals.Get(name)))
 			}
 		}
 		fmt.Fprintln(w)
@@ -235,7 +235,7 @@ func main() {
 			if s := n.LocalSymbol(); s != nil {
 				parts = append(parts, "local="+x.sym(s))
 			}
-			if locals := n.Locals(); len(locals) > 0 {
+			if locals := n.Locals(); locals.Len() > 0 {
 				parts = append(parts, "locals="+x.table(locals))
 			}
 			if data := n.LocalsContainerData(); data != nil && data.NextContainer != nil {
@@ -245,7 +245,7 @@ func main() {
 				fmt.Fprintf(w, "node %d %s\n", i, strings.Join(parts, " "))
 			}
 		}
-		if len(f.GlobalExports) > 0 {
+		if f.GlobalExports.Len() > 0 {
 			fmt.Fprintf(w, "global %s\n", x.table(f.GlobalExports))
 		}
 		for _, p := range f.PatternAmbientModules {
@@ -258,10 +258,10 @@ func main() {
 				decls = append(decls, x.node(d))
 			}
 			fmt.Fprintf(w, "symbol #%d %q %d decls=[%s] value=%s parent=%s export=%s", i, s.Name(), s.Flags(), strings.Join(decls, " "), x.node(s.ValueDeclaration()), x.sym(s.Parent()), x.sym(s.ExportSymbol()))
-			if len(s.Members()) > 0 {
+			if s.Members().Len() > 0 {
 				fmt.Fprintf(w, " members=%s", x.table(s.Members()))
 			}
-			if len(s.Exports()) > 0 {
+			if s.Exports().Len() > 0 {
 				fmt.Fprintf(w, " exports=%s", x.table(s.Exports()))
 			}
 			fmt.Fprintln(w)
@@ -282,8 +282,12 @@ func main() {
 				ret = n.AsConstructorDeclaration().ReturnFlowNode
 			case ast.KindClassStaticBlockDeclaration:
 				ret = n.AsClassStaticBlockDeclaration().ReturnFlowNode
-			case ast.KindCaseClause, ast.KindDefaultClause:
-				if ft := n.AsCaseOrDefaultClause().FallthroughFlowNode; ft != nil {
+			case ast.KindCaseClause:
+				if ft := n.AsCaseClause().FallthroughFlowNode; ft != nil {
+					parts = append(parts, "fallthrough="+x.flow(ft))
+				}
+			case ast.KindDefaultClause:
+				if ft := n.AsDefaultClause().FallthroughFlowNode; ft != nil {
 					parts = append(parts, "fallthrough="+x.flow(ft))
 				}
 			}

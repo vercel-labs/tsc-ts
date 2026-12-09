@@ -28,7 +28,13 @@ import {
   Identifier,
   callQuestionDotToken,
 } from '../ast.js';
-import { isAnyImportOrReExport, isImportCall, isInJSFile, isRequireCall } from '../ast-utilities.js';
+import {
+  isAnyImportOrReExport,
+  isImportCall,
+  isInJSFile,
+  isRequireCall,
+  isStringLiteralLike,
+} from '../ast-utilities.js';
 import { type CompilerOptions, JsxEmit, ModuleKind, getEmitModuleKind, getIsolatedModules } from '../options.js';
 import type { EmitContext } from '../printer/emit-context.js';
 import { EmitFlags, GeneratedIdentifierFlags } from '../printer/emit-flags.js';
@@ -383,8 +389,12 @@ export class ESModuleTransformer extends Transformer {
       !(isImportCall(node) || (isInJSFile(node) && isRequireCall(node, false)))
     )
       return this.visitEachChild(node);
-    const factory = this.factory;
     const first = args[0];
+    // With --disableDynamicImportExtensionRewriting, only literal arguments are rewritten; a non-literal
+    // `import()`/`require()` argument reaches runtime unchanged.
+    if (this.options.disableDynamicImportExtensionRewriting === true && !isStringLiteralLike(first))
+      return this.visitEachChild(node);
+    const factory = this.factory;
     const argument =
       first instanceof StringLiteral || first instanceof NoSubstitutionTemplateLiteral
         ? rewriteModuleSpecifier(this.context, first, this.options)
