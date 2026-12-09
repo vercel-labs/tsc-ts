@@ -228,6 +228,11 @@ export class CheckerResult {
      * the main thread's (`CheckedProgram.addCheckerCounts`); empty for a result without a checker of its own.
      */
     readonly counts: number[] = [],
+    /**
+     * Instantiation-limit hits its checker made (`Checker.instantiationLimitHits`), reported or suppressed.
+     * A hit primes the checker's caches, so a round with any hit is checked again on the fixed ranges.
+     */
+    readonly limitHits: number = 0,
   ) {}
 }
 
@@ -273,6 +278,7 @@ export type PackedResult = {
   readonly units: Int32Array;
   readonly reportingUnits: Int32Array;
   readonly counts: number[];
+  readonly limitHits: number;
 };
 
 class ResultPacker {
@@ -377,6 +383,7 @@ export function packResult(result: CheckerResult, program: Program): PackedResul
     units: Int32Array.from(result.units),
     reportingUnits: Int32Array.from(result.reportingUnits),
     counts: result.counts,
+    limitHits: result.limitHits,
   };
 }
 
@@ -507,6 +514,7 @@ export function unpackResult(
     Array.from(packed.units),
     Array.from(packed.reportingUnits),
     packed.counts,
+    packed.limitHits,
   );
 }
 
@@ -2374,6 +2382,7 @@ export function checkFromQueue(
     unitsDone,
     reportingUnits,
     onMainThread ? [] : [checked.checker.typeCount, checked.checker.totalInstantiations, checked.checker.symbolCount],
+    checked.checker.instantiationLimitHits,
   );
 }
 
@@ -2816,6 +2825,8 @@ export function startParallelCheck(
   const firstThread = mainChecks ? 1 : 0;
   let remaining = count - firstThread;
   let ownDone = false;
+  /** Whether any checker of this round made an instantiation-limit hit, reported or suppressed. */
+  let limitHit = false;
   /** The sharing window's timer, where the threads share results; cleared when they are done. */
   let shareStopTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   const finish = (): void => {
@@ -2841,14 +2852,15 @@ export function startParallelCheck(
       if (trace && left > 0) process.stderr.write(`checkers: the main thread checked ${left} files\n`);
       // A checker that stops an instantiation at its depth limit reports it at the node it is resolving, and
       // only if its earlier work left nothing resolved there; the shared queue's order decides both. The fixed
-      // ranges make a file's checker a function of the program, so when this round reported a limit, check the
-      // program again on them and report that round; a program without one keeps the shared queue's output.
-      if (dynamicCheck && hasInstantiationLimitDiagnostic(perFile)) {
+      // ranges make a file's checker a function of the program, so when this round made a limit hit — reported
+      // or suppressed by a directive or a skipped file — check the program again on them and report that round;
+      // a program without a hit keeps the shared queue's output.
+      if (dynamicCheck && (limitHit || hasInstantiationLimitDiagnostic(perFile))) {
         checked.threadTypeCount = typesAtStart;
         checked.threadInstantiations = instantiationsAtStart;
         checked.threadSymbolCount = symbolsAtStart;
         checked.parallelGlobalDiagnostics.length = globalsAtStart;
-        if (trace) process.stderr.write('checkers: an instantiation limit reported: checking on the fixed ranges\n');
+        if (trace) process.stderr.write('checkers: an instantiation limit hit: checking on the fixed ranges\n');
         // The check time is both rounds': the fixed ranges' checking pays for the queue's.
         startParallelCheck(
           checked,
@@ -2890,6 +2902,7 @@ export function startParallelCheck(
   };
   const record = (result: CheckerResult): void => {
     checked.addCheckerCounts(result.counts);
+    if (result.limitHits > 0) limitHit = true;
     if (declarationsTo !== undefined) {
       for (let k = 0; k < result.declarations.length; k++) declarationsTo[result.files[k]!] = result.declarations[k]!;
       if (trace)
@@ -3172,6 +3185,7 @@ class Revival {
       copy.units,
       copy.reportingUnits,
       copy.counts,
+      copy.limitHits,
     );
   }
 

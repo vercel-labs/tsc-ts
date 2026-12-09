@@ -684,6 +684,9 @@ export class Checker implements TypeChecking {
   readonly callResolutionStack: Node[] = [];
   callResolutionDepth = 0;
   instantiationCount = 0;
+  /** Instantiation-limit hits (`TS2589`, `TS5114`, `TS5115`), reported or not: a hit stops an instantiation
+   * with the error type and primes this checker's caches, so later files can report differently. */
+  instantiationLimitHits = 0;
   /** Instantiations over the checker's lifetime (statistics). */
   totalInstantiations = 0;
   /** Ids of the mappers of the instantiations in progress: the first `activeMapperDepth` entries are live. */

@@ -2084,6 +2084,7 @@ export function getConditionalType(
   // Loops over nested conditional types in the false branch and tail-recursive resolutions.
   for (;;) {
     if (tailCount === 1000) {
+      c.instantiationLimitHits++;
       c.error(c.currentNode, Diagnostics.Type_instantiation_is_excessively_deep_and_possibly_infinite);
       return c.errorType;
     }
