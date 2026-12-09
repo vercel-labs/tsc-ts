@@ -83,6 +83,7 @@ export interface ApiCompilerOptions {
   resolvePackageJsonExports?: boolean;
   resolvePackageJsonImports?: boolean;
   removeComments?: boolean;
+  disableDynamicImportExtensionRewriting?: boolean;
   rewriteRelativeImportExtensions?: boolean;
   reactNamespace?: string;
   rootDir?: string;
@@ -218,6 +219,7 @@ export function compilerOptionsOf(o: CompilerOptionsValue): ApiCompilerOptions {
     resolvePackageJsonExports: o.resolvePackageJsonExports,
     resolvePackageJsonImports: o.resolvePackageJsonImports,
     removeComments: o.removeComments,
+    disableDynamicImportExtensionRewriting: o.disableDynamicImportExtensionRewriting,
     rewriteRelativeImportExtensions: o.rewriteRelativeImportExtensions,
     reactNamespace: text(o.reactNamespace),
     rootDir: text(o.rootDir),
@@ -372,6 +374,7 @@ export function compilerOptionsFromApi(o: ApiCompilerOptions): CompilerOptionsVa
     resolvePackageJsonExports: o.resolvePackageJsonExports,
     resolvePackageJsonImports: o.resolvePackageJsonImports,
     removeComments: o.removeComments,
+    disableDynamicImportExtensionRewriting: o.disableDynamicImportExtensionRewriting,
     rewriteRelativeImportExtensions: o.rewriteRelativeImportExtensions,
     reactNamespace: o.reactNamespace,
     rootDir: o.rootDir,
