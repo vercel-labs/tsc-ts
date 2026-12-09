@@ -303,7 +303,7 @@ export class CommonJSModuleTransformer extends Transformer {
       const block = nested.visitNode(node.block);
       return factory.updateCatchClause(
         node as CatchClause,
-        node.variableDeclaration,
+        nested.visitNode(node.variableDeclaration) as VariableDeclaration | undefined,
         block instanceof Block ? (block as Block) : node.block,
       );
     }
