@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Client } from './client.mjs';
 import { tempDir } from './temp.mjs';
-import { typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
 
 const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
 const env = { TSC_TS_LIB_DIR: typescriptLib };
-const skip = typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = apiProtocolSkip ?? (typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing);
 
 // A project whose files have semantic errors, one of them across files, and a fileless program error (a
 // missing type definition file).

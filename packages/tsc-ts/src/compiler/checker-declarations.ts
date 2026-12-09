@@ -461,6 +461,10 @@ function checkBindingElement(c: Checker, element: BindingElement): void {
     // Renaming in `type F = ({ a: string }) => void` is confusing, so it's an error once the file is
     // checked if the name is unused, even without noUnusedLocals.
     c.renamedBindingElementsInTypes.push(element);
+    // Still resolve the type the way the end of this function does for every other declaration, so
+    // implicit any errors are reported by checking instead of by whatever asks for the type later.
+    const elementSymbol = getSymbolOfDeclaration(c, element);
+    if (elementSymbol !== undefined) getTypeOfSymbol(c, elementSymbol);
     return;
   }
   if (element.name.kind === SyntaxKind.Identifier) checkCollisionsForDeclarationName(c, element, element.name);
