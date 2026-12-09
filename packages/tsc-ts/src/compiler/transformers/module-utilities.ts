@@ -1,5 +1,5 @@
 // Module specifiers as module transforms write them.
-import { type Node, StringLiteral } from '../ast.js';
+import { type Node, NoSubstitutionTemplateLiteral, StringLiteral } from '../ast.js';
 import { getExternalModuleName } from '../ast-utilities.js';
 import type { CompilerOptions } from '../options.js';
 import { getOutputExtension } from '../output-paths.js';
@@ -22,11 +22,15 @@ export function createRequireCallArguments(context: EmitContext, node: Node, opt
 
 /** With `rewriteRelativeImportExtensions`, `./a.ts` becomes `./a.js`. */
 export function rewriteModuleSpecifier(context: EmitContext, node: Node, options: CompilerOptions): Node {
-  if (!(node instanceof StringLiteral) || !shouldRewriteModuleSpecifier(node.text, options)) return node;
-  const text = node.text;
+  const literal = node instanceof StringLiteral || node instanceof NoSubstitutionTemplateLiteral ? node : undefined;
+  if (literal === undefined || !shouldRewriteModuleSpecifier(literal.text, options)) return node;
+  const text = literal.text;
   const updatedText = changeExtension(text, getOutputExtension(text, options.jsx));
   if (updatedText === text) return node;
-  const updated = context.factory.createStringLiteral(updatedText, node.tokenFlags);
+  const updated =
+    literal instanceof StringLiteral
+      ? context.factory.createStringLiteral(updatedText, literal.tokenFlags)
+      : new NoSubstitutionTemplateLiteral(updatedText, literal.templateFlags);
   context.setOriginal(updated, node);
   context.assignCommentAndSourceMapRanges(updated, node);
   return updated;

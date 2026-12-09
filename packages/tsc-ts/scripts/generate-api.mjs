@@ -1,7 +1,7 @@
 // Generates the types of tsc-ts's public API (src/library) from TypeScript 7's API package at the pinned
 // TypeScript commit, so that they name and number everything as TypeScript 7's API does:
 //
-//   src/library/enums.generated.ts             the enums of packages/typescript/src/enums, and
+//   src/library/enums.generated.ts             the enums of packages/typescript/enums, and
 //                                              TypeFormatFlags from src/compiler/checker-types.ts
 //   src/library/compiler-options.generated.ts  CompilerOptions (packages/typescript/src/api)
 //   src/library/ast.generated.ts               the node interfaces, from tools/scripts/tsc/ast.json through
@@ -25,6 +25,7 @@ const root = resolve(import.meta.dirname, '..');
 const repo = resolve(root, '../..');
 const upstream = join(repo, 'upstream/TypeScript');
 const apiPackage = join(upstream, 'packages/typescript/src');
+const enumsDir = join(upstream, 'packages/typescript/enums');
 const scripts = join(upstream, 'tools/scripts/tsc');
 const libraryDir = join(root, 'src/library');
 const check = process.argv.includes('--check');
@@ -63,9 +64,9 @@ const enumFiles = [
 ];
 
 function generateEnums() {
-  const parts = [notice('TypeScript packages/typescript/src/enums and src/compiler/checker-types.ts')];
+  const parts = [notice('TypeScript packages/typescript/enums and src/compiler/checker-types.ts')];
   for (const name of enumFiles) {
-    const text = readUpstream(join(apiPackage, 'enums', name + '.enum.ts'));
+    const text = readUpstream(join(enumsDir, name + '.d.ts')).replace(/^export declare enum /m, 'export enum ');
     parts.push(text.replace(/^\/\/ Code generated[^\n]*\n+/, '').trimEnd() + '\n');
   }
   // TypeScript 7's API package has no TypeFormatFlags; typeToString takes tsgo's, which tsc-ts has.
@@ -82,7 +83,7 @@ function generateCompilerOptions() {
   if (!pathImport.test(text)) throw new Error('compilerOptions.generated.ts no longer imports its path types');
   const body = text
     .replace(
-      /^import type \{ (\w+) \} from "#enums\/\w+";\n/gm,
+      /^import type \{ (\w+) \} from "(?:#enums\/|\.\.\/\.\.\/enums\/)\w+\.js";\n/gm,
       (_, name) => `import type { ${name} } from './enums.generated.js';\n`,
     )
     // TypeScript 7's API brands paths as rooted; tsc-ts's API takes them as strings.
@@ -91,7 +92,7 @@ function generateCompilerOptions() {
       'type RootedPath = string;\ntype RootedFilePath = string;\ntype RootedDirectoryPath = string;\n',
     )
     // The enums are exported from enums.generated.ts.
-    .replace(/^export \{ \w+ \} from "#enums\/\w+";\n/gm, '');
+    .replace(/^export \{ \w+ \} from "(?:#enums\/|\.\.\/\.\.\/enums\/)\w+\.js";\n/gm, '');
   return notice('TypeScript packages/typescript/src/api/compilerOptions.generated.ts') + '\n' + body;
 }
 
