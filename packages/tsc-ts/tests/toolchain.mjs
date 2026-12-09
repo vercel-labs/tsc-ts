@@ -25,6 +25,23 @@ export const apiProtocolSkip =
     ? 'needs the 7.1.1-rc API session protocol (API step)'
     : undefined;
 
+/**
+ * Why the scriptc build test skips when scriptc bundles a different TypeScript than the pinned upstream:
+ * scriptc's checker client decodes the API's binary AST with the SyntaxKind table of the TypeScript it
+ * ships, so when the pinned upstream renumbers kinds (7.1.1-rc removed ImmediateKeyword and split
+ * CaseOrDefaultClause) it rejects tsc-ts's root file as "not a source file". The comparison is only
+ * meaningful when both sides speak the same AST, so skip until scriptc ships the pinned upstream.
+ */
+const bundled = scriptcDist === undefined ? undefined : join(scriptcDist, 'lib/typescript/package.json');
+const bundledTypescript =
+  bundled !== undefined && existsSync(bundled)
+    ? JSON.parse(readFileSync(bundled, 'utf8'))
+    : undefined;
+export const scriptcProtocolSkip =
+  bundledTypescript !== undefined && bundledTypescript.gitHead !== pinnedUpstream
+    ? `needs a scriptc release built against TypeScript ${pinnedUpstream.slice(0, 7)} (installed scriptc bundles ${bundledTypescript.version} at ${String(bundledTypescript.gitHead).slice(0, 7)})`
+    : undefined;
+
 // TSC_TS_BIN names a native tsc-ts executable, relative to the repository
 // root; otherwise tests run the Node build.
 const main = resolve('dist/tsc-ts/src/main.js');
