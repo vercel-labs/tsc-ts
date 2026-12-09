@@ -5,6 +5,8 @@ import {
   CallExpression,
   ConditionalExpression,
   ElementAccessExpression,
+  type Expression,
+  ExpressionWithTypeArguments,
   InferTypeNode,
   NewExpression,
   type Node,
@@ -487,6 +489,37 @@ export function skipSynthesizedParentheses(node: Node): Node {
 
 export function isNewExpressionWithoutArguments(node: Node): boolean {
   return node instanceof NewExpression && node.arguments === undefined;
+}
+
+/**
+ * Whether the expression of a NewExpression would be emitted with an unparenthesized CallExpression at the start of
+ * its member chain, such as `C()` in `C().D`. Such an expression must be parenthesized as a new-expression callee:
+ * `new C().D()` parses as `(new C()).D()`, not `new (C().D)()`.
+ */
+export function hasUnparenthesizedCallAtStartOfMemberChain(node: Expression): boolean {
+  for (;;) {
+    node = skipPartiallyEmittedExpressions(node) as Expression;
+    if (getExpressionPrecedence(node) < OperatorPrecedence.Member) {
+      // Emitted with member precedence it is already parenthesized, which ends the member chain.
+      return false;
+    }
+    switch (node.kind) {
+      case SyntaxKind.CallExpression:
+        return true;
+      case SyntaxKind.PropertyAccessExpression:
+      case SyntaxKind.ElementAccessExpression:
+        node = (node as PropertyAccessExpression | ElementAccessExpression).expression;
+        break;
+      case SyntaxKind.ExpressionWithTypeArguments:
+        node = (node as ExpressionWithTypeArguments).expression;
+        break;
+      case SyntaxKind.TaggedTemplateExpression:
+        node = (node as TaggedTemplateExpression).tag;
+        break;
+      default:
+        return false;
+    }
+  }
 }
 
 export function isBinaryOperation(node: Node, token: SyntaxKind): boolean {
