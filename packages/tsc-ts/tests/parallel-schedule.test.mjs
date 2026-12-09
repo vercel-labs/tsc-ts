@@ -25,7 +25,6 @@ const { ParseQueue } = await load('compiler/parallel-parse.js');
 const {
   admittedCheckers,
   autoCheckers,
-  canonicalizeInstantiationDiagnostics,
   checkFromQueue,
   CheckPlan,
   checkGroups,
@@ -696,47 +695,4 @@ test('a static schedule gives each checker only its own range, in order, and nev
     [3, 4, 5],
   );
   assert.equal(takePosition(schedule, plan.order.length, 1), -1);
-});
-
-// An instantiation-limit diagnostic (`TS5114`/`TS5115`) is reported at the node the checker happened to be
-// resolving, which with the shared queue depends on how its files were ordered. The merge keeps one per
-// message, at the first file and position reported, so two runs that found the same circular type at
-// different nodes print the same thing.
-const { messageTexts } = await load('compiler/diagnostic-messages.js');
-/** The index of a message template in `messageTexts`; the compiled `Diagnostics` enum is inlined. */
-const messageIndex = (prefix) => messageTexts.split('\n').findIndex((text) => text.startsWith(prefix));
-const plural = messageIndex('Instantiations of the following types appear infinitely circular');
-const single = messageIndex('Instantiations of type {0} appear infinitely circular');
-const circular = (pos) => createDiagnostic(undefined, pos, pos + 6, plural, "'Type', 'Array'");
-
-test('an instantiation-limit message is kept once, at the first file and position reported', () => {
-  const perFile = [];
-  perFile[3] = [circular(40)];
-  perFile[6] = [circular(10)];
-  canonicalizeInstantiationDiagnostics(perFile);
-  assert.equal(perFile[3].length, 1);
-  assert.equal(perFile[6].length, 0);
-  // The order the files' diagnostics arrived in does not matter: the smallest file wins, then the smallest
-  // position in it.
-  const other = [];
-  other[3] = [circular(80), circular(40)];
-  other[6] = [circular(10)];
-  canonicalizeInstantiationDiagnostics(other);
-  assert.deepEqual(
-    other[3].map((d) => d.pos),
-    [40],
-  );
-  assert.equal(other[6].length, 0);
-  // A message from another circular type is its own diagnosis and stays.
-  const two = [];
-  two[3] = [circular(40)];
-  two[6] = [createDiagnostic(undefined, 10, 16, single, "'Other'")];
-  canonicalizeInstantiationDiagnostics(two);
-  assert.equal(two[3].length, 1);
-  assert.equal(two[6].length, 1);
-  // Anything that is not an instantiation-limit diagnostic is left alone.
-  const plain = [];
-  plain[0] = [createDiagnostic(undefined, 1, 2, messageIndex('Type {0} is not assignable to type {1}'), 'X', 'Y')];
-  canonicalizeInstantiationDiagnostics(plain);
-  assert.equal(plain[0].length, 1);
 });
