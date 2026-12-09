@@ -1069,6 +1069,15 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     affects: Affects.ModuleResolution,
   },
   {
+    name: 'disableDynamicImportExtensionRewriting',
+    kind: 'boolean',
+    category: Diagnostics.Modules,
+    description:
+      Diagnostics.Disable_runtime_rewriting_of_file_extensions_in_non_literal_import_and_require_calls_when_rewriteRelativeImportExtensions_is_enabled,
+    defaultValueDescription: false,
+    affects: Affects.SemanticDiagnostics | Affects.Emit | Affects.BuildInfo,
+  },
+  {
     name: 'noUncheckedSideEffectImports',
     kind: 'boolean',
     category: Diagnostics.Modules,

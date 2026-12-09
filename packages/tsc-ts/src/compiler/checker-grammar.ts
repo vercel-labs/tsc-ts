@@ -1673,8 +1673,6 @@ function checkGrammarIndexSignatureParameters(g: GrammarChecker, node: IndexSign
       parameter.name,
       Diagnostics.An_index_signature_parameter_type_must_be_string_number_symbol_or_a_template_literal_type,
     );
-  if (node.type === undefined)
-    return grammarErrorOnNode(g, node, Diagnostics.An_index_signature_must_have_a_type_annotation);
   return false;
 }
 

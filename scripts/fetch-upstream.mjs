@@ -34,7 +34,7 @@ checkout(resolve('upstream/TypeScript'), identity.repository, identity.commit, [
   'tsc/testdata/tests/cases/compiler',
   'tsc/testdata/tests/cases/conformance',
   'tools/scripts/tsc',
-  'packages/typescript/src/enums',
+  'packages/typescript/enums',
   'packages/typescript/src/api',
 ]);
 console.log('Pinned upstream: ' + identity.commit);

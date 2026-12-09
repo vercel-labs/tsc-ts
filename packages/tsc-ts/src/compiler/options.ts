@@ -171,6 +171,7 @@ export interface CompilerOptions {
   resolvePackageJsonExports?: boolean;
   resolvePackageJsonImports?: boolean;
   removeComments?: boolean;
+  disableDynamicImportExtensionRewriting?: boolean;
   rewriteRelativeImportExtensions?: boolean;
   reactNamespace?: string;
   rootDir?: string;
@@ -337,6 +338,7 @@ export const compilerOptionNames: readonly string[] = [
   'resolvePackageJsonExports',
   'resolvePackageJsonImports',
   'removeComments',
+  'disableDynamicImportExtensionRewriting',
   'rewriteRelativeImportExtensions',
   'reactNamespace',
   'rootDir',
@@ -629,6 +631,9 @@ export function setCompilerOption(options: CompilerOptions, name: string, value:
       break;
     case 'removeComments':
       options.removeComments = value === true;
+      break;
+    case 'disableDynamicImportExtensionRewriting':
+      options.disableDynamicImportExtensionRewriting = value === true;
       break;
     case 'rewriteRelativeImportExtensions':
       options.rewriteRelativeImportExtensions = value === true;
@@ -995,6 +1000,12 @@ export function mergeCompilerOptions(
     'resolvePackageJsonImports',
   );
   target.removeComments = merged(source.removeComments, target.removeComments, nulls, 'removeComments');
+  target.disableDynamicImportExtensionRewriting = merged(
+    source.disableDynamicImportExtensionRewriting,
+    target.disableDynamicImportExtensionRewriting,
+    nulls,
+    'disableDynamicImportExtensionRewriting',
+  );
   target.rewriteRelativeImportExtensions = merged(
     source.rewriteRelativeImportExtensions,
     target.rewriteRelativeImportExtensions,
@@ -1282,6 +1293,8 @@ export function getCompilerOption(options: CompilerOptions, name: string): Compi
       return options.resolvePackageJsonImports;
     case 'removeComments':
       return options.removeComments;
+    case 'disableDynamicImportExtensionRewriting':
+      return options.disableDynamicImportExtensionRewriting;
     case 'rewriteRelativeImportExtensions':
       return options.rewriteRelativeImportExtensions;
     case 'reactNamespace':
