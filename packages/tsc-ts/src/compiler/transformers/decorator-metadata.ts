@@ -685,7 +685,8 @@ function getAccessorTypeNode(node: Node, container: Node): Node | undefined {
   const accessors = getAllAccessorDeclarations(getMembers(container)!.nodes, node);
   if (accessors.setAccessor !== undefined) {
     const parameter = getSetAccessorValueParameter(accessors.setAccessor);
-    return parameter === undefined ? undefined : getType(parameter);
+    const type = parameter === undefined ? undefined : getType(parameter);
+    if (type !== undefined) return type;
   }
   if (accessors.getAccessor !== undefined) return getType(accessors.getAccessor);
   return undefined;
