@@ -205,7 +205,9 @@ export function instantiateTypeWithAlias(
   if (!could && (type.alias === undefined || !aliasCouldContainTypeVariables(c, type))) return type;
   if (c.instantiationDepth === 100 || c.instantiationCount >= 5000000) {
     // Probably infinitely expanding generic types; stop with the error type, naming the types whose
-    // instantiations nest three or more times.
+    // instantiations nest three or more times. The hit is recorded with every other limit hit, reported
+    // or suppressed, because it primes this checker's caches.
+    c.instantiationLimitHits++;
     const circularTypeNames = getCircularTypeNames(c);
     if (circularTypeNames.length === 1)
       c.error(c.currentNode, Diagnostics.Instantiations_of_type_0_appear_infinitely_circular, circularTypeNames[0]!);

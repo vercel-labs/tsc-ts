@@ -4,16 +4,24 @@
  * In scriptc builds the main thread starts N checker threads and only collects their results
  * (`mainThreadChecks`); under Node.js it is checker 0 and starts N-1. Checking a file is not
  * independent of the files its checker checked before it: a checker caches the types it resolves, and
- * where an infinitely circular instantiation (TS5115) is reported depends on that state. So every
- * file's checker, and its place in that checker's order, are fixed before checking starts: the files
- * are spread over the checkers by their own text and the libraries they reach, and each
- * checker checks its own files in program order (`planStaticSchedule`, `takePosition`). No checker
- * takes a file from another while checking, and checkers do not share results, so a run reports the
- * same diagnostics every time, whatever order the checkers finish in. The threads send back the
- * semantic diagnostics of their files (and under `noEmit` with declarations, their declaration
- * diagnostics) and their global diagnostics, and the main thread reports them like a single checker
- * would. When the program emits, each checker also emits the files it checks, right after checking
- * each one, as tsgo emits on its checkers, and sends back what it wrote (`checkersEmit`).
+ * where an infinitely circular instantiation (TS5115) is reported depends on that state. The checkers
+ * therefore take files from the schedule's shared queue (`planSchedule`): the costliest files first,
+ * groups of files that share costly declarations as a whole, then a range of neighboring files of its
+ * own, then the end of other checkers' ranges where that makes them finish earlier, so the last heavy
+ * files do not set the wall. What a run reports does not depend on that order: every file's
+ * diagnostics and the threads' global diagnostics are sorted and deduplicated when the main thread
+ * merges them (`sortAndDeduplicateDiagnostics`), and the declarations checkers share are resolved
+ * before checking starts (the library pre-phase), so a run reports the same diagnostics however the
+ * checkers' finishes interleave. An instantiation limit (`TS2589`, `TS5114`, `TS5115`) is the
+ * exception: which checker reaches it, and at which node, follows what that checker resolved before,
+ * so when one is reported the program is checked again on the fixed ranges (`planStaticSchedule`, the
+ * schedule of `TSC_TS_CHECK_DYNAMIC=0`, whose assignment is a function of the program), and that
+ * round is reported.
+ * The threads send back the semantic diagnostics of their files (and under `noEmit` with declarations,
+ * their declaration diagnostics) and their global diagnostics, and the main thread reports them like a
+ * single checker would. When the program emits, each checker also emits the files it checks, right
+ * after checking each one, as tsgo emits on its checkers, and sends back what it wrote
+ * (`checkersEmit`).
  *
  * Emitting without checking reports no diagnostics, so those threads keep the schedule that balances
  * their work (`planSchedule`): the costliest files first, groups of files that share costly
@@ -45,6 +53,7 @@ import {
   Diagnostic,
   DiagnosticFile,
   type DiagnosticFormatOptions,
+  Diagnostics,
   formatDiagnostic,
   formattedReports,
   RepopulateInfo,
@@ -219,6 +228,11 @@ export class CheckerResult {
      * the main thread's (`CheckedProgram.addCheckerCounts`); empty for a result without a checker of its own.
      */
     readonly counts: number[] = [],
+    /**
+     * Instantiation-limit hits its checker made (`Checker.instantiationLimitHits`), reported or suppressed.
+     * A hit primes the checker's caches, so a round with any hit is checked again on the fixed ranges.
+     */
+    readonly limitHits: number = 0,
   ) {}
 }
 
@@ -264,6 +278,7 @@ export type PackedResult = {
   readonly units: Int32Array;
   readonly reportingUnits: Int32Array;
   readonly counts: number[];
+  readonly limitHits: number;
 };
 
 class ResultPacker {
@@ -368,6 +383,7 @@ export function packResult(result: CheckerResult, program: Program): PackedResul
     units: Int32Array.from(result.units),
     reportingUnits: Int32Array.from(result.reportingUnits),
     counts: result.counts,
+    limitHits: result.limitHits,
   };
 }
 
@@ -498,6 +514,7 @@ export function unpackResult(
     Array.from(packed.units),
     Array.from(packed.reportingUnits),
     packed.counts,
+    packed.limitHits,
   );
 }
 
@@ -2096,7 +2113,12 @@ function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: numb
   for (let i = 0; i < n; i++)
     if (checkedFile[i] === 0 && !program.isSourceFileDefaultLibrary(files[i]!.path) && isExternalModuleFile(files[i]!))
       candidate[i] = 1;
-  const roots = prephaseSharedRoots(plan.order, plan.ranges, count, program.addedFiles(), candidate);
+  // The checkers a checked file would be assigned to, from the program alone (`checkerAssociation`): the
+  // schedule may be a shared queue, where which checker takes a file is not fixed before checking, but the roots
+  // worth resolving are the ones more than one checker's share of the program imports, and that share depends only
+  // on the program and the count.
+  const association = checkerAssociation(program, count);
+  const roots = prephaseSharedRoots(plan.order, association.checkers, program.addedFiles(), candidate);
   roots.sort((a, b) => files[b]!.end - files[a]!.end || a - b);
   return roots;
 }
@@ -2109,8 +2131,7 @@ function prephaseRootFiles(checked: CheckedProgram, plan: CheckPlan, count: numb
  */
 export function prephaseSharedRoots(
   order: readonly number[],
-  ranges: readonly number[],
-  count: number,
+  checkerOf: Int32Array,
   edges: readonly (readonly number[])[],
   candidate: Uint8Array,
 ): number[] {
@@ -2118,17 +2139,15 @@ export function prephaseSharedRoots(
   const first = new Int32Array(n).fill(-1);
   const second = new Int32Array(n).fill(-1);
   const touched: number[] = [];
-  for (let c = 0; c < count; c++) {
-    for (let p = ranges[2 * c] ?? 0; p < (ranges[2 * c + 1] ?? 0); p++) {
-      const i = order[p]!;
-      if (i < 0) continue;
-      for (const k of edges[i]!) {
-        if (candidate[k] === 0) continue;
-        if (first[k] === -1) {
-          first[k] = c;
-          touched.push(k);
-        } else if (second[k] === -1 && first[k] !== c) second[k] = c;
-      }
+  for (const i of order) {
+    if (i < 0) continue;
+    const c = checkerOf[i]!;
+    for (const k of edges[i]!) {
+      if (candidate[k] === 0) continue;
+      if (first[k] === -1) {
+        first[k] = c;
+        touched.push(k);
+      } else if (second[k] === -1 && first[k] !== c) second[k] = c;
     }
   }
   return touched.filter((k) => second[k] !== -1);
@@ -2210,8 +2229,11 @@ export function checkFromQueue(
         process.stderr.write(
           `prephase: thread ${threadSharing.data.index} resolves ${threadSharing.prephaseRoots[0]} roots\n`,
         );
+      mark('prephase slice');
       resolveLibrarySlice(checked.checker);
+      mark('prephase resolved');
       waitForLibrarySlices(checked.checker);
+      mark('prephase done');
     }
   }
   for (;;) {
@@ -2360,6 +2382,7 @@ export function checkFromQueue(
     unitsDone,
     reportingUnits,
     onMainThread ? [] : [checked.checker.typeCount, checked.checker.totalInstantiations, checked.checker.symbolCount],
+    checked.checker.instantiationLimitHits,
   );
 }
 
@@ -2629,6 +2652,28 @@ export function shareWithCheckers(checked: CheckedProgram): void {
 }
 
 /**
+ * Whether any file reports an instantiation limit (`TS2589`, `TS5114`, `TS5115`). A checker reports one at
+ * the node it is resolving when the instantiation reaches the depth limit, and whether it reaches it there
+ * depends on the types the checker resolved before: with the shared queue that is the order its checkers
+ * took the files in, with the fixed ranges a function of the program.
+ */
+function hasInstantiationLimitDiagnostic(perFile: readonly (Diagnostic[] | undefined)[]): boolean {
+  for (const diagnostics of perFile) {
+    if (diagnostics === undefined) continue;
+    for (const d of diagnostics) {
+      const message = d.message;
+      if (
+        message === Diagnostics.Type_instantiation_is_excessively_deep_and_possibly_infinite ||
+        message === Diagnostics.Instantiations_of_type_0_appear_infinitely_circular ||
+        message === Diagnostics.Instantiations_of_the_following_types_appear_infinitely_circular_Colon_0
+      )
+        return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Checks `checked` on `checkers` threads and calls `done` once they are done. With `emits`, each thread
  * emits the files it checks (`emitKinds` limits what). With `checking` false, the threads only emit:
  * for a program whose report has no semantic diagnostics, so that no file is checked in full. With
@@ -2636,7 +2681,9 @@ export function shareWithCheckers(checked: CheckedProgram): void {
  * the program: a declaration thread (parallel-emit.ts), while this thread's checker checks. With
  * `declarationsTo`, the same holds for the declaration errors of a `noEmit` program
  * (`checkersReportDeclarations`). `config` is the run's configuration: the count it chose is decided
- * here, once the program is bound and the plan made, and sharing is what it holds.
+ * here, once the program is bound and the plan made, and sharing is what it holds. `fixedRanges` checks
+ * every file on the schedule that fixes a file's checker (`planStaticSchedule`); a check of the shared
+ * queue that reports an instantiation limit starts one of these, as described where `finish` does.
  */
 export function startParallelCheck(
   checked: CheckedProgram,
@@ -2648,9 +2695,16 @@ export function startParallelCheck(
   emitsTo: (EmitResult | undefined)[] | undefined = undefined,
   declarationsTo: (Diagnostic[] | undefined)[] | undefined = undefined,
   config: RunConfig | undefined = undefined,
+  fixedRanges: boolean = false,
 ): void {
   let count = checkers;
   const start = performance.now();
+  // A round that the shared queue's output makes unusable (an instantiation limit) is checked again with
+  // the fixed ranges; this puts back the counters and the global diagnostics it reported first.
+  const typesAtStart = checked.threadTypeCount;
+  const instantiationsAtStart = checked.threadInstantiations;
+  const symbolsAtStart = checked.threadSymbolCount;
+  const globalsAtStart = checked.parallelGlobalDiagnostics.length;
   const program = checked.program;
   const files = program.getSourceFiles();
   const trace = process.env.TSC_TS_CHECKERS_TRACE !== undefined;
@@ -2670,11 +2724,16 @@ export function startParallelCheck(
   const structureOf = (): CheckStructure => (structure ??= checkStructure(checked, checkedOrder));
   let costs: CheckCosts | undefined = undefined;
   const costOf = (): CheckCosts => (costs ??= costOrder(checked));
-  // Checking fixes each file's checker before the checkers start, so that its diagnostics do not
-  // depend on the order the checkers finish in; emitting alone does not report diagnostics, so it
-  // keeps the schedule that balances the checkers' work.
+  // Checking and emitting take files from the shared queue (`planSchedule`): the costliest files first, groups of
+  // files that share costly declarations as a whole, then a range of neighboring files of its own, then the end of
+  // other checkers' ranges where that makes them finish earlier, so an idle checker takes the last heavy files of
+  // the slowest one. Checking's output does not depend on that order: diagnostics are a function of the program,
+  // except the ones an instantiation limit reports, which depend on what the checker resolved before (`finish`
+  // checks the program again on the fixed ranges when one is reported), and the declarations checkers share are
+  // resolved before checking starts. `TSC_TS_CHECK_DYNAMIC=0` keeps each checker's fixed range instead.
+  const dynamicCheck = !fixedRanges && (process.env.TSC_TS_CHECK_DYNAMIC ?? '1') !== '0';
   const planFor = (checkers: number): CheckPlan =>
-    checking
+    checking && !dynamicCheck
       ? planStaticSchedule(
           checked,
           checkers,
@@ -2683,42 +2742,46 @@ export function startParallelCheck(
         )
       : planSchedule(checked, checkers, costOf(), false);
   let plan = planFor(count);
-  const signals = checkSignals(checked, plan, structureOf, count, config);
-  if (config !== undefined) config.signals = signals;
-  const fewer =
-    config === undefined
-      ? libraryBoundCount(signals.count, signals.library, signals.own)
-      : decideCheck(config, signals, checkDecisionOf(config, signals, program, shared));
-  if (fewer < count) {
-    count = fewer;
-    plan = planFor(count);
-  }
-  // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit, never
-  // fewer than tsgo's four. This runs after `decideCheck` so the library-bound cut, sharing and learning read
-  // the signals of the count the plan was made for, not of the admitted one; the plan is made again for the
-  // admitted count, so each file's checker (and the diagnostics that depend on it) stays fixed.
-  if (count > tsgoCheckers) {
-    const fit = memoryCheckers(program);
-    const admitted = admittedCheckers(count, fit);
-    if (admitted < count) {
-      const wanted = count;
-      count = admitted;
+  // A fixed-range round keeps this run's count: the numbers and the sharing it holds are the run's, and
+  // re-deciding them for the round could make its output differ from a run on the fixed ranges.
+  if (!fixedRanges) {
+    const signals = checkSignals(checked, plan, structureOf, count, config);
+    if (config !== undefined) config.signals = signals;
+    const fewer =
+      config === undefined
+        ? libraryBoundCount(signals.count, signals.library, signals.own)
+        : decideCheck(config, signals, checkDecisionOf(config, signals, program, shared));
+    if (fewer < count) {
+      count = fewer;
       plan = planFor(count);
-      const admittedSignals = checkSignals(checked, plan, structureOf, count, config);
-      if (config !== undefined) {
-        config.checkers = count;
-        config.signals = admittedSignals;
-        config.checkersSource = Source.Measured;
-        config.checkersReasons.push(`memory fits ${count} of ${wanted}`);
-        // A static sharing choice was measured at the larger count; below the count sharing was measured at,
-        // it does not keep it.
-        if (config.share && config.shareSource === Source.Static && count < minSharingCheckers) {
-          config.share = false;
-          config.shareSource = Source.Default;
-          config.shareReasons.length = 0;
+    }
+    // A pinned count is a maximum: admit only the checkers whose estimated peak fits the memory limit, never
+    // fewer than tsgo's four. This runs after `decideCheck` so the library-bound cut, sharing and learning read
+    // the signals of the count the plan was made for, not of the admitted one; the plan is made again for the
+    // admitted count, so each file's checker (and the diagnostics that depend on it) stays fixed.
+    if (count > tsgoCheckers) {
+      const fit = memoryCheckers(program);
+      const admitted = admittedCheckers(count, fit);
+      if (admitted < count) {
+        const wanted = count;
+        count = admitted;
+        plan = planFor(count);
+        const admittedSignals = checkSignals(checked, plan, structureOf, count, config);
+        if (config !== undefined) {
+          config.checkers = count;
+          config.signals = admittedSignals;
+          config.checkersSource = Source.Measured;
+          config.checkersReasons.push(`memory fits ${count} of ${wanted}`);
+          // A static sharing choice was measured at the larger count; below the count sharing was measured at,
+          // it does not keep it.
+          if (config.share && config.shareSource === Source.Static && count < minSharingCheckers) {
+            config.share = false;
+            config.shareSource = Source.Default;
+            config.shareReasons.length = 0;
+          }
+          // The record keeps what this run actually used.
+          if (config.chosen !== undefined && config.chosen.checkers === wanted) config.chosen.checkers = count;
         }
-        // The record keeps what this run actually used.
-        if (config.chosen !== undefined && config.chosen.checkers === wanted) config.chosen.checkers = count;
       }
     }
   }
@@ -2756,10 +2819,14 @@ export function startParallelCheck(
   const perUnit: number[] = [];
   for (let u = 0; u < units.length / 3; u++) perUnit.push(0);
   const revival = shared ? undefined : new Revival(program);
-  const mainChecks = mainThreadChecks(shared);
+  // This thread's checker checked files in an earlier round of this run, which cached what it resolved there:
+  // a fixed-range round checks on the threads, whose checkers start from freshly merged globals.
+  const mainChecks = !fixedRanges && mainThreadChecks(shared);
   const firstThread = mainChecks ? 1 : 0;
   let remaining = count - firstThread;
   let ownDone = false;
+  /** Whether any checker of this round made an instantiation-limit hit, reported or suppressed. */
+  let limitHit = false;
   /** The sharing window's timer, where the threads share results; cleared when they are done. */
   let shareStopTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   const finish = (): void => {
@@ -2783,6 +2850,32 @@ export function startParallelCheck(
           left++;
         }
       if (trace && left > 0) process.stderr.write(`checkers: the main thread checked ${left} files\n`);
+      // A checker that stops an instantiation at its depth limit reports it at the node it is resolving, and
+      // only if its earlier work left nothing resolved there; the shared queue's order decides both. The fixed
+      // ranges make a file's checker a function of the program, so when this round made a limit hit — reported
+      // or suppressed by a directive or a skipped file — check the program again on them and report that round;
+      // a program without a hit keeps the shared queue's output.
+      if (dynamicCheck && (limitHit || hasInstantiationLimitDiagnostic(perFile))) {
+        checked.threadTypeCount = typesAtStart;
+        checked.threadInstantiations = instantiationsAtStart;
+        checked.threadSymbolCount = symbolsAtStart;
+        checked.parallelGlobalDiagnostics.length = globalsAtStart;
+        if (trace) process.stderr.write('checkers: an instantiation limit hit: checking on the fixed ranges\n');
+        // The check time is both rounds': the fixed ranges' checking pays for the queue's.
+        startParallelCheck(
+          checked,
+          count,
+          () => done(performance.now() - start),
+          emits,
+          emitKinds,
+          checking,
+          emitsTo,
+          declarationsTo,
+          config,
+          true,
+        );
+        return;
+      }
       checked.checkedInParallel = perFile;
     }
     mark('all checked');
@@ -2809,6 +2902,7 @@ export function startParallelCheck(
   };
   const record = (result: CheckerResult): void => {
     checked.addCheckerCounts(result.counts);
+    if (result.limitHits > 0) limitHit = true;
     if (declarationsTo !== undefined) {
       for (let k = 0; k < result.declarations.length; k++) declarationsTo[result.files[k]!] = result.declarations[k]!;
       if (trace)
@@ -2858,7 +2952,7 @@ export function startParallelCheck(
   // (`prephaseRootFiles`) in deterministic slices before checking, when those roots are large enough
   // that repeating their resolution in every checker costs more than resolving them once up front.
   // On by default; `TSC_TS_PREPHASE=0` turns it off, and the gate below decides per program.
-  const prephaseEnabled = process.env.TSC_TS_PREPHASE !== '0' && checking && staticOrder && count > 1;
+  const prephaseEnabled = process.env.TSC_TS_PREPHASE !== '0' && checking && (staticOrder || dynamicCheck) && count > 1;
   // The roots cannot total more than the program's declaration text, so a smaller total skips the scan.
   let declarationChars = 0;
   if (prephaseEnabled) for (const file of files) if (file.isDeclarationFile) declarationChars += file.end;
@@ -2871,12 +2965,10 @@ export function startParallelCheck(
     process.stderr.write(
       `prephase: ${prephase ? 'runs' : 'skipped'}, ${libraryRoots.length} library roots, ${Math.round(rootChars / 1000)}K chars\n`,
     );
+  // A pinned sharing run shares (and the pre-phase, where it arms, builds the same object); the static
+  // rule's choice is a recommendation and does not start sharing on either schedule.
   const sharing =
-    (prephase || (sharesResults && (!staticOrder || pinnedSharing))) &&
-    shared &&
-    !mainChecks &&
-    count > 1 &&
-    count <= maxSharingCheckers
+    (prephase || (sharesResults && pinnedSharing)) && shared && !mainChecks && count > 1 && count <= maxSharingCheckers
       ? threadSharingOf(
           count,
           order,
@@ -3093,6 +3185,7 @@ class Revival {
       copy.units,
       copy.reportingUnits,
       copy.counts,
+      copy.limitHits,
     );
   }
 
