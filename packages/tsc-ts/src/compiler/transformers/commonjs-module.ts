@@ -1229,7 +1229,7 @@ export class CommonJSModuleTransformer extends Transformer {
           expression = factory.createAssignment(temp, expression);
           context.assignCommentAndSourceMapRanges(expression, node);
         }
-        expression = factory.createCommaExpression(expression, factory.cloneIdentifier(operand));
+        expression = factory.createCommaExpression(expression, this.visitNode(factory.cloneIdentifier(operand))!);
         context.assignCommentAndSourceMapRanges(expression, node);
         for (let i = 0; i < exportedNames.length; i++) {
           expression = this.createExportExpression(exportedNames[i], expression, undefined, false);
