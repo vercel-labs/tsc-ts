@@ -238,11 +238,11 @@ function parseDoctorArgs(args: readonly string[], options: DoctorOptions): strin
       if (value === undefined) return 'doctor: --project needs a path';
       options.project = value;
     } else if (arg === '--runs') {
-      const value = Number(args[++i]);
+      const value = decimalValue(args[++i]);
       if (!Number.isInteger(value) || value < 1) return 'doctor: --runs needs a whole number above 0';
       options.runs = value;
     } else if (arg === '--budget') {
-      const value = Number(args[++i]);
+      const value = decimalValue(args[++i]);
       if (!Number.isFinite(value) || value <= 0) return 'doctor: --budget needs a number of seconds above 0';
       options.budget = value;
     } else if (arg === '--emit') {
@@ -256,6 +256,36 @@ function parseDoctorArgs(args: readonly string[], options: DoctorOptions): strin
     } else return 'doctor: unknown option ' + arg;
   }
   return undefined;
+}
+
+/**
+ * The decimal number `text` spells (`-` and one `.` allowed), or `NaN` where it is not one: the
+ * command line's counts and seconds, read without the runtime's generic string-to-number conversion.
+ */
+function decimalValue(text: string | undefined): number {
+  if (text === undefined) return Number.NaN;
+  let index = 0;
+  let negative = false;
+  if (text.charCodeAt(0) === 0x2d) {
+    negative = true;
+    index = 1;
+  }
+  let value = 0;
+  let digits = 0;
+  for (; index < text.length && text.charCodeAt(index) >= 0x30 && text.charCodeAt(index) <= 0x39; index++) {
+    value = value * 10 + (text.charCodeAt(index) - 0x30);
+    digits++;
+  }
+  if (index < text.length && text.charCodeAt(index) === 0x2e) {
+    let scale = 0.1;
+    for (index++; index < text.length && text.charCodeAt(index) >= 0x30 && text.charCodeAt(index) <= 0x39; index++) {
+      value += (text.charCodeAt(index) - 0x30) * scale;
+      scale *= 0.1;
+      digits++;
+    }
+  }
+  if (digits === 0 || index !== text.length) return Number.NaN;
+  return negative ? -value : value;
 }
 
 function usage(): string {

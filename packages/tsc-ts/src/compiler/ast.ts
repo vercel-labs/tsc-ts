@@ -8337,6 +8337,14 @@ export class SourceFile extends Node {
   patternAmbientModules: readonly PatternAmbientModule[];
   /** UMD exports from `export as namespace N`. */
   globalExports: SymbolTable | undefined;
+  /**
+   * Set by the binder when an export construct of the file is not in a file or module-block
+   * statement list. The declaration transformer's export scan cannot prove such a file's shape,
+   * so it falls back to a full-tree walk for it.
+   */
+  aliasMarkerNeedsFullWalk: boolean;
+  /** Set by the binder when a property of a function or object is assigned, an expando declaration. */
+  hasExpandoAssignment: boolean;
 
   // Set by the grammar checks of a parse thread (checker-grammar.ts).
   /** The diagnostics the parse thread's grammar walk reported for this file. */
@@ -8400,6 +8408,8 @@ export class SourceFile extends Node {
     this.symbolCount = 0;
     this.patternAmbientModules = emptyPatternAmbientModules;
     this.globalExports = undefined;
+    this.aliasMarkerNeedsFullWalk = false;
+    this.hasExpandoAssignment = false;
     this.grammarDiagnostics = undefined;
     this.grammarResidualNodes = undefined;
     this.grammarAmbientReports = emptyNumbers;

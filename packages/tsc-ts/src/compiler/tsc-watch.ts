@@ -601,7 +601,17 @@ class Watcher {
         finish();
       };
       if (this.snapshot === undefined && threads > 1)
-        startParallelCheck(checked, threads, report, true, undefined, true, undefined, undefined, run);
+        startParallelCheck(
+          checked,
+          threads,
+          (_checkTime) => report(),
+          true,
+          undefined,
+          true,
+          undefined,
+          undefined,
+          run,
+        );
       else report();
     });
     if (incremental && sys.fileExists(config.buildInfoFileName())) session.queueAhead();
@@ -821,7 +831,7 @@ class Watcher {
         startParallelCheck(
           checked,
           threads,
-          finish,
+          (_checkTime) => finish(),
           true,
           incremental.emitKindsOnCheckers(files),
           true,

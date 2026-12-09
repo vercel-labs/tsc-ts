@@ -8,6 +8,7 @@ import {
   ElementAccessExpression,
   type EntityName,
   ExportAssignment,
+  ExportDeclaration,
   ExportSpecifier,
   ExpressionStatement,
   type FileReference,
@@ -16,6 +17,9 @@ import {
   ImportEqualsDeclaration,
   IndexSignatureDeclaration,
   ModifierFlags,
+  ModuleBlock,
+  ModuleDeclaration,
+  NamedExports,
   type Node,
   NodeFlags,
   NodeVisitor,
@@ -203,7 +207,13 @@ export class CheckerDeclarationEmitResolver extends DeclarationEmitResolver {
     beginDeclarationEmitVisibility(this.checker, file);
     if (this.aliasesMarked.has(file)) return false;
     this.aliasesMarked.add(file);
-    file.forEachChild(new AliasMarker(this));
+    // An export assignment or declaration is a statement of the file or of a module block, and a
+    // `module.exports =` alias is the expression of a file-level expression statement. Scanning those
+    // statement lists finds every node the visitor acts on without walking expressions or types. An
+    // export construct anywhere else (the binder records it) means the scan cannot prove the file's
+    // shape, and the whole tree is walked.
+    if (file.aliasMarkerNeedsFullWalk) file.forEachChild(new AliasMarker(this));
+    else markExportAliases(this, file.statements.nodes);
     return true;
   }
 
@@ -697,6 +707,50 @@ class AliasMarker extends NodeVisitor {
       if (node.expression.kind === SyntaxKind.Identifier) this.resolver.markLinkedAliases(node.expression);
     } else if (node instanceof ExportSpecifier) this.resolver.markLinkedAliases(node.propertyName ?? node.name);
     return node.forEachChild(this);
+  }
+}
+
+/**
+ * Marks the aliases the file's export statements name, without walking expressions or types: an
+ * export assignment or declaration is a statement of the file or of a module block, and a
+ * `module.exports =` alias is the expression of a file-level expression statement. The binder sets
+ * `aliasMarkerNeedsFullWalk` when an export construct is somewhere else.
+ */
+function markExportAliases(resolver: CheckerDeclarationEmitResolver, statements: readonly Node[]): void {
+  for (const statement of statements) {
+    switch (statement.kind) {
+      case SyntaxKind.ExportAssignment: {
+        const expression = (statement as ExportAssignment).expression;
+        if (expression.kind === SyntaxKind.Identifier) resolver.markLinkedAliases(expression);
+        break;
+      }
+      case SyntaxKind.ExportDeclaration: {
+        const clause = (statement as ExportDeclaration).exportClause;
+        if (clause !== undefined && clause.kind === SyntaxKind.NamedExports) {
+          for (const specifier of (clause as NamedExports).elements.nodes) {
+            const exported = specifier as ExportSpecifier;
+            resolver.markLinkedAliases(exported.propertyName ?? exported.name);
+          }
+        }
+        break;
+      }
+      case SyntaxKind.ExpressionStatement: {
+        const expression = (statement as ExpressionStatement).expression;
+        if (
+          expression instanceof BinaryExpression &&
+          isCommonJSModuleExports(expression) &&
+          expression.right.kind === SyntaxKind.Identifier
+        )
+          resolver.markLinkedAliases(expression.right);
+        break;
+      }
+      case SyntaxKind.ModuleDeclaration: {
+        const body = (statement as ModuleDeclaration).body;
+        if (body !== undefined && body.kind === SyntaxKind.ModuleBlock)
+          markExportAliases(resolver, (body as ModuleBlock).statements.nodes);
+        break;
+      }
+    }
   }
 }
 

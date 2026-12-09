@@ -7,10 +7,10 @@
  */
 import { compareCodePoints } from './diagnostics.js';
 import { DirectoryEntries, type FileSystem } from './file-system.js';
+import { sortStable } from './sort.js';
 import {
   combinePaths,
   compareStringsCaseInsensitive,
-  containsPath,
   equateStringsCaseInsensitive,
   fileExtensionIsOneOf,
   getBaseFileName,
@@ -21,6 +21,7 @@ import {
   normalizePath,
   reducePathComponents,
   removeTrailingDirectorySeparator,
+  toFileNameLowerCase,
 } from './path.js';
 
 export const enum MatchUsage {
@@ -133,6 +134,73 @@ export function hasExtension(path: string): boolean {
   return getBaseFileName(path).includes('.');
 }
 
+/**
+ * Orders base paths in place the way the include walk visits them, stably: equal paths keep their
+ * input order. A project's `include` list is arbitrary, so the sort must not block the compiler
+ * before it reads a directory.
+ */
+export function sortBasePaths(basePaths: string[], caseSensitive: boolean): void {
+  if (caseSensitive) sortStable(basePaths, compareCodePoints);
+  else sortStable(basePaths, compareStringsCaseInsensitive);
+}
+
+/**
+ * The components `containsPath` compares for `basePath` resolved against `path`. A root keeps its
+ * form (`C:` is a drive-relative root, `C:/` the drive's root), since `containsPath` compares the
+ * root component too; an empty path has no components.
+ */
+function containmentComponents(path: string, basePath: string): string[] {
+  const effective = combinePaths(path, basePath);
+  return effective === '' ? [] : reducePathComponents(getPathComponents(effective));
+}
+
+/** The key `containsPath` compares a component by: the root case-insensitively, the rest per `caseSensitive`. */
+function containmentComponentKey(component: string, index: number, caseSensitive: boolean): string {
+  return index === 0 || !caseSensitive ? toFileNameLowerCase(component) : component;
+}
+
+/**
+ * A kept base path's components: a candidate is contained when a kept path is one of its component
+ * prefixes. Walking components keeps the check linear in the candidate's length, where rebuilding
+ * each ancestor string would cost the square of the length of a very deep path.
+ */
+class KeptPaths {
+  private readonly root = new PathTrieNode();
+
+  constructor(private readonly caseSensitive: boolean) {}
+
+  add(components: readonly string[]): void {
+    let node = this.root;
+    for (let i = 0; i < components.length; i++) {
+      const key = containmentComponentKey(components[i]!, i, this.caseSensitive);
+      let child = node.children.get(key);
+      if (child === undefined) {
+        child = new PathTrieNode();
+        node.children.set(key, child);
+      }
+      node = child;
+    }
+    node.kept = true;
+  }
+
+  /** Whether one of the kept paths is a component prefix of `components`. */
+  hasPrefix(components: readonly string[]): boolean {
+    let node = this.root;
+    for (let i = 0; i < components.length; i++) {
+      const child = node.children.get(containmentComponentKey(components[i]!, i, this.caseSensitive));
+      if (child === undefined) return false;
+      if (child.kept) return true;
+      node = child;
+    }
+    return false;
+  }
+}
+
+class PathTrieNode {
+  readonly children = new Map<string, PathTrieNode>();
+  kept = false;
+}
+
 /** `path` and the literal prefixes of `includes` that are not inside it or each other. */
 function getBasePaths(path: string, includes: readonly string[], caseSensitive: boolean): string[] {
   const basePaths = [path];
@@ -142,16 +210,19 @@ function getBasePaths(path: string, includes: readonly string[], caseSensitive: 
     const absolute = isRootedDiskPath(include) ? include : normalizePath(combinePaths(path, include));
     includeBasePaths.push(getIncludeBasePath(absolute));
   }
-  includeBasePaths.sort(caseSensitive ? compareCodePoints : compareStringsCaseInsensitive);
+  sortBasePaths(includeBasePaths, caseSensitive);
+  // containsPath resolves both paths against `path`, and a kept path contains a candidate exactly
+  // when it is one of the candidate's directory ancestors. Checking the components of each
+  // candidate against the kept paths is linear in the include count, unlike comparing every kept
+  // path or rebuilding every ancestor string.
+  const keptPaths = new KeptPaths(caseSensitive);
+  keptPaths.add(containmentComponents(path, path));
   for (const includeBasePath of includeBasePaths) {
-    let contained = false;
-    for (const basePath of basePaths) {
-      if (containsPath(basePath, includeBasePath, caseSensitive, path)) {
-        contained = true;
-        break;
-      }
+    const components = containmentComponents(path, includeBasePath);
+    if (!keptPaths.hasPrefix(components)) {
+      basePaths.push(includeBasePath);
+      keptPaths.add(components);
     }
-    if (!contained) basePaths.push(includeBasePath);
   }
   return basePaths;
 }
