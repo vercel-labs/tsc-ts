@@ -13,7 +13,7 @@ import {
   CallExpression,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -26,6 +26,7 @@ import {
   ConstructorTypeNode,
   ContinueStatement,
   Decorator,
+  DefaultClause,
   DeleteExpression,
   DoStatement,
   ElementAccessExpression,
@@ -86,6 +87,7 @@ import {
   JSDocThisTag,
   JSDocThrowsTag,
   JSDocTypeExpression,
+  JSDocTypeLiteral,
   JSDocTypeTag,
   JSDocTypedefTag,
   JSDocUnknownTag,
@@ -169,12 +171,12 @@ import {
   WhileStatement,
   WithStatement,
   YieldExpression,
-  type Node,
+  callQuestionDotToken,
+  callTypeArguments,
+  propertyAssignmentModifiers,
   propertyAssignmentPostfixToken,
   propertyAssignmentType,
-  callQuestionDotToken,
-  propertyAssignmentModifiers,
-  callTypeArguments,
+  type Node,
 } from '../ast.js';
 import { SyntaxKind } from '../syntax-kind.js';
 import { VisitorHooks } from './visitor-hooks.js';
@@ -194,15 +196,6 @@ function asCaseBlock(node: Node | undefined, original: CaseBlock): CaseBlock {
   if (node instanceof CaseBlock) return node as CaseBlock;
   if (node === undefined) return original;
   throw new Error('Expected a CaseBlock');
-}
-
-function asExpressionWithTypeArguments(
-  node: Node | undefined,
-  original: ExpressionWithTypeArguments,
-): ExpressionWithTypeArguments {
-  if (node instanceof ExpressionWithTypeArguments) return node as ExpressionWithTypeArguments;
-  if (node === undefined) return original;
-  throw new Error('Expected a ExpressionWithTypeArguments');
 }
 
 function asIdentifier(node: Node | undefined, original: Identifier): Identifier {
@@ -262,6 +255,12 @@ function asTypeParameterDeclaration(
   throw new Error('Expected a TypeParameterDeclaration');
 }
 
+function asTypeReferenceNode(node: Node | undefined, original: TypeReferenceNode): TypeReferenceNode {
+  if (node instanceof TypeReferenceNode) return node as TypeReferenceNode;
+  if (node === undefined) return original;
+  throw new Error('Expected a TypeReferenceNode');
+}
+
 function asVariableDeclarationList(node: Node | undefined, original: VariableDeclarationList): VariableDeclarationList {
   if (node instanceof VariableDeclarationList) return node as VariableDeclarationList;
   if (node === undefined) return original;
@@ -298,16 +297,37 @@ function asOptionalImportClause(node: Node | undefined): ImportClause | undefine
   throw new Error('Expected a ImportClause');
 }
 
+function asOptionalJSDocReturnTag(node: Node | undefined): JSDocReturnTag | undefined {
+  if (node === undefined) return undefined;
+  if (node instanceof JSDocReturnTag) return node as JSDocReturnTag;
+  throw new Error('Expected a JSDocReturnTag');
+}
+
 function asOptionalToken(node: Node | undefined): Token | undefined {
   if (node === undefined) return undefined;
   if (node instanceof Token) return node as Token;
   throw new Error('Expected a Token');
 }
 
+function asOptionalTypeLiteralNode(node: Node | undefined): TypeLiteralNode | undefined {
+  if (node === undefined) return undefined;
+  if (node instanceof TypeLiteralNode) return node as TypeLiteralNode;
+  throw new Error('Expected a TypeLiteralNode');
+}
+
 function asOptionalVariableDeclaration(node: Node | undefined): VariableDeclaration | undefined {
   if (node === undefined) return undefined;
   if (node instanceof VariableDeclaration) return node as VariableDeclaration;
   throw new Error('Expected a VariableDeclaration');
+}
+
+function asOptionalJSDocTypeExpressionOrJSDocTypeLiteral(
+  node: Node | undefined,
+): JSDocTypeExpression | JSDocTypeLiteral | undefined {
+  if (node === undefined) return undefined;
+  if (node instanceof JSDocTypeExpression || node instanceof JSDocTypeLiteral)
+    return node as JSDocTypeExpression | JSDocTypeLiteral;
+  throw new Error('Expected a JSDocTypeExpression or JSDocTypeLiteral');
 }
 
 /** Rebuilds a node from its visited children, in tsgo's order and with its traversal hooks. */
@@ -405,11 +425,10 @@ export abstract class VisitorBase extends VisitorHooks {
         if (node instanceof CaseBlock) return this.factory.updateCaseBlock(node, this.visitNodes(node.clauses)!);
         break;
       case SyntaxKind.CaseClause:
-      case SyntaxKind.DefaultClause:
-        if (node instanceof CaseOrDefaultClause)
-          return this.factory.updateCaseOrDefaultClause(
+        if (node instanceof CaseClause)
+          return this.factory.updateCaseClause(
             node,
-            this.visitNode(node.expression),
+            required(this.visitNode(node.expression), node.expression),
             this.visitNodes(node.statements)!,
           );
         break;
@@ -498,7 +517,7 @@ export abstract class VisitorBase extends VisitorHooks {
             this.visitModifiers(node.modifiers),
             this.visitNodes(node.typeParameters),
             this.visitNodes(node.parameters)!,
-            this.visitNode(node.type),
+            required(this.visitNode(node.type), node.type),
           );
         break;
       case SyntaxKind.ConstructSignature:
@@ -517,6 +536,10 @@ export abstract class VisitorBase extends VisitorHooks {
       case SyntaxKind.Decorator:
         if (node instanceof Decorator)
           return this.factory.updateDecorator(node, required(this.visitNode(node.expression), node.expression));
+        break;
+      case SyntaxKind.DefaultClause:
+        if (node instanceof DefaultClause)
+          return this.factory.updateDefaultClause(node, this.visitNodes(node.statements)!);
         break;
       case SyntaxKind.DeleteExpression:
         if (node instanceof DeleteExpression)
@@ -664,7 +687,7 @@ export abstract class VisitorBase extends VisitorHooks {
             node,
             this.visitNodes(node.typeParameters),
             this.visitNodes(node.parameters)!,
-            this.visitNode(node.type),
+            required(this.visitNode(node.type), node.type),
           );
         break;
       case SyntaxKind.GetAccessor:
@@ -808,7 +831,7 @@ export abstract class VisitorBase extends VisitorHooks {
           return this.factory.updateJSDocAugmentsTag(
             node,
             asIdentifier(this.visitNode(node.tagName), node.tagName),
-            asExpressionWithTypeArguments(this.visitNode(node.className), node.className),
+            asTypeReferenceNode(this.visitNode(node.className), node.className),
             this.visitNodes(node.comment),
           );
         break;
@@ -835,7 +858,7 @@ export abstract class VisitorBase extends VisitorHooks {
           return this.factory.updateJSDocImplementsTag(
             node,
             asIdentifier(this.visitNode(node.tagName), node.tagName),
-            asExpressionWithTypeArguments(this.visitNode(node.className), node.className),
+            asTypeReferenceNode(this.visitNode(node.className), node.className),
             this.visitNodes(node.comment),
           );
         break;
@@ -896,16 +919,34 @@ export abstract class VisitorBase extends VisitorHooks {
         break;
       case SyntaxKind.JSDocParameterTag:
       case SyntaxKind.JSDocPropertyTag:
-        if (node instanceof JSDocParameterOrPropertyTag)
+        if (node instanceof JSDocParameterOrPropertyTag) {
+          const tag: JSDocParameterOrPropertyTag = node;
+          const tagName = asIdentifier(this.visitNode(tag.tagName), tag.tagName);
+          if (tag.isNameFirst) {
+            const name = required(this.visitNode(tag.name), tag.name);
+            const typeExpression = this.visitNode(tag.typeExpression);
+            return this.factory.updateJSDocParameterOrPropertyTag(
+              tag,
+              tagName,
+              name,
+              tag.isBracketed,
+              typeExpression,
+              tag.isNameFirst,
+              this.visitNodes(tag.comment),
+            );
+          }
+          const typeExpression = this.visitNode(tag.typeExpression);
+          const name = required(this.visitNode(tag.name), tag.name);
           return this.factory.updateJSDocParameterOrPropertyTag(
-            node,
-            asIdentifier(this.visitNode(node.tagName), node.tagName),
-            required(this.visitNode(node.name), node.name),
-            node.isBracketed,
-            this.visitNode(node.typeExpression),
-            node.isNameFirst,
-            this.visitNodes(node.comment),
+            tag,
+            tagName,
+            name,
+            tag.isBracketed,
+            typeExpression,
+            tag.isNameFirst,
+            this.visitNodes(tag.comment),
           );
+        }
         break;
       case SyntaxKind.JSDocPrivateTag:
         if (node instanceof JSDocPrivateTag)
@@ -972,7 +1013,7 @@ export abstract class VisitorBase extends VisitorHooks {
             node,
             this.visitNodes(node.typeParameters),
             this.visitNodes(node.parameters)!,
-            this.visitNode(node.type),
+            asOptionalJSDocReturnTag(this.visitNode(node.type)),
           );
         break;
       case SyntaxKind.JSDocTemplateTag:
@@ -1008,7 +1049,7 @@ export abstract class VisitorBase extends VisitorHooks {
           return this.factory.updateJSDocTypedefTag(
             node,
             asIdentifier(this.visitNode(node.tagName), node.tagName),
-            this.visitNode(node.typeExpression),
+            asOptionalJSDocTypeExpressionOrJSDocTypeLiteral(this.visitNode(node.typeExpression)),
             this.visitNode(node.name),
             this.visitNodes(node.comment),
           );
@@ -1186,7 +1227,7 @@ export abstract class VisitorBase extends VisitorHooks {
             this.visitModifiers(node.modifiers),
             node.keyword,
             required(this.visitNode(node.name), node.name),
-            this.visitNode(node.attributes) as TypeLiteralNode | undefined,
+            asOptionalTypeLiteralNode(this.visitNode(node.attributes)),
             this.visitNode(node.body),
           );
         break;

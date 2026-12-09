@@ -1,6 +1,6 @@
 // The installed scriptc platform package, the reference tsc that tsc-ts is compared with, and the tsc-ts
 // under test.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const scope = resolve('../../node_modules/@scriptc');
@@ -12,6 +12,18 @@ export const scriptcDist = platform === undefined ? undefined : join(scope, plat
  * (`npm run build:oracle` builds it into packages/tsgo/dist/typescript).
  */
 export const typescriptLib = resolve('../tsgo/dist/typescript');
+
+/**
+ * Why the API tests that compare responses with the reference tsc --api skip, when the pinned reference
+ * is TypeScript 7.1.1-rc: its session protocol types project handles and changed some reply shapes,
+ * which the API step ports. The library and Node/native API tests that do not talk to the reference
+ * still run.
+ */
+const pinnedUpstream = JSON.parse(readFileSync(resolve('../../upstream.json'), 'utf8')).commit;
+export const apiProtocolSkip =
+  pinnedUpstream === '75280642094620aaa7fa01077be1f456d0178655'
+    ? 'needs the 7.1.1-rc API session protocol (API step)'
+    : undefined;
 
 // TSC_TS_BIN names a native tsc-ts executable, relative to the repository
 // root; otherwise tests run the Node build.

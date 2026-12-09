@@ -12,6 +12,7 @@ import {
   setCompilerOption,
   type CompilerOptions,
   type CompilerOptionValue,
+  type OptionValue,
 } from './options.js';
 import { JsonParser, type JsonObject, type JsonValue } from './package-json.js';
 import { getNormalizedAbsolutePath, pathIsAbsolute, pathIsRelative, toPath } from './path.js';
@@ -214,6 +215,13 @@ export class BuildInfo {
     const recorded = this.options;
     if (recorded === undefined) return options;
     for (const option of recorded) {
+      if (option.name === 'paths' && !Array.isArray(option.value) && typeof option.value === 'object') {
+        const paths = new Map<string, string[] | undefined>();
+        for (const [pattern, substitutions] of option.value)
+          paths.set(pattern, substitutions === undefined ? undefined : [...substitutions]);
+        options.paths = paths;
+        continue;
+      }
       const declaration = compilerOptionDeclaration(option.name);
       let value = option.value;
       if (declaration !== undefined && buildInfoDirectory !== '') {
@@ -223,7 +231,9 @@ export class BuildInfo {
           value = getNormalizedAbsolutePath(value, buildInfoDirectory);
         }
       }
-      setCompilerOption(options, option.name, value);
+      if (option.name === 'pathsBasePath' && typeof value === 'string' && value !== '' && buildInfoDirectory !== '')
+        value = getNormalizedAbsolutePath(value, buildInfoDirectory);
+      setCompilerOption(options, option.name, value as OptionValue);
     }
     return options;
   }
@@ -387,6 +397,12 @@ function optionValueJson(value: CompilerOptionValue): string {
   if (typeof value === 'string') return quote(value);
   if (typeof value === 'number') return String(value);
   if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (!Array.isArray(value)) {
+    // `paths`: pattern to substitutions, in the config's order, as 7.1.1-rc records it.
+    const parts: string[] = [];
+    for (const [pattern, substitutions] of value) parts.push(quote(pattern) + ':' + stringArray(substitutions ?? []));
+    return '{' + parts.join(',') + '}';
+  }
   return stringArray(value);
 }
 
@@ -764,6 +780,13 @@ function readBuildInfoField(b: BuildInfo, key: string, v: JsonValue): void {
     case 'options': {
       const options: BuildInfoOption[] = [];
       for (const [name, optionValue] of asObject(v).entries) {
+        if (name === 'paths' && optionValue.type === 'object') {
+          const paths = new Map<string, string[]>();
+          for (const [pattern, substitutions] of optionValue.entries)
+            paths.set(pattern, asArray(substitutions).map(asString));
+          options.push(new BuildInfoOption(name, paths));
+          continue;
+        }
         const value = readOptionValue(optionValue);
         if (value !== undefined) options.push(new BuildInfoOption(name, value));
       }

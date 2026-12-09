@@ -309,7 +309,7 @@ export function pseudoTypeToNode(b: NodeBuilder, t: PseudoType): Node | undefine
       const params = pseudoParametersToNodes(b, d.parameters);
       const returnType = pseudoTypeToNode(b, d.returnType);
       cleanup();
-      return b.created(new FunctionTypeNode(typeParams, b.list(params), returnType));
+      return b.created(new FunctionTypeNode(typeParams, b.list(params), returnType!));
     }
     case PseudoTypeKind.Tuple: {
       const res: Node[] = [];
@@ -379,7 +379,7 @@ function objectLiteralToNode(b: NodeBuilder, t: ObjectLiteralType): Node {
                 new FunctionTypeNode(
                   typeParams,
                   b.list(pseudoParametersToNodes(b, e.parameters)),
-                  pseudoTypeToNode(b, e.type),
+                  pseudoTypeToNode(b, e.type)!,
                 ),
               ),
               undefined,

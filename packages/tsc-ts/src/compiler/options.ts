@@ -253,8 +253,13 @@ export interface TypeAcquisition {
  */
 export type OptionValue = boolean | number | string | string[] | null;
 
-/** A compiler option value as stored in `CompilerOptions`, except `paths`. */
-export type CompilerOptionValue = boolean | number | string | string[];
+/** A compiler option value as stored in `CompilerOptions`. */
+export type CompilerOptionValue =
+  | boolean
+  | number
+  | string
+  | string[]
+  | ReadonlyMap<string, readonly string[] | undefined>;
 
 /** An entry of `plugins`: its `name`, or `''` when it has no string name. */
 export class PluginImport {
@@ -1147,6 +1152,8 @@ function merged<T>(
 
 export function getCompilerOption(options: CompilerOptions, name: string): CompilerOptionValue | undefined {
   switch (name) {
+    case 'paths':
+      return options.paths;
     case 'allowJs':
       return options.allowJs;
     case 'allowArbitraryExtensions':

@@ -199,7 +199,7 @@ export class NameResolver {
                   lastLocation.kind === SyntaxKind.JSDocReturnTag ||
                   lastLocation.kind === SyntaxKind.TypeParameter);
             }
-            if ((meaning & result.flags & SymbolFlags.Variable) !== 0) {
+            if ((meaning & result.flags & (SymbolFlags.Variable | SymbolFlags.Function)) !== 0) {
               if (this.useOuterVariableScopeInParameter(result, current, lastLocation)) useResult = false;
               else if ((result.flags & SymbolFlags.FunctionScopedVariable) !== 0) {
                 // Initializers referencing later parameters are checked separately.
