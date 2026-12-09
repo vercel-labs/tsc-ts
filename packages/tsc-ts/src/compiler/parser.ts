@@ -5968,7 +5968,7 @@ export class Parser extends ScannerErrorReporter {
     if (this.token() === SyntaxKind.ClassKeyword)
       return this.parseClassDeclarationOrExpression(pos, jsdoc, modifiers, SyntaxKind.ClassExpression);
     this.parseErrorAt(this.nodePos(), this.nodePos(), Diagnostics.Expression_expected);
-    return this.finishNode(new MissingDeclaration(modifiers), pos);
+    return this.createMissingIdentifier();
   }
 
   /** Re-parents an expression and type arguments first parsed as an ExpressionWithTypeArguments. */
