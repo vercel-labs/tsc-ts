@@ -363,6 +363,7 @@ export const enum CachedTypeKind {
   PromisedTypeOfPromise,
   Optional,
   OptionalProperty,
+  NonDistributedConditionalType,
   SimplifiedConditionalForReading,
   SimplifiedConditionalForWriting,
 }

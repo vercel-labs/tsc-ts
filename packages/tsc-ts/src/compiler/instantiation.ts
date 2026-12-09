@@ -62,7 +62,11 @@ import {
   typeListHash,
 } from './checker-type-factory.js';
 import { getOuterTypeParameters } from './checker-declared-types.js';
-import { getSymbolFromTypeReference, getResolvedSymbolOfIdentifier } from './checker-type-nodes.js';
+import {
+  getSymbolFromTypeReference,
+  getResolvedSymbolOfIdentifier,
+  isInDistributiveContext,
+} from './checker-type-nodes.js';
 import {
   getConditionalTypeInstantiation,
   getIndexType,
@@ -557,7 +561,10 @@ function getObjectTypeInstantiation(
   let instantiations = generic.instantiations;
   if (instantiations === undefined) {
     instantiations = new TypeListCache<Type>();
-    instantiations.set(typeListHash(typeParameters, target.alias, 0), typeParameters, target.alias, 0, target);
+    // The identity instantiation isn't the declared type itself when the type is declared in a distributive
+    // context, as instantiation maps distributed type parameters back to their non-distributed form.
+    if (!isInDistributiveContext(c, declaration, undefined))
+      instantiations.set(typeListHash(typeParameters, target.alias, 0), typeParameters, target.alias, 0, target);
     generic.instantiations = instantiations;
   }
   const cached = instantiations.get(hash, mapped, newAlias, tag);
