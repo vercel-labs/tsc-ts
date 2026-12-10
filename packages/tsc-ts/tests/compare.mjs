@@ -69,6 +69,9 @@ export class IdMap {
     this.maps = { type: new Map(), symbol: new Map(), signature: new Map(), symbolName: new Map(), nodeId: new Map() };
     // The actual server's full reference for each expected symbol key, to send it back.
     this.references = new Map();
+    // For a file id no descriptor has bound yet: the actual server's id for it, by expected id, when the
+    // harness knows the file (set by Differential from the source-file encodings).
+    this.resolveFileId = undefined;
   }
 
   bind(kind, expected, actual, where) {
@@ -91,16 +94,21 @@ export class IdMap {
     }
     const { id, file, ...rest } = expected;
     const { id: actualId, file: actualFile, ...actualRest } = actual;
+    // Bind the file's node ids even when the descriptors differ in another field: later requests
+    // name nodes by them.
+    if (file !== undefined && actualFile !== undefined && typeof file.nodeId === 'string')
+      this.bind('nodeId', file.nodeId, actualFile.nodeId, `${where}.file.nodeId`);
     if (!isDeepStrictEqual(rest, actualRest) || (file === undefined) !== (actualFile === undefined)) {
       throw new Error(`${where}: expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
     }
     if (file !== undefined) {
-      const { nodeId, ...fileRest } = file;
-      const { nodeId: actualNodeId, ...actualFileRest } = actualFile;
+      const fileRest = { ...file };
+      delete fileRest.nodeId;
+      const actualFileRest = { ...actualFile };
+      delete actualFileRest.nodeId;
       if (!isDeepStrictEqual(fileRest, actualFileRest)) {
         throw new Error(`${where}.file: expected ${JSON.stringify(file)}, received ${JSON.stringify(actualFile)}`);
       }
-      this.bind('nodeId', nodeId, actualNodeId, `${where}.file.nodeId`);
     }
     walk(this, 'raw', typeof id, typeof actualId, `${where}.id`);
     this.bind('symbol', symbolKey(expected), symbolKey(actual), where);
@@ -136,16 +144,19 @@ export class IdMap {
     // name it with kind and path too. Rewrite the id to the actual server's.
     const translateHandle = (value) => {
       if (typeof value !== 'string') return value;
+      const fileId = (id) => this.maps.nodeId.get(id) ?? this.resolveFileId?.(id);
       const request = /^(\d+)\.#(\d+)$/.exec(value);
       if (request !== null) {
-        const actual = this.maps.nodeId.get(request[2]);
+        const actual = fileId(request[2]);
         return actual === undefined ? value : `${request[1]}.#${actual}`;
       }
       const response = /^(\d+)\.(\d+)\.#(\d+)\.(.*)$/.exec(value);
       if (response !== null) {
-        const actual = this.maps.nodeId.get(response[3]);
-        // Requests use the short form, which both servers accept.
-        return `${response[1]}.#${actual ?? response[3]}`;
+        const actual = fileId(response[3]);
+        if (actual !== undefined) return `${response[1]}.#${actual}`;
+        // No descriptor or encoding has named this file yet: the server under test accepts the path form,
+        // while the reference only accepts the short form above.
+        return `${response[1]}.${response[2]}.${response[4]}`;
       }
       // A handle a reply gave back in the reply form is sent in the request form.
       return value;

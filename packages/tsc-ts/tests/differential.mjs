@@ -22,6 +22,14 @@ export class Differential {
     this.expected = new Client(expectedCommand, cwd);
     this.actual = new Client(actualCommand, cwd, actualEnv);
     this.ids = new IdMap();
+    // Source files by their expected-server node id, and the actual server's node id by path. A handle may
+    // name a file before any symbol descriptor does; these let translate give the actual server its id.
+    this.filePaths = new Map();
+    this.actualFileIds = new Map();
+    this.ids.resolveFileId = (id) => {
+      const path = this.filePaths.get(id);
+      return path === undefined ? undefined : this.actualFileIds.get(path);
+    };
     this.count = 0;
     this.failures = [];
     // The snapshot `snapshot` makes the next one from.
@@ -52,7 +60,18 @@ export class Differential {
       }
       if (isBinary(method)) {
         compareSourceFile(a.payload, b.payload, where);
-        if (method === 'getSourceFile') this.files.set(params.file, a.payload);
+        if (method === 'getSourceFile') {
+          this.files.set(params.file, a.payload);
+          // The two encodings name the same file with different node ids; bind them before any
+          // handle, built from either encoding, names the file.
+          const fileId = (payload) =>
+            new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getBigUint64(44, true).toString();
+          const expectedId = fileId(a.payload);
+          const actualId = fileId(b.payload);
+          this.ids.bind('nodeId', expectedId, actualId, `${where}.fileId`);
+          this.filePaths.set(expectedId, params.file);
+          this.actualFileIds.set(params.file, actualId);
+        }
         return a.payload;
       }
       const expected = JSON.parse(a.payload.toString());
@@ -128,14 +147,6 @@ export class Differential {
   }
 }
 
-function returnsNodes(method) {
-  return (
-    method === 'getReferencesToSymbolInFile' ||
-    method === 'getReferencedSymbolsForNode' ||
-    method === 'getSignatureUsages'
-  );
-}
-
 const NodeFlags = { JSDoc: 1 << 22 };
 
 function isBinary(method) {
@@ -175,7 +186,7 @@ export function sourceFileHandle(encoded) {
   return `1.#${view.getBigUint64(44, true)}`;
 }
 
-export function nodeHandles(encoded, path) {
+export function nodeHandles(encoded) {
   const view = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
   const nodes = view.getUint32(40, true);
   // tsc's handles name the source file's node id, which the encoding carries in its header.
@@ -207,7 +218,7 @@ export async function explore(d, snapshot, project, files, limit) {
   };
 
   for (const { file, length, encoded } of files) {
-    for (const handle of nodeHandles(encoded, file)) add('node', handle);
+    for (const handle of nodeHandles(encoded)) add('node', handle);
     const positions = Array.from({ length }, (_, i) => i);
     addAll('symbol', await d.call('getSymbolsAtPositions', { ...base, file, positions }));
     addAll(
@@ -367,8 +378,8 @@ export async function exploreServices(d, snapshot, project, files) {
       await d.call('getSignatureUsages', { ...base, signatureDecl });
     }
   }
-  for (const { file, length, encoded } of files) {
-    for (const node of nodeHandles(encoded, file)) {
+  for (const { length, encoded } of files) {
+    for (const node of nodeHandles(encoded)) {
       await d.call('getReferencedSymbolsForNode', { ...base, node, position: 0 });
     }
     for (let position = 0; position < length; position += 7) {

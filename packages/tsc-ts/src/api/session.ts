@@ -311,26 +311,6 @@ export class Session {
     this.resetServerTiming();
   }
 
-  // Requests name projects by their lifetime handle; handlers name them by the id of the snapshot's project.
-  private normalizeProjectHandles(params: unknown): void {
-    if (params === null || typeof params !== 'object') return;
-    const outer = params as {
-      snapshot?: unknown;
-      project?: unknown;
-      symbol?: { snapshot?: unknown; project?: unknown } | null;
-    };
-    const snapshot = this.normalizeProjectHandle(outer, outer.snapshot);
-    if (outer.symbol !== undefined && outer.symbol !== null)
-      this.normalizeProjectHandle(outer.symbol, outer.symbol.snapshot ?? snapshot);
-  }
-
-  private normalizeProjectHandle(owner: { project?: unknown }, snapshotId: unknown): unknown {
-    if (typeof owner.project !== 'number' || typeof snapshotId !== 'number') return snapshotId;
-    const data = this.snapshots.get(snapshotId);
-    if (data !== undefined) owner.project = data.project(owner.project).id;
-    return snapshotId;
-  }
-
   private projectHandle(id: string): number {
     let handle = this.projectHandles.get(id);
     if (handle === undefined) {
@@ -371,7 +351,6 @@ export class Session {
       if (method === 'echo') return { ok: true, reply: payload.slice() };
       sending = this.objectReferences ? new SentIds() : null;
       const params = parseParams(method, decodeText(payload));
-      this.normalizeProjectHandles(params);
       // What a request creates belongs to the region of the project it targets, which its snapshot's
       // release frees (requestProject).
       const project = this.requestProject(params);
@@ -721,8 +700,9 @@ export class Session {
       }));
     }
     // A project reported by its lifetime, not by the object that holds it: a dirty project is not replaced.
-    const added =
-      base === undefined ? projects : projects.filter((p) => !base.projects.some((old) => old.handle === p.handle));
+    // A project whose program changed is replaced by a new one, so the reply lists it again; an unchanged
+    // project is the same object in the base snapshot.
+    const added = base === undefined ? projects : projects.filter((p) => !base.projects.includes(p));
     return {
       snapshot: snapshot.id,
       projects: added.map(projectResponse),
@@ -1216,10 +1196,11 @@ export class Session {
         throw new ClientError('invalid snapshot symbol reference');
       }
       const snapshot = this.snapshot(reference.snapshot);
+      const project = reference.project;
       return {
         symbol: resolveSnapshotSymbol(snapshot, reference.id),
         snapshot,
-        projectId: reference.project as string,
+        projectId: typeof project === 'number' ? snapshot.project(project).id : (project ?? ''),
       };
     }
     throw new ClientError(`invalid symbol reference kind ${kind}`);
@@ -1251,7 +1232,7 @@ export class Session {
 
   private symbolOfType(method: string, params: proto.ObjectParams): proto.SymbolReply | null {
     const snapshot = this.snapshot(params.snapshot);
-    const projectId = params.project ?? '';
+    const projectId = this.projectIdOf(params.snapshot, params.project);
     const type = resolveType(snapshot, projectId, params.objectId);
     const result = method === 'getSymbolOfType' ? backend.typeSymbol(type) : backend.aliasSymbol(type);
     return result === undefined ? null : symbolResponse(snapshot, result, projectId);
@@ -1259,7 +1240,7 @@ export class Session {
 
   private typeOfType(method: string, params: proto.ObjectParams): proto.TypeReply | null {
     const snapshot = this.snapshot(params.snapshot);
-    const projectId = params.project ?? '';
+    const projectId = this.projectIdOf(params.snapshot, params.project);
     const type = resolveType(snapshot, projectId, params.objectId);
     const result = typeProperty(method, type);
     return result === undefined ? null : typeResponse(snapshot, projectId, result);
@@ -1267,14 +1248,14 @@ export class Session {
 
   private typesOfType(method: string, params: proto.ObjectParams): proto.TypeReply[] {
     const snapshot = this.snapshot(params.snapshot);
-    const projectId = params.project ?? '';
+    const projectId = this.projectIdOf(params.snapshot, params.project);
     const type = resolveType(snapshot, projectId, params.objectId);
     return typeListProperty(method, type).map((t) => typeResponse(snapshot, projectId, t));
   }
 
   private signatureOf(params: proto.ObjectParams): { snapshot: SnapshotData; projectId: string; signature: Signature } {
     const snapshot = this.snapshot(params.snapshot);
-    const projectId = params.project ?? '';
+    const projectId = this.projectIdOf(params.snapshot, params.project);
     return { snapshot, projectId, signature: resolveSignature(snapshot, projectId, params.objectId) };
   }
 
@@ -1673,6 +1654,12 @@ export class Session {
     const snapshot = this.snapshots.get(id ?? 0);
     if (snapshot === undefined) throw new ClientError(`snapshot ${id ?? 0} not found`);
     return snapshot;
+  }
+
+  /** The snapshot's project id for a request's project handle (or its id when it already names one). */
+  private projectIdOf(snapshot: number | undefined, project: string | number | undefined): string {
+    if (typeof project !== 'number') return project ?? '';
+    return this.snapshot(snapshot).project(project).id;
   }
 
   private query(project: string | number | undefined, snapshot: number | undefined): Query {

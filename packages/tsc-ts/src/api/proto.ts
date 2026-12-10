@@ -47,7 +47,8 @@ export interface SnapshotFileParams {
 
 export interface ProjectParams {
   snapshot?: number;
-  project?: string;
+  // The project's lifetime handle, which requests name it by.
+  project?: string | number;
 }
 
 /**

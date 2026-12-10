@@ -39,7 +39,7 @@ async function open() {
     if (!file.startsWith(dir)) continue;
     const reply = await client.request('getSourceFile', { ...base, file });
     assert.equal(reply.type, 'response');
-    for (const handle of nodeHandles(reply.payload, file)) located.push(handle.replace(dir, ''));
+    for (const handle of nodeHandles(reply.payload)) located.push(handle.replace(dir, ''));
   }
   return { client, base, dir, located };
 }
