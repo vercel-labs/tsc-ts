@@ -24,6 +24,7 @@ writeFileSync(
   join(dir, 'tsconfig.json'),
   JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, files: ['a.ts'] }),
 );
+writeFileSync(join(dir, 'b.ts'), ['export interface Foo { b: string }', ''].join('\n'));
 writeFileSync(
   join(dir, 'a.ts'),
   [
@@ -32,6 +33,8 @@ writeFileSync(
     'export declare let x: Foo;',
     'export declare let y: NS.Bar;',
     'export declare class C implements NS.Bar { b: string }',
+    'type Imported = import("./b").Foo;',
+    'declare const imported: Imported;',
     '',
   ].join('\n'),
 );
@@ -42,6 +45,17 @@ function setup() {
   const file = work.program.getSourceFiles().find((f) => f.fileName.endsWith('/a.ts'));
   return { checker: new CheckedProgram(work.program).createChecker(), file };
 }
+
+test('an import type qualifier resolves through the import, not the local scope', () => {
+  const { checker, file } = setup();
+  const alias = file.statements.nodes[file.statements.nodes.length - 2];
+  const importType = alias.type;
+  const qualifier = importType.qualifier;
+  // A local Foo exists and would shadow the qualifier if it were resolved by name.
+  const imported = getTypeAtLocation(checker, importType);
+  assert.equal(typeToString(checker, imported), 'Foo');
+  assert.equal(getTypeAtLocation(checker, qualifier), imported);
+});
 
 test('a name in a type reference has the declared type it names', () => {
   const { checker, file } = setup();
