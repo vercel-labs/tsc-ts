@@ -897,8 +897,8 @@ export class DeclarationTransformer extends Transformer {
       isVariableDeclarationInitializedToRequire(input)
     ) {
       if (canTransformCjsRequireToImport(input)) return this.transformCjsRequireVariableDeclaration(input);
-      // bindings with dynamic property names can't be named imports, so declare those and any nested or rest
-      // bindings with their types; the remaining bindings are imported by transformVariableStatement
+      // Declare dynamic, nested and rest bindings with their types; the remaining bindings are imported by
+      // transformVariableStatement.
       return this.recreateBindingElements(
         input.name instanceof BindingPattern
           ? input.name.elements.nodes.filter((element) => !isCjsRequireImportableBinding(element))
@@ -3274,11 +3274,7 @@ function hasAnyBindingInitializers(pattern: BindingPattern): boolean {
 function canTransformCjsRequireToImport(declaration: VariableDeclaration): boolean {
   const name = declaration.name;
   if (!(name instanceof BindingPattern)) return true;
-  for (const element of name.elements.nodes) {
-    if (!(element instanceof BindingElement)) continue;
-    const propertyName = element.propertyName;
-    if (propertyName !== undefined && isDynamicName(propertyName)) return false;
-  }
+  for (const element of name.elements.nodes) if (!isCjsRequireImportableBinding(element)) return false;
   return true;
 }
 
