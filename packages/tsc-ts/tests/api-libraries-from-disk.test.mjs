@@ -6,10 +6,10 @@ import { basename, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { Client } from './client.mjs';
 import { tempDir } from './temp.mjs';
-import { typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
 
 const lib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
-const skip = lib === '' ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = apiProtocolSkip ?? (lib === '' ? 'needs the scriptc toolchain' : tscTsMissing);
 
 // The responses to a session that loads the project and reads its files and diagnostics, and the client's calls.
 async function session(dir, args, libDir = lib) {

@@ -2527,6 +2527,12 @@ class ToBuildInfo {
       if (result === undefined) result = [];
       result.push(new BuildInfoOption(option.name, this.relativeOptionValue(option, value)));
     }
+    // The inherited paths base is derived, not a declared compiler option.
+    const pathsBasePath = options.pathsBasePath;
+    if (pathsBasePath !== undefined && pathsBasePath !== '') {
+      if (result === undefined) result = [];
+      result.push(new BuildInfoOption('pathsBasePath', this.relativeToBuildInfo(pathsBasePath)));
+    }
     this.buildInfo.options = result;
   }
 

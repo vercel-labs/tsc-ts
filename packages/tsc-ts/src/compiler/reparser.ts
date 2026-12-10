@@ -38,6 +38,7 @@ import {
   JSDocOverloadTag,
   JSDocParameterOrPropertyTag,
   JSDocSatisfiesTag,
+  JSDocReturnTag,
   JSDocSignature,
   JSDocTemplateTag,
   JSDocThisTag,
@@ -135,6 +136,8 @@ export class Reparser {
 
   finishMutatedNode(node: Node): Node {
     this.p.overrideParentInImmediateChildren(node);
+    // Wrapping an assignment's right side can make it a CommonJS export assignment.
+    this.p.checkCommonJSModuleIndicator(node);
     return node;
   }
 
@@ -903,7 +906,7 @@ export class Reparser {
         source.typeArguments !== undefined &&
         (target as ExpressionWithTypeArguments).expression.kind !== SyntaxKind.NullKeyword &&
         (!isEntityNameExpression((target as ExpressionWithTypeArguments).expression, false) ||
-          hasSamePropertyAccessName((target as ExpressionWithTypeArguments).expression, source.expression))
+          isSameEntityName((target as ExpressionWithTypeArguments).expression, source.typeName))
       ) {
         const newArguments: Node[] = [];
         for (const arg of source.typeArguments.nodes) newArguments.push(this.addDeepCloneReparse(arg));
@@ -1080,21 +1083,6 @@ function getExpressionOfReturnOrParenthesized(node: Node): Node | undefined {
   if (node instanceof ParenthesizedExpression) return (node as ParenthesizedExpression).expression;
   if (node instanceof ExportAssignment) return (node as ExportAssignment).expression;
   return undefined;
-}
-
-function hasSamePropertyAccessName(node1: Node, node2: Node): boolean {
-  if (node1 instanceof Identifier && node2 instanceof Identifier)
-    return (node1 as Identifier).text === (node2 as Identifier).text;
-  if (node1 instanceof PropertyAccessExpression && node2 instanceof PropertyAccessExpression) {
-    return (
-      getText((node1 as PropertyAccessExpression).name) === getText((node2 as PropertyAccessExpression).name) &&
-      hasSamePropertyAccessName(
-        (node1 as PropertyAccessExpression).expression,
-        (node2 as PropertyAccessExpression).expression,
-      )
-    );
-  }
-  return false;
 }
 
 // Assignment declarations (tsgo's GetAssignmentDeclarationKind(node) != JSDeclarationKindNone).
@@ -1423,7 +1411,7 @@ function setType(node: Node, value: Node): boolean {
     return true;
   }
   if (node instanceof JSDocSignature) {
-    (node as JSDocSignature).type = value;
+    (node as JSDocSignature).type = value as JSDocReturnTag;
     return true;
   }
   if (node instanceof VariableDeclaration) {
@@ -1582,4 +1570,17 @@ function sanitizeIdentifier(s: string, index: number): string {
     i += ch > 0xffff ? 2 : 1;
   }
   return result.length === 0 ? '_' + index : result;
+}
+
+/** Whether an entity name expression, such as `a.b`, spells the same name as an entity name. */
+function isSameEntityName(expression: Node, name: Node): boolean {
+  if (expression instanceof Identifier && name instanceof Identifier)
+    return (expression as Identifier).text === (name as Identifier).text;
+  if (expression instanceof PropertyAccessExpression && name instanceof QualifiedName)
+    return (
+      ((expression as PropertyAccessExpression).name as Identifier).text ===
+        ((name as QualifiedName).right as Identifier).text &&
+      isSameEntityName((expression as PropertyAccessExpression).expression, (name as QualifiedName).left)
+    );
+  return false;
 }
