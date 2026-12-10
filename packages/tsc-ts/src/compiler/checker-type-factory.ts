@@ -1802,7 +1802,11 @@ class OrderedTypeSet {
     this.values.push(t);
     if (this.index !== undefined) this.index.add(t);
     else if (this.values.length > OrderedTypeSet.INDEX_AFTER) this.index = new Set(this.values);
-    if (isEnumLiteral(t)) (this.enumLiterals ??= new Map()).set(literalValueKey(t), t);
+    if (isEnumLiteral(t)) {
+      let enumLiterals = this.enumLiterals;
+      if (enumLiterals === undefined) this.enumLiterals = enumLiterals = new Map();
+      enumLiterals.set(literalValueKey(t), t);
+    }
   }
 
   /** Puts `newValue` where `oldValue` was, keeping the order. */
@@ -1815,7 +1819,11 @@ class OrderedTypeSet {
       this.index.add(newValue);
     }
     if (isEnumLiteral(oldValue)) this.enumLiterals?.delete(literalValueKey(oldValue));
-    if (isEnumLiteral(newValue)) (this.enumLiterals ??= new Map()).set(literalValueKey(newValue), newValue);
+    if (isEnumLiteral(newValue)) {
+      let enumLiterals = this.enumLiterals;
+      if (enumLiterals === undefined) this.enumLiterals = enumLiterals = new Map();
+      enumLiterals.set(literalValueKey(newValue), newValue);
+    }
     return true;
   }
 }
