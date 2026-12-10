@@ -9,7 +9,6 @@ import {
   BindingElement,
   CallExpression,
   CaseBlock,
-  CaseOrDefaultClause,
   CatchClause,
   ConditionalTypeNode,
   ConditionalExpression,
@@ -72,6 +71,7 @@ import {
   setLocalSymbol,
   setLocals,
   setNextContainer,
+  setFallthroughFlowNode,
   setReturnFlowNode,
   setSymbol,
   callQuestionDotToken,
@@ -119,8 +119,8 @@ import {
   isEnumConst,
   isExpandoInitializer,
   isExpressionOfOptionalChainRoot,
+  isClassLike,
   isExternalModule,
-  isExternalOrCommonJSModule,
   isIdentifierName,
   isImplicitlyExportedJSDocDeclaration,
   isInTopLevelContext,
@@ -387,6 +387,8 @@ class Binder extends NodeVisitor {
   hasFlowEffects: boolean;
   inAssignmentPattern: boolean;
   seenParseError: boolean;
+  /** Whether the walk has reached the file's CommonJS module indicator. */
+  seenCommonJSModuleIndicator: boolean;
   symbolCount: number;
   readonly notConstEnumOnlyModules: Set<Symbol>;
   readonly expandoAssignments: ExpandoAssignment[];
@@ -396,6 +398,7 @@ class Binder extends NodeVisitor {
   constructor(file: SourceFile) {
     super();
     this.file = file;
+    this.seenCommonJSModuleIndicator = false;
     this.unreachableFlow = new FlowNode(FlowFlags.Unreachable, undefined, undefined);
     this.container = file;
     this.thisContainer = undefined;
@@ -785,7 +788,7 @@ class Binder extends NodeVisitor {
       case SyntaxKind.ModuleDeclaration:
         return this.declareModuleMember(node, symbolFlags, symbolExcludes);
       case SyntaxKind.SourceFile:
-        if (isExternalOrCommonJSModule(this.file)) return this.declareModuleMember(node, symbolFlags, symbolExcludes);
+        if (this.isExternalOrCommonJSModule()) return this.declareModuleMember(node, symbolFlags, symbolExcludes);
         break;
     }
     return this.declareSymbol(this.localsOf(blockScopeContainer), undefined, node, symbolFlags, symbolExcludes);
@@ -976,8 +979,8 @@ class Binder extends NodeVisitor {
             this.bindExportsOrObjectDefineProperty(node);
             break;
         }
-        // Only to detect CommonJS modules.
-        if (isInJSFile(node) && this.file.commonJSModuleIndicator === undefined && isRequireCall(node, false))
+        // Only to detect CommonJS modules. The parser has already determined which files are ones.
+        if (isInJSFile(node) && !this.seenCommonJSModuleIndicator && isRequireCall(node, false))
           this.setCommonJSModuleIndicator(node);
         break;
       case SyntaxKind.TypeAliasDeclaration:
@@ -1156,12 +1159,12 @@ class Binder extends NodeVisitor {
       for (const statement of file.statements.nodes)
         if (statement.kind === SyntaxKind.JSTypeAliasDeclaration)
           this.bindBlockScopedDeclaration(statement, SymbolFlags.TypeAlias, SymbolFlags.TypeAliasExcludes);
-      if (file.commonJSModuleIndicator !== undefined) {
+      if (this.seenCommonJSModuleIndicator) {
         this.declareCommonJSVariable('module');
         this.declareCommonJSVariable('exports');
       }
     }
-    if (isExternalOrCommonJSModule(file)) this.bindCommonJSTypeExports(file.symbol);
+    if (this.isExternalOrCommonJSModule()) this.bindCommonJSTypeExports(file.symbol);
   }
 
   declareCommonJSVariable(name: string): void {
@@ -1245,7 +1248,7 @@ class Binder extends NodeVisitor {
         break;
       case SyntaxKind.CaseClause:
       case SyntaxKind.DefaultClause:
-        this.bindCaseOrDefaultClause(node as CaseOrDefaultClause);
+        this.bindCaseOrDefaultClause(node);
         break;
       case SyntaxKind.ExpressionStatement: {
         const expression = (node as ExpressionStatement).expression;
@@ -1701,7 +1704,7 @@ class Binder extends NodeVisitor {
     let fallthroughFlow = this.unreachableFlow;
     for (let i = 0; i < clauses.length; i++) {
       const clauseStart = i;
-      while ((clauses[i]! as CaseOrDefaultClause).statements.nodes.length === 0 && i + 1 < clauses.length) {
+      while (getStatements(clauses[i]!)!.nodes.length === 0 && i + 1 < clauses.length) {
         if (fallthroughFlow === this.unreachableFlow) this.currentFlow = this.preSwitchCaseFlow!;
         this.bind(clauses[i]!);
         i++;
@@ -1713,22 +1716,23 @@ class Binder extends NodeVisitor {
       this.addAntecedent(preCaseLabel, preCaseFlow);
       this.addAntecedent(preCaseLabel, fallthroughFlow);
       this.currentFlow = this.finishFlowLabel(preCaseLabel);
-      const clause = clauses[i]! as CaseOrDefaultClause;
+      const clause = clauses[i]!;
       this.bind(clause);
       fallthroughFlow = this.currentFlow;
       if ((this.currentFlow.flags & FlowFlags.Unreachable) === 0 && i !== clauses.length - 1)
-        clause.fallthroughFlowNode = this.currentFlow;
+        setFallthroughFlowNode(clause, this.currentFlow);
     }
   }
 
-  bindCaseOrDefaultClause(node: CaseOrDefaultClause): void {
-    if (node.expression !== undefined) {
+  bindCaseOrDefaultClause(node: Node): void {
+    const expression = getExpression(node);
+    if (expression !== undefined) {
       const saveCurrentFlow = this.currentFlow;
       this.currentFlow = this.preSwitchCaseFlow!;
-      this.bind(node.expression);
+      this.bind(expression);
       this.currentFlow = saveCurrentFlow;
     }
-    this.bindNodes(node.statements);
+    this.bindNodes(getStatements(node)!);
   }
 
   /** A top-level or comma call with a dotted callee may be an assertion, so it joins the flow graph. */
@@ -1963,7 +1967,7 @@ class Binder extends NodeVisitor {
 
   bindSourceFileIfExternalModule(file: SourceFile): void {
     this.setExportContextFlag(file);
-    if (isExternalOrCommonJSModule(file)) this.bindSourceFileAsExternalModule(file);
+    if (this.isExternalOrCommonJSModule()) this.bindSourceFileAsExternalModule(file);
     else if (isJsonSourceFile(file)) {
       this.bindSourceFileAsExternalModule(file);
       // The equivalent of `module.exports = {…}`.
@@ -2149,6 +2153,7 @@ class Binder extends NodeVisitor {
   }
 
   bindClassLikeDeclaration(node: Node): void {
+    if ((node.flags & NodeFlags.Ambient) === 0) this.checkStrictModeEvalOrArguments(node, getName(node));
     if (node.kind === SyntaxKind.ClassDeclaration)
       this.bindBlockScopedDeclaration(node, SymbolFlags.Class, SymbolFlags.ClassExcludes);
     else {
@@ -2257,14 +2262,28 @@ class Binder extends NodeVisitor {
 
   // JavaScript
 
-  setCommonJSModuleIndicator(node: Node): boolean {
+  /**
+   * Reports whether `node`'s file is a CommonJS module, which the parser has already determined. The
+   * file symbol is created at the first CommonJS construct in the walk, rather than up front, to
+   * preserve symbol creation order.
+   */
+  setCommonJSModuleIndicator(_node: Node): boolean {
     const file = this.file;
-    if (file.externalModuleIndicator !== undefined && file.externalModuleIndicator !== file) return false;
-    if (file.commonJSModuleIndicator === undefined) {
-      file.commonJSModuleIndicator = node;
+    // The parser marks a JavaScript file with a CommonJS construct; one without is not a CommonJS module.
+    if (file.commonJSModuleIndicator === undefined) return false;
+    if (!this.seenCommonJSModuleIndicator) {
+      this.seenCommonJSModuleIndicator = true;
       if (file.externalModuleIndicator === undefined) this.bindSourceFileAsExternalModule(file);
     }
     return true;
+  }
+
+  /**
+   * Like `isExternalOrCommonJSModule`, but a CommonJS file only counts as a module once the walk has
+   * reached its first CommonJS construct.
+   */
+  isExternalOrCommonJSModule(): boolean {
+    return this.file.externalModuleIndicator !== undefined || this.seenCommonJSModuleIndicator;
   }
 
   bindModuleExportsAssignment(node: BinaryExpression): void {
@@ -2499,7 +2518,7 @@ class Binder extends NodeVisitor {
     const text = getText(name);
     if (text !== 'eval' && text !== 'arguments') return;
     let message: DiagnosticMessage;
-    if (getContainingClass(contextNode) !== undefined)
+    if (isClassLike(contextNode) || getContainingClass(contextNode) !== undefined)
       message =
         Diagnostics.Code_contained_in_a_class_is_evaluated_in_JavaScript_s_strict_mode_which_does_not_allow_this_use_of_0_For_more_information_see_https_Colon_Slash_Slashdeveloper_mozilla_org_Slashen_US_Slashdocs_SlashWeb_SlashJavaScript_SlashReference_SlashStrict_mode;
     else if (this.file.externalModuleIndicator !== undefined)
