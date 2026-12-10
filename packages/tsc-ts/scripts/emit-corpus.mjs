@@ -145,6 +145,6 @@ for (const [label, flags] of [
   if (process.env.EMIT_FAILURES !== undefined)
     writeFileSync(process.env.EMIT_FAILURES + '.' + label, differing.map((unit) => byUnit.get(unit)).join('\n') + '\n');
   for (const unit of differing.slice(0, 15)) console.log(`  ${byUnit.get(unit)} > ${join(root, unit)}`);
-  if (differing.length > 0 || timedOut > 0) failed = true;
+  if (differing.length > 0 || timedOut > 0 || crashed > 0) failed = true;
 }
 process.exitCode = failed ? 1 : 0;

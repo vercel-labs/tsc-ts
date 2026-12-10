@@ -2,12 +2,18 @@
 // deadline killed is a timeout, one that died on a signal of its own is a crash.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compareUnitAlone } from './emit-cases.mjs';
 import { tempDir } from './temp.mjs';
 
-test('a compiler killed by its own signal is a crash, not a timeout', async () => {
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '../../..');
+const tsgo = join(root, 'packages/tsgo/dist/tsgo');
+const skip = !existsSync(tsgo) && 'needs packages/tsgo/dist/tsgo';
+
+test('a compiler killed by its own signal is a crash, not a timeout', { skip }, async () => {
   const dir = tempDir('tsc-ts-emit-crash-');
   const file = join(dir, 'a.ts');
   writeFileSync(file, 'export const x = 1;\n');
