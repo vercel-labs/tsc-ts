@@ -17,11 +17,11 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { scriptcDist, tscTs, tscTsMissing } from './toolchain.mjs';
+import { scriptcDist, scriptcProtocolSkip, tscTs, tscTsMissing } from './toolchain.mjs';
 import { tempDir } from './temp.mjs';
 
 const bundled = scriptcDist ?? '';
-const skip = !existsSync(bundled) ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = !existsSync(bundled) ? 'needs the scriptc toolchain' : tscTsMissing || scriptcProtocolSkip;
 
 // A copy of the scriptc toolchain whose checker executables (its bundled
 // tsc-ts, and tsgo's tsc) run this tsc-ts. Each run touches `marker`.

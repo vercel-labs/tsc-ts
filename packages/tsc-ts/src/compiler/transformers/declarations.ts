@@ -841,7 +841,7 @@ export class DeclarationTransformer extends Transformer {
       this.ensureModifiers(input),
       this.visitNodes(input.typeParameters),
       this.updateParamList(input, input.parameters),
-      this.visitNode(input.type),
+      this.visitNode(input.type)!,
     );
   }
 
@@ -850,7 +850,7 @@ export class DeclarationTransformer extends Transformer {
       input,
       this.visitNodes(input.typeParameters),
       this.updateParamList(input, input.parameters),
-      this.visitNode(input.type),
+      this.visitNode(input.type)!,
     );
   }
 
