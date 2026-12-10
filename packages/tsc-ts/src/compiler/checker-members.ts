@@ -2641,8 +2641,7 @@ interface BaseConstraintFrame {
  * ids and terminates.
  */
 function repeatsInBaseConstraintWalk(identity: RecursionId, id: number, stack: BaseConstraintFrame[]): boolean {
-  for (const frame of stack)
-    if (frame.identity === identity && id >= frame.id) return true;
+  for (const frame of stack) if (frame.identity === identity && id >= frame.id) return true;
   return false;
 }
 
