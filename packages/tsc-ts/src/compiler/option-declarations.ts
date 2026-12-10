@@ -434,7 +434,7 @@ export const commonOptionsWithBuild: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Deduplicate_packages_with_the_same_name_and_version,
     defaultValueDescription: true,
-    affects: Affects.ProgramStructure,
+    affects: Affects.ProgramStructure | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'noEmit',
@@ -575,7 +575,8 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Set_the_JavaScript_language_version_for_emitted_JavaScript_and_include_compatible_library_declarations,
     defaultValueDescription: ScriptTarget.ES2026,
-    affects: Affects.BuildInfo | Affects.SourceFile | Affects.ModuleResolution | Affects.Emit,
+    affects:
+      Affects.BuildInfo | Affects.SourceFile | Affects.ModuleResolution | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'module',
@@ -587,7 +588,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Modules,
     description: Diagnostics.Specify_what_module_code_is_generated,
     defaultValueDescription: 'undefined',
-    affects: Affects.BuildInfo | Affects.ModuleResolution | Affects.Emit,
+    affects: Affects.BuildInfo | Affects.ModuleResolution | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'lib',
@@ -696,7 +697,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Allow_importing_helper_functions_from_tslib_once_per_project_instead_of_including_them_per_file,
     defaultValueDescription: false,
-    affects: Affects.BuildInfo | Affects.SourceFile | Affects.Emit,
+    affects: Affects.BuildInfo | Affects.SourceFile | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'downlevelIteration',
@@ -712,6 +713,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Interop_Constraints,
     description: Diagnostics.Ensure_that_each_file_can_be_safely_transpiled_without_relying_on_other_imports,
     defaultValueDescription: false,
+    affects: Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     transpileOptionValue: true,
   },
   {
@@ -730,7 +732,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Require_sufficient_annotation_on_exports_so_other_tools_can_trivially_generate_declaration_files,
     defaultValueDescription: false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
   },
   {
     name: 'erasableSyntaxOnly',
@@ -763,7 +765,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Enable_error_reporting_for_expressions_and_declarations_with_an_implied_any_type,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -772,7 +774,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.When_type_checking_take_into_account_null_and_undefined,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -782,7 +784,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.When_assigning_functions_check_to_ensure_parameters_and_the_return_values_are_subtype_compatible,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -791,7 +793,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Check_that_the_arguments_for_bind_call_and_apply_methods_match_the_original_function,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -809,7 +811,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Built_in_iterators_are_instantiated_with_a_TReturn_type_of_undefined_instead_of_any,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -818,7 +820,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Enable_error_reporting_when_this_is_given_the_type_any,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -827,7 +829,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Default_catch_clause_variables_as_unknown_instead_of_any,
     defaultValueMessage: Diagnostics.X_true_unless_strict_is_false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
     strictFlag: true,
   },
   {
@@ -868,7 +870,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Interpret_optional_property_types_as_written_rather_than_adding_undefined,
     defaultValueDescription: false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
   },
   {
     name: 'noImplicitReturns',
@@ -892,7 +894,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Type_Checking,
     description: Diagnostics.Add_undefined_to_a_type_when_accessed_using_an_index,
     defaultValueDescription: false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
   },
   {
     name: 'noImplicitOverride',
@@ -919,7 +921,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description: Diagnostics.Specify_how_TypeScript_looks_up_a_file_from_a_given_module_specifier,
     defaultValueMessage:
       Diagnostics.X_nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'baseUrl',
@@ -935,7 +937,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     isTSConfigOnly: true,
     category: Diagnostics.Modules,
     description: Diagnostics.Specify_a_set_of_entries_that_re_map_imports_to_additional_lookup_locations,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     allowConfigDirTemplateSubstitution: true,
   },
   {
@@ -950,7 +952,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Modules,
     description: Diagnostics.Allow_multiple_folders_to_be_treated_as_one_when_resolving_modules,
     defaultValueMessage: Diagnostics.Computed_from_the_list_of_input_files,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     allowConfigDirTemplateSubstitution: true,
   },
   {
@@ -963,7 +965,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     },
     category: Diagnostics.Modules,
     description: Diagnostics.Specify_multiple_folders_that_act_like_Slashnode_modules_Slash_types,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     allowConfigDirTemplateSubstitution: true,
   },
   {
@@ -976,7 +978,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     showInSimplifiedHelpView: true,
     category: Diagnostics.Modules,
     description: Diagnostics.Specify_type_package_names_to_be_included_without_being_referenced_in_a_source_file,
-    affects: Affects.ProgramStructure,
+    affects: Affects.ProgramStructure | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'allowSyntheticDefaultImports',
@@ -1020,7 +1022,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     },
     category: Diagnostics.Modules,
     description: Diagnostics.List_of_file_name_suffixes_to_search_when_resolving_a_module,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     listPreserveFalsyValues: true,
   },
   {
@@ -1030,7 +1032,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Allow_imports_to_include_TypeScript_file_extensions_Requires_moduleResolution_bundler_and_either_noEmit_or_emitDeclarationOnly_to_be_set,
     defaultValueDescription: false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
   },
   {
     name: 'rewriteRelativeImportExtensions',
@@ -1039,7 +1041,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Rewrite_ts_tsx_mts_and_cts_file_extensions_in_relative_import_paths_to_their_JavaScript_equivalent_in_output_files,
     defaultValueDescription: false,
-    affects: Affects.SemanticDiagnostics | Affects.BuildInfo,
+    affects: Affects.SemanticDiagnostics | Affects.BuildInfo | Affects.Emit,
   },
   {
     name: 'resolvePackageJsonExports',
@@ -1047,7 +1049,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Modules,
     description: Diagnostics.Use_the_package_json_exports_field_when_resolving_package_imports,
     defaultValueMessage: Diagnostics.X_true_when_moduleResolution_is_node16_nodenext_or_bundler_otherwise_false,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'resolvePackageJsonImports',
@@ -1055,7 +1057,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Modules,
     description: Diagnostics.Use_the_package_json_imports_field_when_resolving_imports,
     defaultValueMessage: Diagnostics.X_true_when_moduleResolution_is_node16_nodenext_or_bundler_otherwise_false,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'customConditions',
@@ -1066,7 +1068,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     },
     category: Diagnostics.Modules,
     description: Diagnostics.Conditions_to_set_in_addition_to_the_resolver_specific_defaults_when_resolving_imports,
-    affects: Affects.ModuleResolution,
+    affects: Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'disableDynamicImportExtensionRewriting',
@@ -1129,6 +1131,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Language_and_Environment,
     description:
       Diagnostics.Specify_the_JSX_factory_function_used_when_targeting_React_JSX_emit_e_g_React_createElement_or_h,
+    affects: Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     defaultValueDescription: '`React.createElement`',
   },
   {
@@ -1137,6 +1140,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Language_and_Environment,
     description:
       Diagnostics.Specify_the_JSX_Fragment_reference_used_for_fragments_when_targeting_React_JSX_emit_e_g_React_Fragment_or_Fragment,
+    affects: Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
     defaultValueDescription: 'React.Fragment',
   },
   {
@@ -1163,7 +1167,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Modules,
     description: Diagnostics.Enable_importing_files_with_any_extension_provided_a_declaration_file_is_present,
     defaultValueDescription: false,
-    affects: Affects.ProgramStructure,
+    affects: Affects.ProgramStructure | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'reactNamespace',
@@ -1172,7 +1176,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description:
       Diagnostics.Specify_the_object_invoked_for_createElement_This_only_applies_when_targeting_react_JSX_emit,
     defaultValueDescription: '`React`',
-    affects: Affects.BuildInfo | Affects.Emit,
+    affects: Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'skipDefaultLibCheck',
@@ -1290,7 +1294,7 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     category: Diagnostics.Emit,
     description: Diagnostics.Disable_erasing_const_enum_declarations_in_generated_code,
     defaultValueDescription: false,
-    affects: Affects.BuildInfo | Affects.Emit,
+    affects: Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'declarationDir',
@@ -1368,7 +1372,8 @@ export const optionsForCompiler: readonly OptionDeclaration[] = [
     description: Diagnostics.Control_what_method_is_used_to_detect_module_format_JS_files,
     defaultValueMessage:
       Diagnostics.X_auto_Colon_Treat_files_with_imports_exports_import_meta_jsx_with_jsx_Colon_react_jsx_or_esm_format_with_module_Colon_node16_as_modules,
-    affects: Affects.SourceFile | Affects.ModuleResolution,
+    affects:
+      Affects.SourceFile | Affects.ModuleResolution | Affects.BuildInfo | Affects.Emit | Affects.SemanticDiagnostics,
   },
   {
     name: 'ignoreDeprecations',
