@@ -1910,11 +1910,9 @@ function getNarrowedTypeWorker(
     if ((directlyRelated.flags & TypeFlags.Never) === 0) return directlyRelated;
     return mapType(c, t, (u) => {
       if (maybeTypeOfKind(u, TypeFlags.Instantiable)) {
-        const constraint = getBaseConstraintOfType(c, u);
-        if (
-          constraint === undefined ||
-          (checkDerived ? isTypeDerivedFrom(c, n, constraint) : isTypeSubtypeOf(c, n, constraint))
-        )
+        // An instantiable type without a constraint is bounded by unknown, so `n` is related to it.
+        const constraint = getBaseConstraintOfType(c, u) ?? c.unknownType;
+        if (checkDerived ? isTypeDerivedFrom(c, n, constraint) : isTypeSubtypeOf(c, n, constraint))
           return getIntersectionType(c, [u, n]);
       }
       return c.neverType;
