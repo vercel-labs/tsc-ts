@@ -481,7 +481,7 @@ export function checkComputedPropertyName(c: Checker, node: Node): Type {
       c.resolvedTypes.set(nodeId, c.errorType);
       return c.resolvedTypes.get(nodeId)!;
     }
-    const t = checkExpression(c, expression);
+    const t = getRegularTypeOfLiteralType(c, checkExpression(c, expression));
     c.resolvedTypes.set(nodeId, t);
     // Allows string, number, symbol and any, as well as enums, unknown and unions of them.
     if (
