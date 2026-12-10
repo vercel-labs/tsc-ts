@@ -672,6 +672,9 @@ function indexTypeLessThan(indexType: Type, limit: number): boolean {
 export function isStringIndexSignatureOnlyType(c: Checker, t: Type): boolean {
   return (
     ((t.flags & TypeFlags.Object) !== 0 &&
+      // Class and interface types resolve their members when asked; a reference to one is not merely
+      // a string index signature, and asking now can resolve bases before their turn.
+      (t.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) === 0 &&
       !isGenericMappedType(c, t) &&
       !hasPropertiesOfType(c, t) &&
       getIndexInfosOfType(c, t).length === 1 &&
