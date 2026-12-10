@@ -1072,6 +1072,14 @@ export function everyContainedType(type: Type, f: (t: Type) => boolean): boolean
   return f(type);
 }
 
+export function someContainedType(type: Type, f: (t: Type) => boolean): boolean {
+  if ((type.flags & TypeFlags.UnionOrIntersection) !== 0) {
+    for (const t of (type as UnionOrIntersectionType).types) if (f(t)) return true;
+    return false;
+  }
+  return f(type);
+}
+
 export function typesOf(type: Type): Type[] {
   return (type as UnionOrIntersectionType).types;
 }
@@ -2549,7 +2557,10 @@ class TupleNormalizer {
       }
       if ((t.flags & TypeFlags.Any) !== 0)
         this.add(t, new TupleElementInfo(ElementFlags.Rest, info.labeledDeclaration));
-      else if ((t.flags & TypeFlags.InstantiableNonPrimitive) !== 0 || isGenericMappedType(c, t)) this.add(t, info);
+      else if (
+        someContainedType(t, (u) => (u.flags & TypeFlags.InstantiableNonPrimitive) !== 0 || isGenericMappedType(c, u))
+      )
+        this.add(t, info);
       else if (isTupleType(t)) {
         const spreadTypes = getElementTypes(c, t);
         if (spreadTypes.length + this.types.length >= 10000) {
