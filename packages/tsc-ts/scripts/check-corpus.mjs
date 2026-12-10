@@ -3,6 +3,7 @@
 //
 // Usage: node scripts/check-corpus.mjs [--native BINARY] [--jobs N] [--limit N] [--cache FILE]
 //                                      [--save FILE] [--list] [--show CODE] [--js] [--options A,B]
+//                                      [--timeout MS FILE-TIMEOUT-MS]
 //                                      [compiler|conformance|DIR|FILE ...]
 //
 // Test cases are checked whole, as `/input.ts`, as `/input.tsx` with their JSX directives, or as
@@ -28,7 +29,17 @@ const option = (name, fallback) => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : fallback;
 };
-const valued = new Set(['--native', '--jobs', '--limit', '--cache', '--show', '--save', '--options']);
+const valued = new Set([
+  '--native',
+  '--jobs',
+  '--limit',
+  '--cache',
+  '--show',
+  '--save',
+  '--options',
+  '--timeout',
+  '--file-timeout',
+]);
 const jobs = Number(option('--jobs', Math.min(16, availableParallelism())));
 const limit = Number(option('--limit', Infinity));
 const cacheFile = option('--cache', undefined);
@@ -37,6 +48,9 @@ const saveFile = option('--save', undefined);
 const list = args.includes('--list');
 const jsOnly = args.includes('--js');
 const checkOptions = option('--options', '');
+// A batch, and a single file in the confirming pass, is killed after this many milliseconds.
+const batchTimeout = Number(option('--timeout', 120_000));
+const fileTimeout = Number(option('--file-timeout', 30_000));
 const env = { ...process.env, TSC_TS_CHECK_OPTIONS: checkOptions };
 const inputs = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1]));
 const libs = join(repo, 'upstream/TypeScript/tsc/internal/bundled/libs');
@@ -72,7 +86,11 @@ function run(command, batch) {
   const listFile = join(work, `list-${Math.random().toString(36).slice(2)}.txt`);
   writeFileSync(listFile, batch.join('\n') + '\n');
   return new Promise((done) => {
-    const child = spawn(command[0], [...command.slice(1), listFile, libs, '--batch'], { timeout: 600_000, env });
+    const child = spawn(command[0], [...command.slice(1), listFile, libs, '--batch'], {
+      timeout: batchTimeout,
+      killSignal: 'SIGKILL',
+      env,
+    });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
     child.on('close', () => {
@@ -83,6 +101,30 @@ function run(command, batch) {
         else if (current !== undefined && line !== '') byFile.get(current).push(line);
       }
       done(byFile);
+    });
+  });
+}
+
+// Checks one file alone, the way the batch run should have: a batch's shared process can change what
+// a file's diagnostics are, and a file that deadlocks is only visible when it is run by itself.
+// Returns the diagnostics, or `{ timedOut }` when the file did not finish within the per-file timeout.
+function runOne(command, file) {
+  return new Promise((done) => {
+    const started = performance.now();
+    const child = spawn(command[0], [...command.slice(1), file, libs], {
+      timeout: fileTimeout,
+      killSignal: 'SIGKILL',
+      env,
+    });
+    const chunks = [];
+    child.stdout.on('data', (d) => chunks.push(d));
+    child.on('close', (exitCode) => {
+      const timedOut = performance.now() - started >= fileTimeout - 1000;
+      const lines = Buffer.concat(chunks)
+        .toString('utf8')
+        .split('\n')
+        .filter((line) => line !== '');
+      done(timedOut ? { timedOut: true } : { crashed: exitCode !== 0 && lines.length === 0, diagnostics: lines });
     });
   });
 }
@@ -164,6 +206,8 @@ let matched = 0;
 let clean = 0;
 let cleanMatched = 0;
 let crashed = 0;
+let timedOut = 0;
+let batchOnly = 0;
 let jsCompared = 0;
 let jsMatched = 0;
 let jsxCompared = 0;
@@ -172,7 +216,34 @@ const missingByCode = new Map();
 const extraByCode = new Map();
 const filesByCode = new Map();
 const differing = [];
-const bump = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+const candidates = [];
+// A file the batch run found matching.
+const recordMatch = (file, isJS, isJsx, want, got) => {
+  matched++;
+  if (isJS) jsMatched++;
+  if (isJsx) jsxMatched++;
+  if (want.length === 0) cleanMatched++;
+};
+const recordDifference = (file, want, got) => {
+  differing.push(file);
+  const gotSet = new Set(got);
+  const wantSet = new Set(want);
+  const codes = new Set();
+  for (const line of want) {
+    if (gotSet.has(line)) continue;
+    codes.add('-' + code(line));
+    missingByCode.set(code(line), (missingByCode.get(code(line)) ?? 0) + 1);
+  }
+  for (const line of got) {
+    if (wantSet.has(line)) continue;
+    codes.add('+' + code(line));
+    extraByCode.set(code(line), (extraByCode.get(code(line)) ?? 0) + 1);
+  }
+  for (const c of codes) {
+    if (!filesByCode.has(c)) filesByCode.set(c, []);
+    filesByCode.get(c).push(file);
+  }
+};
 for (const file of paths) {
   const want = unique(expected.get(file));
   if (want === undefined || want.includes('!! panic')) continue;
@@ -184,34 +255,37 @@ for (const file of paths) {
   const got = unique(actual.get(file));
   if (want.length === 0) clean++;
   if (got !== undefined && JSON.stringify(want) === JSON.stringify(got)) {
-    matched++;
-    if (isJS) jsMatched++;
-    if (isJsx) jsxMatched++;
-    if (want.length === 0) cleanMatched++;
+    recordMatch(file, isJS, isJsx, want, got);
     continue;
   }
-  differing.push(file);
   if (got === undefined || got.includes('!! panic')) {
-    crashed++;
+    // A batch that timed out or crashed says nothing about its files; confirm this one alone.
+    candidates.push({ file, isJS, isJsx, want });
     continue;
   }
-  const gotSet = new Set(got);
-  const wantSet = new Set(want);
-  const codes = new Set();
-  for (const line of want) {
-    if (gotSet.has(line)) continue;
-    codes.add('-' + code(line));
-    bump(missingByCode, code(line));
+  candidates.push({ file, isJS, isJsx, want, got });
+}
+// Confirm every batch mismatch with the file alone: a shared batch process can change the answer,
+// and a file that never finishes is a deadlock, not a difference.
+for (const { file, isJS, isJsx, want, got: batchGot } of candidates) {
+  const result = await runOne(check, file);
+  if (result.timedOut) {
+    timedOut++;
+    differing.push(file);
+    continue;
   }
-  for (const line of got) {
-    if (wantSet.has(line)) continue;
-    codes.add('+' + code(line));
-    bump(extraByCode, code(line));
+  if (result.crashed) {
+    crashed++;
+    differing.push(file);
+    continue;
   }
-  for (const c of codes) {
-    if (!filesByCode.has(c)) filesByCode.set(c, []);
-    filesByCode.get(c).push(file);
+  const got = unique(result.diagnostics);
+  if (JSON.stringify(want) === JSON.stringify(got)) {
+    if (batchGot !== undefined) batchOnly++;
+    recordMatch(file, isJS, isJsx, want, got);
+    continue;
   }
+  recordDifference(file, want, got);
 }
 
 const pct = (a, b) => (b === 0 ? '0.0' : ((100 * a) / b).toFixed(1));
@@ -220,6 +294,8 @@ console.log(`${cleanMatched} of ${clean} files without diagnostics match (${pct(
 console.log(`${jsMatched} of ${jsCompared} JavaScript files match (${pct(jsMatched, jsCompared)}%)`);
 console.log(`${jsxMatched} of ${jsxCompared} .tsx files match (${pct(jsxMatched, jsxCompared)}%)`);
 console.log(`${crashed} files crashed`);
+console.log(`${timedOut} files timed out (no answer within ${fileTimeout}ms when checked alone)`);
+console.log(`${batchOnly} files differ only when checked in a batch`);
 const top = (map) =>
   [...map]
     .sort((a, b) => b[1] - a[1])
