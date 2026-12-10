@@ -12,6 +12,7 @@ import {
   NodeFlags,
   type OptionalTypeNode,
   type QualifiedName,
+  type PropertyAccessExpression,
   type RestTypeNode,
   type TemplateLiteralTypeNode,
   type TemplateLiteralTypeSpan,
@@ -302,8 +303,30 @@ function getTypeFromTypeNodeWorker(c: Checker, node: Node): Type {
     }
     case SyntaxKind.ImportType:
       return getTypeFromImportTypeNode(c, node);
+    case SyntaxKind.Identifier:
+    case SyntaxKind.QualifiedName:
+    case SyntaxKind.PropertyAccessExpression:
+      return getDeclaredTypeOfTypeNameNode(c, node);
   }
   return c.errorType;
+}
+
+/**
+ * A name inside a type reference is not a type node, but `isPartOfTypeNode` treats it as one. It answers the
+ * declared type of the symbol it names; the right side of a qualified name or the name of a property access
+ * resolves as the whole entity name it belongs to.
+ */
+function getDeclaredTypeOfTypeNameNode(c: Checker, node: Node): Type {
+  let name = node;
+  const parent = node.parent;
+  if (
+    parent !== undefined &&
+    ((parent.kind === SyntaxKind.QualifiedName && (parent as QualifiedName).right === node) ||
+      (parent.kind === SyntaxKind.PropertyAccessExpression && (parent as PropertyAccessExpression).name === node))
+  )
+    name = parent;
+  const symbol = resolveEntityName(c, name, SymbolFlags.Type, true /*ignoreErrors*/, false, undefined);
+  return symbol === undefined ? c.errorType : getDeclaredTypeOfSymbol(c, symbol);
 }
 
 export function getTypeFromThisTypeNode(c: Checker, node: Node): Type {
