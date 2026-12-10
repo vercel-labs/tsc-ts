@@ -18,6 +18,7 @@ const { createNodeSystem } = await load('drivers/node-system.js');
 const { executeCommandLine } = await load('compiler/tsc-cli.js');
 const { CheckedProgram } = await load('compiler/program-checker.js');
 const { getTypeOfSymbol } = await load('compiler/checker-symbol-types.js');
+const { getSymbolAtLocation, getTypeAtLocation } = await load('compiler/checker-services.js');
 const { typeToString } = await load('compiler/type-printer.js');
 
 const dir = tempDir('tsc-ts-contextual-return-');
@@ -46,12 +47,23 @@ function setup() {
   const work = executeCommandLine(createNodeSystem(bundledLibs, ''), ['-p', dir]);
   assert.equal(work.kind, 'compile');
   const file = work.program.getSourceFiles().find((f) => f.fileName.endsWith('/a.ts'));
-  const checker = new CheckedProgram(work.program).createChecker();
-  assert.ok(file.locals.get('yone'));
-  return { checker, file };
+  const checked = new CheckedProgram(work.program);
+  return { checked, checker: checked.createChecker(), file };
 }
 
 test('contextually typed return inference keeps literal types', () => {
-  const { checker, file } = setup();
-  assert.equal(typeToString(checker, getTypeOfSymbol(checker, file.locals.get('yone'))), '{ kind: "a"; a: 3; }');
+  const { checked, checker, file } = setup();
+  // `ok([])` inside `Ok<string[]> | Err<string>` must be accepted: without the union contextual
+  // type the argument infers `never` and the return reports TS2322.
+  const errors = checked
+    .getSemanticDiagnostics(file)
+    .filter((d) => d.code === 2322)
+    .map((d) => d.messageText);
+  assert.deepEqual(errors, []);
+  // The exported name is an alias; ask the declaration's symbol, as tsc's API does.
+  const statement = file.statements.nodes.find((n) => n.declarationList?.declarations?.nodes[0]?.name.text === 'yone');
+  const declaration = statement.declarationList.declarations.nodes[0];
+  const symbol = getSymbolAtLocation(checker, declaration.name);
+  assert.ok(symbol);
+  assert.equal(typeToString(checker, getTypeOfSymbol(checker, symbol)), '{ kind: "a"; a: 3; }');
 });
