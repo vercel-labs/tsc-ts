@@ -65,6 +65,7 @@ import {
   type TypeReference,
   VarianceFlags,
   getMappedType,
+  TypeListCache,
   getNonDistributedTypeParameter,
 } from './checker-types.js';
 import {
@@ -1779,6 +1780,7 @@ function everyArrayOrTupleType(c: Checker, types: Type[]): boolean {
 function homomorphicMappedTypeInstantiator(
   c: Checker,
   t: MappedType,
+  typeParameters: readonly Type[],
   typeVariable: Type,
   mapper: TypeMapper,
 ): (s: Type) => Type {
@@ -1806,7 +1808,27 @@ function homomorphicMappedTypeInstantiator(
         return getIntersectionType(c, types);
       }
     }
-    return instantiateAnonymousType(c, t, prependTypeMapping(typeVariable, s, mapper), undefined);
+    const constituentMapper = prependTypeMapping(typeVariable, s, mapper);
+    if (constituentMapper.map(typeVariable) !== s)
+      // The merged mapper maps the type variable to the mapping of `s`, so the result differs from the
+      // one this constituent's key names; it is not cached.
+      return instantiateAnonymousType(c, t, constituentMapper, undefined);
+    // Constituents of a homomorphic mapped type are cached under the key the enclosing instantiation
+    // computes, so instantiating the same constituent again yields the same type instead of a duplicate.
+    const mapped = typeParameters.map((tp) => constituentMapper.map(tp));
+    const mappedAlias = instantiateTypeAlias(c, t.alias, constituentMapper);
+    const generic = sideOf(c, t);
+    let instantiations = generic.instantiations;
+    if (instantiations === undefined) {
+      instantiations = new TypeListCache<Type>();
+      generic.instantiations = instantiations;
+    }
+    const hash = typeListHash(mapped, mappedAlias, 0);
+    const cached = instantiations.get(hash, mapped, mappedAlias, 0);
+    if (cached !== undefined) return cached;
+    const result = instantiateAnonymousType(c, t, constituentMapper, mappedAlias);
+    instantiations.set(hash, mapped, mappedAlias, 0, result);
+    return result;
   };
   return instantiateConstituent;
 }
@@ -1814,6 +1836,7 @@ function homomorphicMappedTypeInstantiator(
 export function instantiateMappedType(
   c: Checker,
   t: MappedType,
+  typeParameters: readonly Type[],
   mapper: TypeMapper,
   alias: TypeAlias | undefined,
 ): Type {
@@ -1825,7 +1848,7 @@ export function instantiateMappedType(
       return mapTypeWithAlias(
         c,
         getReducedType(c, mappedTypeVariable),
-        homomorphicMappedTypeInstantiator(c, t, typeVariable, mapper),
+        homomorphicMappedTypeInstantiator(c, t, typeParameters, typeVariable, mapper),
         alias,
       );
   }

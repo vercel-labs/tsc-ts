@@ -590,7 +590,7 @@ function getObjectTypeInstantiation(
       newAlias,
     );
   else if ((target.objectFlags & ObjectFlags.Mapped) !== 0)
-    result = instantiateMappedType(c, target as MappedType, newMapper, newAlias);
+    result = instantiateMappedType(c, target as MappedType, typeParameters, newMapper, newAlias);
   else result = instantiateAnonymousType(c, target, newMapper, newAlias);
   instantiations.set(hash, typeArguments, newAlias, tag, result);
   if (
