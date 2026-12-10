@@ -3,9 +3,19 @@ import { BinaryExpression, ElementAccessExpression, type Node, PropertyAccessExp
 import { skipParentheses } from '../binder-utilities.js';
 import type { EmitContext } from '../printer/emit-context.js';
 import { SyntaxKind } from '../syntax-kind.js';
+import { ParenthesizedExpression, PartiallyEmittedExpression } from '../ast.js';
 import { isSimpleCopiableExpression } from './destructuring.js';
 import { SubtreeFacts, type SyntaxFacts } from './syntax-facts.js';
 import { Transformer } from './transformer.js';
+
+/** Parenthesized and partially emitted wrappers around an expression. */
+function skipOuterExpressions(node: Node): Node {
+  for (;;) {
+    if (node instanceof ParenthesizedExpression) node = node.expression;
+    else if (node instanceof PartiallyEmittedExpression) node = node.expression;
+    else return node;
+  }
+}
 
 export class LogicalAssignmentTransformer extends Transformer {
   readonly facts: SyntaxFacts;
@@ -26,7 +36,7 @@ export class LogicalAssignmentTransformer extends Transformer {
 
   private visitLogicalAssignment(node: BinaryExpression, operator: SyntaxKind): Node {
     const factory = this.factory;
-    const visited = skipParentheses(this.visitNode(node.left)!);
+    const visited = skipOuterExpressions(this.visitNode(node.left)!);
     let left = visited;
     let target = visited;
     const right = skipParentheses(this.visitNode(node.right)!);
