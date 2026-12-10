@@ -476,13 +476,29 @@ export function getTypeFromTypeReference(c: Checker, node: Node): Type {
  */
 function getDistributedTypeParameter(c: Checker, node: Node, t: Type): Type {
   if ((t.flags & TypeFlags.TypeParameter) === 0 || (t as TypeParameter).isDistributed) return t;
-  for (let n = node.parent; n !== undefined && !isStatement(n); n = n.parent) {
+  if (isInDistributiveContext(c, node, t.symbol)) return getDistributedTypeFromTypeParameter(c, t as TypeParameter);
+  return t;
+}
+
+/**
+ * Whether `node` is, or is contained in, a distributive conditional type whose check type is a bare reference to a
+ * type parameter: the given `symbol`, or any type parameter when `symbol` is undefined. Types declared in such a
+ * context may reference distributed type parameters.
+ */
+export function isInDistributiveContext(c: Checker, node: Node, symbol: Symbol | undefined): boolean {
+  for (let n: Node | undefined = node; n !== undefined && !isStatement(n); n = n.parent) {
     if (n.kind !== SyntaxKind.ConditionalType) continue;
     const checkTypeNode = (n as ConditionalTypeNode).checkType;
-    if (isSimpleIdentifierTypeReference(checkTypeNode) && getSymbolFromTypeReference(c, checkTypeNode) === t.symbol)
-      return getDistributedTypeFromTypeParameter(c, t as TypeParameter);
+    if (!isSimpleIdentifierTypeReference(checkTypeNode)) continue;
+    const checkSymbol = getSymbolFromTypeReference(c, checkTypeNode);
+    if (
+      checkSymbol !== undefined &&
+      (checkSymbol.flags & SymbolFlags.TypeParameter) !== 0 &&
+      (symbol === undefined || checkSymbol === symbol)
+    )
+      return true;
   }
-  return t;
+  return false;
 }
 
 function getDistributedTypeFromTypeParameter(c: Checker, t: TypeParameter): TypeParameter {

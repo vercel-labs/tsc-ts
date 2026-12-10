@@ -122,6 +122,7 @@ import {
   getSubstitutionIntersection,
   getTemplateTypeFromMappedType,
   getTrueTypeFromConditionalType,
+  getNonDistributedConditionalType,
   getTypeParameterFromMappedType,
   isGenericMappedType,
   isNoInferType,
@@ -1309,18 +1310,12 @@ class InferenceState {
   inferToConditionalType(source: Type, target: ConditionalType): void {
     const c = this.c;
     if ((source.flags & TypeFlags.Conditional) !== 0) {
-      const s = source as ConditionalType;
       // A source's distributed type parameters infer as the type parameters they were made from.
-      this.inferFromTypes(getNonDistributedTypeParameter(s.checkType), target.checkType);
-      this.inferFromTypes(getNonDistributedTypeParameter(s.extendsType), target.extendsType);
-      this.inferFromTypes(
-        getNonDistributedTypeParameter(getTrueTypeFromConditionalType(c, s)),
-        getTrueTypeFromConditionalType(c, target),
-      );
-      this.inferFromTypes(
-        getNonDistributedTypeParameter(getFalseTypeFromConditionalType(c, s)),
-        getFalseTypeFromConditionalType(c, target),
-      );
+      const s = getNonDistributedConditionalType(c, source as ConditionalType);
+      this.inferFromTypes(s.checkType, target.checkType);
+      this.inferFromTypes(s.extendsType, target.extendsType);
+      this.inferFromTypes(getTrueTypeFromConditionalType(c, s), getTrueTypeFromConditionalType(c, target));
+      this.inferFromTypes(getFalseTypeFromConditionalType(c, s), getFalseTypeFromConditionalType(c, target));
     } else {
       const savePriority = this.priority;
       this.priority |= this.contravariant ? InferencePriority.ContravariantConditional : 0;

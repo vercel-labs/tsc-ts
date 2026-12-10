@@ -52,6 +52,7 @@ import {
   TypeFlags,
   type TypeMapper,
   type TypeParameter,
+  SimpleTypeMapper,
   type TupleType,
   type UnionType,
   appendTypeMapping,
@@ -150,7 +151,7 @@ import {
   isReadonlySymbol,
   removeMissingOrUndefinedType,
 } from './checker-symbol-types.js';
-import { getTypeFromTypeNode, getAliasForTypeNode } from './checker-type-nodes.js';
+import { getTypeFromTypeNode, getAliasForTypeNode, isInDistributiveContext } from './checker-type-nodes.js';
 import {
   combineTypeMappers,
   getRestrictiveInstantiation,
@@ -1941,6 +1942,22 @@ export function resolveReverseMappedTypeMembers(c: Checker, t: Type): void {
 
 // ---- Conditional types
 
+/**
+ * The conditional type with references to the distributed form of its check type parameter mapped back to the
+ * non-distributed form. This is the identity instantiation of the conditional type, which is cached on the
+ * conditional type's root.
+ */
+export function getNonDistributedConditionalType(c: Checker, t: ConditionalType): ConditionalType {
+  const typeParameter = getNonDistributedTypeParameter(t.checkType);
+  if (typeParameter === t.checkType) return t;
+  const key = cachedTypeKey(CachedTypeKind.NonDistributedConditionalType, t.id);
+  const cached = c.cachedTypesById.get(key);
+  if (cached !== undefined) return cached as ConditionalType;
+  const result = instantiateType(c, t, new SimpleTypeMapper(typeParameter as TypeParameter, typeParameter));
+  c.cachedTypesById.set(key, result);
+  return result as ConditionalType;
+}
+
 export function getTypeFromConditionalTypeNode(c: Checker, node: Node): Type {
   if (c.resolvedTypes.get(node.id) === undefined) {
     const shape = node as ConditionalTypeNode;
@@ -1963,13 +1980,16 @@ export function getTypeFromConditionalTypeNode(c: Checker, node: Node): Type {
     );
     const resolved = getConditionalType(c, root, undefined, false, undefined);
     c.resolvedTypes.set(node.id, resolved);
-    root.instantiations.set(
-      typeListHash(outerTypeParameters, undefined, 0),
-      outerTypeParameters,
-      undefined,
-      0,
-      resolved,
-    );
+    // The identity instantiation isn't the declared type itself in a distributive context, as instantiation
+    // maps distributed type parameters back to their non-distributed form.
+    if (!isInDistributiveContext(c, node, undefined))
+      root.instantiations.set(
+        typeListHash(outerTypeParameters, undefined, 0),
+        outerTypeParameters,
+        undefined,
+        0,
+        resolved,
+      );
   }
   return c.resolvedTypes.get(node.id)!;
 }

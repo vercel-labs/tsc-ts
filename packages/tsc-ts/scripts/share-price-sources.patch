@@ -51,9 +51,10 @@ diff --git a/compiler/checker-type-operators.ts b/compiler/checker-type-operator
 index 6e6c318..6498e2d 100644
 --- a/compiler/checker-type-operators.ts
 +++ b/compiler/checker-type-operators.ts
-@@ -53,6 +53,7 @@ import {
+@@ -53,7 +53,8 @@ import {
    type TypeMapper,
    type TypeParameter,
+   SimpleTypeMapper,
    type TupleType,
 +  type UnionOrIntersectionType,
    type UnionType,

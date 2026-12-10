@@ -191,6 +191,7 @@ import {
   getSubstitutionIntersection,
   getTemplateTypeFromMappedType,
   getTrueTypeFromConditionalType,
+  getNonDistributedConditionalType,
   getTypeParameterFromMappedType,
   isGenericIndexType,
   isGenericMappedType,
@@ -1943,20 +1944,22 @@ export class Relater extends TypeComparer {
         const s = source as ConditionalType;
         const t = target as ConditionalType;
         if (s.root.isDistributive === t.root.isDistributive) {
-          result = this.isRelatedTo(s.checkType, t.checkType, RecursionFlags.Both, false);
+          const ns = getNonDistributedConditionalType(c, s);
+          const nt = getNonDistributedConditionalType(c, t);
+          result = this.isRelatedTo(ns.checkType, nt.checkType, RecursionFlags.Both, false);
           if (result !== Ternary.False)
-            result &= this.isRelatedTo(s.extendsType, t.extendsType, RecursionFlags.Both, false);
+            result &= this.isRelatedTo(ns.extendsType, nt.extendsType, RecursionFlags.Both, false);
           if (result !== Ternary.False)
             result &= this.isRelatedTo(
-              getTrueTypeFromConditionalType(c, s),
-              getTrueTypeFromConditionalType(c, t),
+              getTrueTypeFromConditionalType(c, ns),
+              getTrueTypeFromConditionalType(c, nt),
               RecursionFlags.Both,
               false,
             );
           if (result !== Ternary.False)
             result &= this.isRelatedTo(
-              getFalseTypeFromConditionalType(c, s),
-              getFalseTypeFromConditionalType(c, t),
+              getFalseTypeFromConditionalType(c, ns),
+              getFalseTypeFromConditionalType(c, nt),
               RecursionFlags.Both,
               false,
             );
@@ -2294,17 +2297,21 @@ export class Relater extends TypeComparer {
       const s = source as ConditionalType;
       const saveErrorChain = this.errorChain;
       if ((target.flags & TypeFlags.Conditional) !== 0) {
-        const t = target as ConditionalType;
+        // The constituents of an uninstantiated distributive conditional type reference the distributed form of its
+        // check type parameter. Normalize both sides so the comparison doesn't depend on whether either side has
+        // been instantiated.
+        const ns = getNonDistributedConditionalType(c, s);
+        const nt = getNonDistributedConditionalType(c, target as ConditionalType);
         // Related when check types relate either way, extends types are identical, and branches relate.
         // The source's `infer` type parameters are inferred from the target's extends type.
-        let sourceExtends = s.extendsType;
+        let sourceExtends = ns.extendsType;
         let mapper: TypeMapper | undefined = undefined;
-        if (s.root.inferTypeParameters.length !== 0) {
-          const context = createInferenceContext(c, s.root.inferTypeParameters, undefined, InferenceFlags.None, this);
+        if (ns.root.inferTypeParameters.length !== 0) {
+          const context = createInferenceContext(c, ns.root.inferTypeParameters, undefined, InferenceFlags.None, this);
           inferTypes(
             c,
             context.inferences,
-            t.extendsType,
+            nt.extendsType,
             sourceExtends,
             InferencePriority.NoConstraints | InferencePriority.AlwaysStrict,
             false,
@@ -2313,20 +2320,20 @@ export class Relater extends TypeComparer {
           mapper = context.mapper;
         }
         if (
-          isTypeIdenticalTo(c, sourceExtends, t.extendsType) &&
-          (this.isRelatedTo(s.checkType, t.checkType, RecursionFlags.Both, false) !== Ternary.False ||
-            this.isRelatedTo(t.checkType, s.checkType, RecursionFlags.Both, false) !== Ternary.False)
+          isTypeIdenticalTo(c, sourceExtends, nt.extendsType) &&
+          (this.isRelatedTo(ns.checkType, nt.checkType, RecursionFlags.Both, false) !== Ternary.False ||
+            this.isRelatedTo(nt.checkType, ns.checkType, RecursionFlags.Both, false) !== Ternary.False)
         ) {
           result = this.isRelatedTo(
-            instantiateType(c, getTrueTypeFromConditionalType(c, s), mapper),
-            getTrueTypeFromConditionalType(c, t),
+            instantiateType(c, getTrueTypeFromConditionalType(c, ns), mapper),
+            getTrueTypeFromConditionalType(c, nt),
             RecursionFlags.Both,
             reportErrors,
           );
           if (result !== Ternary.False)
             result &= this.isRelatedTo(
-              getFalseTypeFromConditionalType(c, s),
-              getFalseTypeFromConditionalType(c, t),
+              getFalseTypeFromConditionalType(c, ns),
+              getFalseTypeFromConditionalType(c, nt),
               RecursionFlags.Both,
               reportErrors,
             );
