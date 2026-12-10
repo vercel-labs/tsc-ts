@@ -207,6 +207,7 @@ import {
   isMemberName,
   isModifier,
   isNewExpressionWithoutArguments,
+  hasUnparenthesizedCallAtStartOfMemberChain,
   isOptionalChain,
   isParseTreeNode,
   isPinnedComment,
@@ -2370,7 +2371,7 @@ export class Printer extends NameGeneratorHost {
     const state = this.enterNode(node);
     this.emitToken(SyntaxKind.NewKeyword, node.pos, node);
     this.space();
-    if (skipPartiallyEmittedExpressions(node.expression).kind === SyntaxKind.CallExpression)
+    if (hasUnparenthesizedCallAtStartOfMemberChain(node.expression))
       this.emitExpression(node.expression, OperatorPrecedence.Parentheses);
     else this.emitExpression(node.expression, OperatorPrecedence.Member);
     this.emitTypeArguments(node, node.typeArguments);
