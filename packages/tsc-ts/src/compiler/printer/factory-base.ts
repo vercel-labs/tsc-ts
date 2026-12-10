@@ -13,7 +13,7 @@ import {
   CallExpression,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -26,6 +26,7 @@ import {
   ConstructorTypeNode,
   ContinueStatement,
   Decorator,
+  DefaultClause,
   DeleteExpression,
   DoStatement,
   ElementAccessExpression,
@@ -195,17 +196,17 @@ import {
   type TemplateMiddleOrTail,
   type TypeNode,
   type TypePredicateParameterName,
+  callQuestionDotToken,
+  callTypeArguments,
+  propertyAssignmentModifiers,
+  propertyAssignmentPostfixToken,
+  propertyAssignmentType,
+  newCallExpression,
+  newPropertyAssignment,
   type ModifierList,
   type Node,
   type NodeList,
   type Token,
-  propertyAssignmentPostfixToken,
-  propertyAssignmentType,
-  callQuestionDotToken,
-  propertyAssignmentModifiers,
-  callTypeArguments,
-  newCallExpression,
-  newPropertyAssignment,
 } from '../ast.js';
 import type { SyntaxKind } from '../syntax-kind.js';
 
@@ -401,13 +402,9 @@ export abstract class NodeFactoryBase {
     return node;
   }
 
-  updateCaseOrDefaultClause(
-    node: CaseOrDefaultClause,
-    expression: Expression | undefined,
-    statements: NodeList,
-  ): CaseOrDefaultClause {
+  updateCaseClause(node: CaseClause, expression: Expression, statements: NodeList): CaseClause {
     if (expression !== node.expression || statements !== node.statements) {
-      const updated = new CaseOrDefaultClause(node.kind, expression, statements);
+      const updated = new CaseClause(expression, statements);
       this.finishUpdate(updated, node);
       return updated;
     }
@@ -564,7 +561,7 @@ export abstract class NodeFactoryBase {
     modifiers: ModifierList | undefined,
     typeParameters: NodeList | undefined,
     parameters: NodeList,
-    typeNode: TypeNode | undefined,
+    typeNode: TypeNode,
   ): ConstructorTypeNode {
     if (
       modifiers !== node.modifiers ||
@@ -605,6 +602,15 @@ export abstract class NodeFactoryBase {
   updateDecorator(node: Decorator, expression: LeftHandSideExpression): Decorator {
     if (expression !== node.expression) {
       const updated = new Decorator(expression);
+      this.finishUpdate(updated, node);
+      return updated;
+    }
+    return node;
+  }
+
+  updateDefaultClause(node: DefaultClause, statements: NodeList): DefaultClause {
+    if (statements !== node.statements) {
+      const updated = new DefaultClause(statements);
       this.finishUpdate(updated, node);
       return updated;
     }
@@ -877,7 +883,7 @@ export abstract class NodeFactoryBase {
     node: FunctionTypeNode,
     typeParameters: NodeList | undefined,
     parameters: NodeList,
-    typeNode: TypeNode | undefined,
+    typeNode: TypeNode,
   ): FunctionTypeNode {
     if (typeParameters !== node.typeParameters || parameters !== node.parameters || typeNode !== node.type) {
       const updated = new FunctionTypeNode(typeParameters, parameters, typeNode);
@@ -1144,7 +1150,7 @@ export abstract class NodeFactoryBase {
   updateJSDocAugmentsTag(
     node: JSDocAugmentsTag,
     tagName: Identifier,
-    className: ExpressionWithTypeArguments,
+    className: TypeReferenceNode,
     comment: NodeList | undefined,
   ): JSDocAugmentsTag {
     if (tagName !== node.tagName || className !== node.className || comment !== node.comment) {
@@ -1191,7 +1197,7 @@ export abstract class NodeFactoryBase {
   updateJSDocImplementsTag(
     node: JSDocImplementsTag,
     tagName: Identifier,
-    className: ExpressionWithTypeArguments,
+    className: TypeReferenceNode,
     comment: NodeList | undefined,
   ): JSDocImplementsTag {
     if (tagName !== node.tagName || className !== node.className || comment !== node.comment) {
@@ -1428,7 +1434,7 @@ export abstract class NodeFactoryBase {
     node: JSDocSignature,
     typeParameters: NodeList | undefined,
     parameters: NodeList,
-    typeNode: TypeNode | undefined,
+    typeNode: JSDocReturnTag | undefined,
   ): JSDocSignature {
     if (typeParameters !== node.typeParameters || parameters !== node.parameters || typeNode !== node.type) {
       const updated = new JSDocSignature(typeParameters, parameters, typeNode);
@@ -1489,7 +1495,7 @@ export abstract class NodeFactoryBase {
   updateJSDocTypedefTag(
     node: JSDocTypedefTag,
     tagName: Identifier,
-    typeExpression: Node | undefined,
+    typeExpression: JSDocTypeExpression | JSDocTypeLiteral | undefined,
     name: JSDocFullName | undefined,
     comment: NodeList | undefined,
   ): JSDocTypedefTag {

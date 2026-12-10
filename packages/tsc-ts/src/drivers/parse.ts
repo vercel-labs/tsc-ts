@@ -6,7 +6,6 @@ import { performance } from 'node:perf_hooks';
 import {
   ExternalModuleIndicatorOptions,
   type FileReference,
-  JSDocParameterOrPropertyTag,
   type ModifierList,
   type Node,
   type NodeList,
@@ -95,12 +94,7 @@ class TreePrinter extends NodeVisitor {
     const saveContainer = this.container;
     this.container = node;
     this.depth++;
-    if (node instanceof JSDocParameterOrPropertyTag) {
-      this.visitNode(node.tagName);
-      this.visitNode(node.name);
-      if (node.typeExpression !== undefined) this.visitNode(node.typeExpression);
-      if (node.comment !== undefined) this.visitList(node.comment);
-    } else node.forEachChild(this);
+    node.forEachChild(this);
     const jsDoc = getJSDoc(this.file, node);
     for (let i = 0; i < jsDoc.length; i++) this.visitNode(jsDoc[i]!);
     this.depth--;
