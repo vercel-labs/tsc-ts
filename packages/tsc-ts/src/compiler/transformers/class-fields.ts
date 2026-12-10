@@ -1255,7 +1255,8 @@ export class ClassFieldsTransformer extends Transformer {
       );
       return factory.updateCallExpression(node, call, undefined, undefined, factory.createNodeList(args), node.flags);
     }
-    const data = this.staticSuperData(callee);
+    // The super-call rewrite is for a plain `super.x(...)`; an optional chain stays optional.
+    const data = this.staticSuperData(node.expression);
     if (data !== undefined && data.classConstructor !== undefined) {
       // `super.f(...)` becomes `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`.
       const invocation = factory.createFunctionCallCall(
