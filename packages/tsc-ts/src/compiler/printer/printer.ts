@@ -13,7 +13,7 @@ import {
   CallExpression,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -27,6 +27,7 @@ import {
   ContinueStatement,
   DebuggerStatement,
   Decorator,
+  DefaultClause,
   DeleteExpression,
   DoStatement,
   ElementAccessExpression,
@@ -3855,16 +3856,17 @@ export class Printer extends NameGeneratorHost {
 
   // Clauses
 
-  private emitCaseOrDefaultClause(node: CaseOrDefaultClause): boolean {
+  private emitCaseOrDefaultClause(node: CaseClause | DefaultClause): boolean {
     const state = this.enterNode(node);
     let colonPos: number;
-    if (node.kind === SyntaxKind.CaseClause && node.expression !== undefined) {
+    if (node instanceof CaseClause) {
       this.emitToken(SyntaxKind.CaseKeyword, node.pos, node);
       this.space();
       this.emitExpression(node.expression, OperatorPrecedence.Lowest);
       colonPos = node.expression.end;
     } else colonPos = this.emitToken(SyntaxKind.DefaultKeyword, node.pos, node);
-    const statements = node.statements.nodes;
+    const list = getStatements(node)!;
+    const statements = list.nodes;
     const single =
       statements.length === 1 &&
       (this.currentSourceFile === undefined ||
@@ -3878,7 +3880,7 @@ export class Printer extends NameGeneratorHost {
       this.space();
       format &= ~(ListFormat.MultiLine | ListFormat.Indented);
     } else this.emitToken(SyntaxKind.ColonToken, colonPos, node);
-    this.emitList(ListItem.Statement, node, node.statements, format);
+    this.emitList(ListItem.Statement, node, list, format);
     this.exitNode(node, state);
     return true;
   }
@@ -4096,7 +4098,7 @@ export class Printer extends NameGeneratorHost {
         if (node instanceof EnumMember) return this.emitEnumMember(node);
         break;
       case ListItem.CaseOrDefaultClause:
-        if (node instanceof CaseOrDefaultClause) return this.emitCaseOrDefaultClause(node);
+        if (node instanceof CaseClause || node instanceof DefaultClause) return this.emitCaseOrDefaultClause(node);
         break;
       case ListItem.ImportSpecifier:
         if (node instanceof ImportSpecifier)
@@ -4444,7 +4446,7 @@ export class Printer extends NameGeneratorHost {
         return this.emitJsxName(node);
       case SyntaxKind.CaseClause:
       case SyntaxKind.DefaultClause:
-        if (node instanceof CaseOrDefaultClause) return this.emitCaseOrDefaultClause(node);
+        if (node instanceof CaseClause || node instanceof DefaultClause) return this.emitCaseOrDefaultClause(node);
         break;
       case SyntaxKind.HeritageClause:
         if (node instanceof HeritageClause) return this.emitHeritageClause(node);
@@ -5055,7 +5057,7 @@ export class Printer extends NameGeneratorHost {
     // Only generated names need work; parse trees without them are common.
     if (this.context.autoGenerate.size === 0) return false;
     if (node instanceof Block) return this.generateAllNames(node.statements);
-    if (node instanceof CaseOrDefaultClause) return this.generateAllNames(node.statements);
+    if (node instanceof CaseClause || node instanceof DefaultClause) return this.generateAllNames(getStatements(node));
     if (node instanceof LabeledStatement) return this.generateNames(node.statement);
     if (node instanceof WithStatement) return this.generateNames(node.statement);
     if (node instanceof DoStatement) return this.generateNames(node.statement);

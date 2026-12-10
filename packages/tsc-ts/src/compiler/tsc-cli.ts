@@ -425,6 +425,11 @@ function executeCompile(sys: System, commandLine: ParsedCommandLine): CommandLin
   // The summary follows `pretty` of the config; diagnostics only that of the command line, as in tsgo.
   const errorSummary = new ErrorSummaryReporter(sys, config.options, locale);
   if (options.showConfig === true) {
+    // Config errors are reported instead of the configuration, as tsgo does.
+    if (config.errors.length !== 0) {
+      reporter.reportAll(config.errors);
+      return exit(ExitStatus.DiagnosticsPresent_OutputsSkipped);
+    }
     sys.write(showConfig(showConfigInput(config, sys), configFileName));
     return exit(ExitStatus.Success);
   }

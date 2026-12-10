@@ -48,7 +48,7 @@ import {
   ExternalModuleReference,
   BigIntLiteral,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   NodeList,
   PrefixUnaryExpression,
   NamedImports,
@@ -3053,10 +3053,7 @@ function getExhaustiveCaseSnippets(
   options.removeComments = true;
   const printer = new Printer(options, factory);
   const clauses = elements.map((element) =>
-    printer.emit(
-      factory.created(new CaseOrDefaultClause(SyntaxKind.CaseClause, element, new NodeList(-1, -1, []))),
-      undefined,
-    ),
+    printer.emit(factory.created(new CaseClause(element, new NodeList(-1, -1, []))), undefined),
   );
   return {
     name: clauses[0] + ' ...',
