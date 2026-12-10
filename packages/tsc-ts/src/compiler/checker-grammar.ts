@@ -1800,26 +1800,23 @@ function checkGrammarClassDeclaration(g: GrammarChecker, node: Node): void {
         firstDecorator = modifier;
         break;
       }
-      if (firstDecorator !== undefined)
-        for (
-          let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
-          childIndex < childEnd;
-          childIndex++
-        ) {
-          const member = childList.slots[childList.start + childIndex]!;
-          if (
-            hasSyntacticModifier(member, ModifierFlags.Static) &&
-            isPrivateIdentifierClassElementDeclaration(member)
-          ) {
-            grammarErrorOnNode(
-              g,
-              firstDecorator,
-              Diagnostics.Class_decorators_can_t_be_used_with_static_private_identifier_Consider_removing_the_experimental_decorator,
-            );
-            break;
-          }
-        }
     }
+    if (firstDecorator !== undefined)
+      for (
+        let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const member = childList.slots[childList.start + childIndex]!;
+        if (hasSyntacticModifier(member, ModifierFlags.Static) && isPrivateIdentifierClassElementDeclaration(member)) {
+          grammarErrorOnNode(
+            g,
+            firstDecorator,
+            Diagnostics.Class_decorators_can_t_be_used_with_static_private_identifier_Consider_removing_the_experimental_decorator,
+          );
+          break;
+        }
+      }
   }
   if (getName(node) === undefined && !hasSyntacticModifier(node, ModifierFlags.Default))
     grammarErrorOnFirstToken(g, node, Diagnostics.A_class_declaration_without_the_default_modifier_must_have_a_name);

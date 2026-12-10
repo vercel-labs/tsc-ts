@@ -2566,18 +2566,18 @@ export class DeclarationTransformer extends Transformer {
           reusable = false;
           break;
         }
-        if (reusable) {
-          const kept: Node[] = [];
-          for (
-            let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
-            childIndex < childEnd;
-            childIndex++
-          ) {
-            const modifier = childList.slots[childList.start + childIndex]!;
-            if (isModifier(modifier)) kept.push(modifier);
-          }
-          return this.factory.createModifierList(kept);
+      }
+      if (reusable) {
+        const kept: Node[] = [];
+        for (
+          let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const modifier = childList.slots[childList.start + childIndex]!;
+          if (isModifier(modifier)) kept.push(modifier);
         }
+        return this.factory.createModifierList(kept);
       }
     }
     return this.createModifiers(newFlags);

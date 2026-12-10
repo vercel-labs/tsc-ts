@@ -276,6 +276,22 @@ test(
   },
 );
 
+test(
+  'a JavaScript static member with JSDoc @private declares private static',
+  { skip: !existsSync(tsgo) && 'needs packages/tsgo/dist/tsgo' },
+  async () => {
+    const { expected, actual } = await emitBoth(
+      {
+        'a.js': ['export class C {', '  /** @private */', '  static x = 1;', '}'],
+      },
+      'a.d.ts',
+      baseFlags,
+    );
+    assert.match(expected, /private static x;/);
+    assert.equal(actual, expected);
+  },
+);
+
 test('literals are dropped by widened type only where the syntax shows it', async () => {
   // TypeScript 7.1's output. tsc 7.0.2 put merged's first `b?: undefined` before `a`, as the
   // first `b` property its checker widened.
