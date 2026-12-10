@@ -4,7 +4,6 @@
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import {
-  CaseOrDefaultClause,
   ClassStaticBlockDeclaration,
   ConstructorDeclaration,
   ExternalModuleIndicatorOptions,
@@ -16,6 +15,7 @@ import {
   ScriptKind,
   SourceFile,
   getEndFlowNode,
+  getFallthroughFlowNode,
   getFlowNode,
   getLocalSymbol,
   getLocals,
@@ -262,8 +262,8 @@ class Printer extends NodeVisitor {
       if (flow !== undefined) parts.push('flow=' + this.flow(flow));
       const end = getEndFlowNode(n);
       if (end !== undefined) parts.push('end=' + this.flow(end));
-      if (n instanceof CaseOrDefaultClause && n.fallthroughFlowNode !== undefined)
-        parts.push('fallthrough=' + this.flow(n.fallthroughFlowNode));
+      const fallthroughFlowNode = getFallthroughFlowNode(n);
+      if (fallthroughFlowNode !== undefined) parts.push('fallthrough=' + this.flow(fallthroughFlowNode));
       const ret =
         n instanceof ConstructorDeclaration
           ? n.returnFlowNode

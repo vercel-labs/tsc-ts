@@ -73,6 +73,8 @@ const classTypes = new Set([
   'TypeParameterDeclaration',
   'ExpressionWithTypeArguments',
   'TypeLiteralNode',
+  'TypeReferenceNode',
+  'JSDocReturnTag',
 ]);
 const tokenTypes = new Set([
   'AssertsKeyword',
@@ -372,9 +374,10 @@ function emitClass(c) {
       }
       const f = `this.${m.field ?? m.name}`;
       const orUndefined = (expr) => (m.optional ? `${f} === undefined ? undefined : ${expr}` : expr);
-      if (m.child === 'node')
-        args.push(orUndefined(`${f}.${m.type === 'Token' || classTypes.has(m.type) ? 'copy' : 'deepClone'}()`));
-      else if (m.child === 'list') args.push(orUndefined(`cloneList(${f})`));
+      if (m.child === 'node') {
+        if (m.type.includes('|')) args.push(orUndefined(`${f}.deepClone() as ${m.type}`));
+        else args.push(orUndefined(`${f}.${m.type === 'Token' || classTypes.has(m.type) ? 'copy' : 'deepClone'}()`));
+      } else if (m.child === 'list') args.push(orUndefined(`cloneList(${f})`));
       else if (m.child === 'modifiers') args.push(`${f} === undefined ? undefined : cloneModifiers(${f})`);
       else if (m.child === 'raw') args.push(orUndefined(`cloneNodes(${f})`));
       else args.push(f);

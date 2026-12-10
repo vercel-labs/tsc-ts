@@ -25,6 +25,8 @@ const root = resolve(import.meta.dirname, '..');
 const repo = resolve(root, '../..');
 const upstream = join(repo, 'upstream/TypeScript');
 const apiPackage = join(upstream, 'packages/typescript/src');
+// TypeScript 7.1.1 ships the API enums built, in packages/typescript/enums (they were TypeScript sources
+// under src/enums before).
 const enumsDir = join(upstream, 'packages/typescript/enums');
 const scripts = join(upstream, 'tools/scripts/tsc');
 const libraryDir = join(root, 'src/library');
@@ -66,7 +68,8 @@ const enumFiles = [
 function generateEnums() {
   const parts = [notice('TypeScript packages/typescript/enums and src/compiler/checker-types.ts')];
   for (const name of enumFiles) {
-    const text = readUpstream(join(enumsDir, name + '.d.ts')).replace(/^export declare enum /m, 'export enum ');
+    // The declarations are what the package ships; tsc-ts generates the runtime enums itself.
+    const text = readUpstream(join(enumsDir, name + '.d.ts')).replace(/export declare enum /g, 'export enum ');
     parts.push(text.replace(/^\/\/ Code generated[^\n]*\n+/, '').trimEnd() + '\n');
   }
   // TypeScript 7's API package has no TypeFormatFlags; typeToString takes tsgo's, which tsc-ts has.
@@ -81,9 +84,11 @@ function generateCompilerOptions() {
   const text = readUpstream(join(apiPackage, 'api/compilerOptions.generated.ts'));
   const pathImport = /^import type \{[^}]*\} from "\.\.\/ast\/index\.ts";\n/m;
   if (!pathImport.test(text)) throw new Error('compilerOptions.generated.ts no longer imports its path types');
+  // TypeScript 7.1.1 imports the enums from packages/typescript/enums, as `../../enums/x.js`.
+  const enumModule = '(?:#enums\\/\\w+|(?:\\.\\.\\/)+enums\\/\\w+\\.js)';
   const body = text
     .replace(
-      /^import type \{ (\w+) \} from "(?:#enums\/|\.\.\/\.\.\/enums\/)\w+\.js";\n/gm,
+      new RegExp(`^import type \\{ (\\w+) \\} from "${enumModule}";\\n`, 'gm'),
       (_, name) => `import type { ${name} } from './enums.generated.js';\n`,
     )
     // TypeScript 7's API brands paths as rooted; tsc-ts's API takes them as strings.
@@ -92,7 +97,8 @@ function generateCompilerOptions() {
       'type RootedPath = string;\ntype RootedFilePath = string;\ntype RootedDirectoryPath = string;\n',
     )
     // The enums are exported from enums.generated.ts.
-    .replace(/^export \{ \w+ \} from "(?:#enums\/|\.\.\/\.\.\/enums\/)\w+\.js";\n/gm, '');
+    .replace(new RegExp(`^export \\{ \\w+ \\} from "${enumModule}";\\n`, 'gm'), '');
+  if (/#enums|\.\.\/\.\.\/enums/.test(body)) throw new Error('compilerOptions.generated.ts references an enum module');
   return notice('TypeScript packages/typescript/src/api/compilerOptions.generated.ts') + '\n' + body;
 }
 
@@ -105,13 +111,6 @@ const unstoredBaseFields = new Map([
 const redeclared = new Set(
   [...unstoredBaseFields].flatMap(([field, kinds]) => kinds.map((kind) => `${kind}.${field.split('.')[1]}`)),
 );
-// Members of a kind that shares its node with others, where the kind always or never has them: a case
-// clause always has an expression and a default clause never does.
-const variantMembers = new Map([
-  ['CaseClause.Expression', 'required'],
-  ['DefaultClause.Expression', 'absent'],
-]);
-
 // Member types ast.json gives narrower than the values tsgo's and tsc-ts's parsers store: `declare
 // global` is a module declaration with the `global` keyword.
 const memberTypes = new Map([
@@ -200,10 +199,7 @@ async function generateAst() {
       m.type.formatTypeScript();
     return `\n  readonly ${api.uncapitalize(m.name)}${optional ? `?: ${type} | undefined` : `: ${type}`};`;
   };
-  const member = (m, node, kind) => {
-    const variant = kind === undefined ? undefined : variantMembers.get(`${kind}.${m.name}`);
-    if (variant === 'absent') return `\n  readonly ${api.uncapitalize(m.name)}?: undefined;`;
-    if (variant === 'required') return declare(m, false, node);
+  const member = (m, node) => {
     return declare(m, m.optional || nullable.has(`${node.name}.${m.name}`), node);
   };
   const baseMember = (m, base) => declare(m, m.optional || unstoredBaseFields.has(`${base.key}.${m.name}`));
@@ -256,7 +252,7 @@ async function generateAst() {
   for (const { node, kind } of variants) {
     const members = tsMembers(node)
       .filter((m) => !isInheritedFromTsBase(m) || m.hasTypeScriptOverride())
-      .map((m) => member(m, node, kind))
+      .map((m) => member(m, node))
       .join('');
     parts.push(
       `export interface ${kind} extends ${deriveNodeTsExtends(node)} {\n  readonly kind: SyntaxKind.${kind};${members}\n}`,

@@ -5,6 +5,7 @@ import {
   ClassDeclaration,
   ClassExpression,
   ConstructorDeclaration,
+  ExportAssignment,
   ExportDeclaration,
   ExportSpecifier,
   ExpressionWithTypeArguments,
@@ -29,6 +30,7 @@ import {
   NamedImports,
   NewExpression,
   type Node,
+  NodeFlags,
   ParameterDeclaration,
   ParenthesizedExpression,
   PartiallyEmittedExpression,
@@ -123,6 +125,11 @@ export class TypeEraser extends Transformer {
       case SyntaxKind.IndexedAccessType:
       case SyntaxKind.MappedType:
       case SyntaxKind.LiteralType:
+      case SyntaxKind.ImportType:
+      case SyntaxKind.JSDocNullableType:
+      case SyntaxKind.JSDocNonNullableType:
+      case SyntaxKind.JSDocOptionalType:
+      case SyntaxKind.JSDocVariadicType:
       case SyntaxKind.IndexSignature:
       case SyntaxKind.JSImportDeclaration:
       case SyntaxKind.NamespaceExportDeclaration:
@@ -153,9 +160,9 @@ export class TypeEraser extends Transformer {
       case SyntaxKind.PropertyDeclaration:
         if (node instanceof PropertyDeclaration) {
           const ambientOrAbstract = hasSyntacticModifier(node, ModifierFlags.Ambient | ModifierFlags.Abstract);
-          if (ambientOrAbstract && !(this.options.experimentalDecorators === true && hasDecorators(node)))
-            return undefined;
-          return factory.updatePropertyDeclaration(
+          const decoratedLegacy = this.options.experimentalDecorators === true && hasDecorators(node);
+          if (ambientOrAbstract && !decoratedLegacy) return undefined;
+          const updated = factory.updatePropertyDeclaration(
             node,
             this.visitModifiers(node.modifiers),
             this.required(node.name),
@@ -163,6 +170,17 @@ export class TypeEraser extends Transformer {
             undefined,
             this.visitNode(node.initializer),
           );
+          if (
+            ambientOrAbstract &&
+            decoratedLegacy &&
+            updated !== node &&
+            !hasSyntacticModifier(node, ModifierFlags.Ambient)
+          ) {
+            // `abstract` is elided by VisitModifiers; mark the rebuilt node ambient so the decorator transform
+            // erases the field and treats its computed name like a `declare` property's.
+            updated.flags |= NodeFlags.Ambient;
+          }
+          return updated;
         }
         break;
       case SyntaxKind.Constructor:
@@ -450,6 +468,16 @@ export class TypeEraser extends Transformer {
         break;
       case SyntaxKind.ExportSpecifier:
         return node instanceof ExportSpecifier && node.isTypeOnly ? undefined : node;
+      case SyntaxKind.ExportAssignment:
+        if (node instanceof ExportAssignment)
+          return factory.updateExportAssignment(
+            node,
+            this.visitModifiers(node.modifiers),
+            node.isExportEquals,
+            undefined,
+            this.required(node.expression),
+          );
+        break;
       case SyntaxKind.EnumDeclaration:
         if (hasSyntacticModifier(node, ModifierFlags.Const)) return node;
         return this.visitEachChild(node);
