@@ -1742,6 +1742,8 @@ function checkGrammarClassDeclaration(g: GrammarChecker, node: Node): void {
   }
   if (getName(node) === undefined && !hasSyntacticModifier(node, ModifierFlags.Default))
     grammarErrorOnFirstToken(g, node, Diagnostics.A_class_declaration_without_the_default_modifier_must_have_a_name);
+  if (!containerAllowsBlockScopedVariable(node.parent!))
+    grammarErrorOnNode(g, node, Diagnostics.X_0_declarations_can_only_be_declared_inside_a_block, 'class');
   checkGrammarClassLikeDeclaration(g, node);
 }
 
