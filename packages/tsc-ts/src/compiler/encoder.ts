@@ -500,7 +500,7 @@ class StringTable {
 }
 
 function hasModifiers(modifiers: ModifierList | undefined): boolean {
-  return modifiers !== undefined && modifiers.nodes.length > 0;
+  return modifiers !== undefined && modifiers.length > 0;
 }
 
 /** Which of a node's child properties are present, one bit per property in visit order. */
@@ -1586,14 +1586,14 @@ class Encoder extends NodeVisitor {
     this.linkSibling(index);
     const positions = this.positions;
     if (positions === undefined)
-      this.nodes.push(nodeListKind, list.pos, list.end, this.parentIndex, list.nodes.length, trailingComma(list));
+      this.nodes.push(nodeListKind, list.pos, list.end, this.parentIndex, list.length, trailingComma(list));
     else
       this.nodes.push(
         nodeListKind,
         positions.of(list.pos),
         positions.of(list.end),
         this.parentIndex,
-        list.nodes.length,
+        list.length,
         trailingComma(list),
       );
     const saveParent = this.parentIndex;
@@ -1607,7 +1607,7 @@ class Encoder extends NodeVisitor {
   }
 
   visitModifiers(list: ModifierList): boolean {
-    if (list.nodes.length > 0) this.visitList(list);
+    if (list.length > 0) this.visitList(list);
     return false;
   }
 
@@ -1935,7 +1935,7 @@ export class NodeIndexTable extends NodeVisitor {
   }
 
   visitModifiers(list: ModifierList): boolean {
-    if (list.nodes.length > 0) this.visitList(list);
+    if (list.length > 0) this.visitList(list);
     return false;
   }
 

@@ -212,7 +212,7 @@ export class DecoratorMetadata extends Transformer {
   private injectClassTypeMetadata(list: ModifierList | undefined, node: Node): ModifierList | undefined {
     const metadata = this.getTypeMetadata(node, node);
     if (metadata.length === 0) return list;
-    if (list === undefined || list.nodes.length === 0) return this.metadataOnly(list, metadata);
+    if (list === undefined || list.length === 0) return this.metadataOnly(list, metadata);
     const original = list.nodes;
     const modifiers: Node[] = [];
     if (isExportOrDefault(original[0]!)) {
@@ -232,7 +232,7 @@ export class DecoratorMetadata extends Transformer {
     if (!classElementOrClassElementParameterIsDecorated(this.legacyDecorators, node, container)) return list;
     const metadata = this.getTypeMetadata(node, container);
     if (metadata.length === 0) return list;
-    if (list === undefined || list.nodes.length === 0) return this.metadataOnly(list, metadata);
+    if (list === undefined || list.length === 0) return this.metadataOnly(list, metadata);
     const original = list.nodes;
     const modifiers: Node[] = [];
     for (let i = 0; i < original.length; i++) if (original[i] instanceof Decorator) modifiers.push(original[i]!);

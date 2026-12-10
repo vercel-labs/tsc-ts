@@ -48,7 +48,14 @@ export function isDeprecatedDeclaration(declaration: Node): boolean {
 function getJSDocDeprecatedTag(node: Node): Node | undefined {
   for (const jsDoc of getJSDoc(getSourceFileOfNode(node), node)) {
     if (!(jsDoc instanceof JSDoc) || jsDoc.tags === undefined) continue;
-    for (const tag of jsDoc.tags.nodes) if (tag instanceof JSDocDeprecatedTag) return tag;
+    for (
+      let childIndex = 0, childList = jsDoc.tags, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const tag = childList.slots[childList.start + childIndex]!;
+      if (tag instanceof JSDocDeprecatedTag) return tag;
+    }
   }
   return undefined;
 }
@@ -364,7 +371,12 @@ export function checkObjectLiteralDeprecations(c: Checker, file: SourceFile): vo
 export function checkContextualDeprecations(c: Checker, node: Node): void {
   const contextualType = getApparentTypeOfContextualType(c, node);
   if (contextualType === undefined) return;
-  for (const property of getProperties(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const property = childList.slots[childList.start + childIndex]!;
     const name = getName(property);
     if (name === undefined || name.kind === SyntaxKind.ComputedPropertyName) continue;
     const text =

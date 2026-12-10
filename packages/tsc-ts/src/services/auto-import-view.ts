@@ -457,7 +457,12 @@ export class AutoImportView {
         // The named exports and properties of an `export =` target.
         if (e.exportName !== InternalSymbolName.ExportEquals) return ImportKind.Named;
         // `import foo` parses as an import equals declaration.
-        for (const statement of file.statements.nodes) {
+        for (
+          let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const statement = childList.slots[childList.start + childIndex]!;
           if (statement instanceof ImportEqualsDeclaration && !nodeIsMissing(statement.moduleReference))
             return ImportKind.CommonJS;
         }

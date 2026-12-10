@@ -46,7 +46,12 @@ export function libGlobalNameSet(): Set<string> {
  * nested in an ambient external module declaration (`declare module "x" { global { ... } }`).
  */
 function forEachGlobalBlock(statements: NodeList, visit: (statements: NodeList) => void): void {
-  for (const statement of statements.nodes) {
+  for (
+    let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (!(statement instanceof ModuleDeclaration)) continue;
     const body = statement.body;
     if (isGlobalScopeAugmentation(statement)) {
@@ -88,9 +93,19 @@ export function hasGlobalNames(file: SourceFile): boolean {
 
 /** Adds the names `statements` declare at global scope to `names`. */
 export function addDeclaredNames(statements: NodeList, names: Set<string>): void {
-  for (const statement of statements.nodes) {
+  for (
+    let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (statement instanceof VariableStatement) {
-      for (const declaration of statement.declarationList.declarations.nodes) {
+      for (
+        let childIndex = 0, childList = statement.declarationList.declarations;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const declaration = childList.slots[childList.start + childIndex]!;
         const name = (declaration as VariableDeclaration).name;
         if (name instanceof Identifier) names.add(name.text);
       }
@@ -103,9 +118,19 @@ export function addDeclaredNames(statements: NodeList, names: Set<string>): void
 
 /** Whether `statements` declare a name of `names`; a binding pattern may declare any of them. */
 export function declaresNameIn(statements: NodeList, names: ReadonlySet<string>): boolean {
-  for (const statement of statements.nodes) {
+  for (
+    let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (statement instanceof VariableStatement) {
-      for (const declaration of statement.declarationList.declarations.nodes) {
+      for (
+        let childIndex = 0, childList = statement.declarationList.declarations;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const declaration = childList.slots[childList.start + childIndex]!;
         const name = (declaration as VariableDeclaration).name;
         if (!(name instanceof Identifier) || names.has(name.text)) return true;
       }

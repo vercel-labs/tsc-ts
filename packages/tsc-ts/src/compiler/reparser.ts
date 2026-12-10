@@ -184,7 +184,14 @@ export class Reparser {
   cloneModifiers(modifiers: ModifierList | undefined): ModifierList | undefined {
     if (modifiers === undefined) return undefined;
     const nodes: Node[] = [];
-    for (const m of modifiers.nodes) nodes.push(m.deepClone());
+    for (
+      let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const m = childList.slots[childList.start + childIndex]!;
+      nodes.push(m.deepClone());
+    }
     return new ModifierList(modifiers.pos, modifiers.end, nodes, modifiers.modifierFlags);
   }
 
@@ -207,7 +214,12 @@ export class Reparser {
       index++;
       const j = asJSDoc(doc);
       if (j === undefined || j.tags === undefined) continue;
-      for (const tag of j.tags.nodes) {
+      for (
+        let childIndex = 0, childList = j.tags, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const tag = childList.slots[childList.start + childIndex]!;
         this.reparseUnhosted(tag, parent, j);
         if (isLast) this.reparseHosted(tag, parent, j);
       }
@@ -511,7 +523,14 @@ export class Reparser {
     const comment = getComment(tag);
     if (comment === undefined) return false;
     const nodes: Node[] = [];
-    for (const c of comment.nodes) nodes.push(this.deepCloneReparse(c));
+    for (
+      let childIndex = 0, childList = comment, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const c = childList.slots[childList.start + childIndex]!;
+      nodes.push(this.deepCloneReparse(c));
+    }
     const propJSDoc = new JSDoc(new NodeList(comment.pos, comment.end, nodes), undefined);
     this.finishReparsedNode(propJSDoc, tag);
     propJSDoc.parent = node;
@@ -530,7 +549,8 @@ export class Reparser {
     let firstTemplate = true;
     const tags = j.tags;
     if (tags === undefined) return undefined;
-    for (const tag of tags.nodes) {
+    for (let childIndex = 0, childList = tags, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const tag = childList.slots[childList.start + childIndex]!;
       // With a @typedef or @callback, @template declares the defined type's type parameters.
       if (!typedefOrCallback && (tag.kind === SyntaxKind.JSDocTypedefTag || tag.kind === SyntaxKind.JSDocCallbackTag))
         return undefined;
@@ -542,7 +562,12 @@ export class Reparser {
       endPos = (tag as JSDocTemplateTag).end;
       const constraint = (tag as JSDocTemplateTag).constraint;
       let firstTypeParameter = true;
-      for (const tp of (tag as JSDocTemplateTag).typeParameters.nodes) {
+      for (
+        let childIndex = 0, childList = (tag as JSDocTemplateTag).typeParameters;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const tp = childList.slots[childList.start + childIndex]!;
         let reparse: Node;
         if (constraint !== undefined && firstTypeParameter && tp instanceof TypeParameterDeclaration) {
           const modifiers = this.cloneModifiers((tp as TypeParameterDeclaration).modifiers);
@@ -671,8 +696,13 @@ export class Reparser {
     const typeExpression = getTypeExpression(tag);
     switch (parent.kind) {
       case SyntaxKind.VariableStatement:
-        if (parent instanceof VariableStatement)
-          for (const declaration of (parent as VariableStatement).declarationList.declarations.nodes)
+        if (parent instanceof VariableStatement) {
+          for (
+            let childIndex = 0, childList = (parent as VariableStatement).declarationList.declarations;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const declaration = childList.slots[childList.start + childIndex];
             if (
               declaration instanceof VariableDeclaration &&
               (declaration as VariableDeclaration).type === undefined &&
@@ -682,6 +712,8 @@ export class Reparser {
               this.finishMutatedNode(declaration);
               return true;
             }
+          }
+        }
         break;
       case SyntaxKind.VariableDeclaration:
       case SyntaxKind.ExportAssignment:
@@ -728,11 +760,17 @@ export class Reparser {
       const parameters = getParameters(fun);
       let noTypedParams = true;
       if (parameters !== undefined)
-        for (const param of parameters.nodes)
+        for (
+          let childIndex = 0, childList = parameters, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const param = childList.slots[childList.start + childIndex];
           if (getType(param) !== undefined) {
             noTypedParams = false;
             break;
           }
+        }
       if (
         getTypeParameters(fun) === undefined &&
         getType(fun) === undefined &&
@@ -749,7 +787,12 @@ export class Reparser {
   reparseSatisfiesTag(tag: JSDocSatisfiesTag, parent: Node): boolean {
     const typeExpression = tag.typeExpression;
     if (parent instanceof VariableStatement) {
-      for (const declaration of (parent as VariableStatement).declarationList.declarations.nodes)
+      for (
+        let childIndex = 0, childList = (parent as VariableStatement).declarationList.declarations;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const declaration = childList.slots[childList.start + childIndex];
         if (declaration instanceof VariableDeclaration) {
           const initializer = (declaration as VariableDeclaration).initializer;
           if (initializer === undefined) continue;
@@ -761,6 +804,7 @@ export class Reparser {
           this.finishMutatedNode(declaration);
           break;
         }
+      }
     } else if (
       parent.kind === SyntaxKind.VariableDeclaration ||
       parent.kind === SyntaxKind.PropertyDeclaration ||
@@ -865,7 +909,12 @@ export class Reparser {
     const heritageClauses = getHeritageClauses(parent);
     // Parsed lists may share their nodes array (empty ones do), so a longer list is a new list.
     if (heritageClauses !== undefined) {
-      for (const clause of heritageClauses.nodes)
+      for (
+        let childIndex = 0, childList = heritageClauses, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const clause = childList.slots[childList.start + childIndex];
         if (clause instanceof HeritageClause && (clause as HeritageClause).token === SyntaxKind.ImplementsKeyword) {
           const types = (clause as HeritageClause).types;
           const nodes = types.nodes.slice();
@@ -874,6 +923,7 @@ export class Reparser {
           this.finishMutatedNode(clause);
           return true;
         }
+      }
     }
     const typesList = this.p.newNodeList(className.pos, className.end, [this.addDeepCloneReparse(className)]);
     const heritageClause = new HeritageClause(SyntaxKind.ImplementsKeyword, typesList);
@@ -892,11 +942,16 @@ export class Reparser {
   reparseAugmentsTag(tag: JSDocAugmentsTag, parent: Node): boolean {
     const heritageClauses = getHeritageClauses(parent);
     if (heritageClauses === undefined) return false;
-    for (const clause of heritageClauses.nodes) {
+    for (
+      let childIndex = 0, childList = heritageClauses, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const clause = childList.slots[childList.start + childIndex]!;
       if (!(clause instanceof HeritageClause) || (clause as HeritageClause).token !== SyntaxKind.ExtendsKeyword)
         continue;
-      if ((clause as HeritageClause).types.nodes.length !== 1) return false;
-      const target = (clause as HeritageClause).types.nodes[0]!;
+      if ((clause as HeritageClause).types.length !== 1) return false;
+      const target = (clause as HeritageClause).types.at(0)!;
       const source = tag.className;
       // The tag's type arguments apply to an `extends` clause without any: one naming the same
       // entity, or another expression such as a call (`extends mixin(Base)`), but not `null`.
@@ -909,7 +964,14 @@ export class Reparser {
           isSameEntityName((target as ExpressionWithTypeArguments).expression, source.typeName))
       ) {
         const newArguments: Node[] = [];
-        for (const arg of source.typeArguments.nodes) newArguments.push(this.addDeepCloneReparse(arg));
+        for (
+          let childIndex = 0, childList = source.typeArguments, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const arg = childList.slots[childList.start + childIndex]!;
+          newArguments.push(this.addDeepCloneReparse(arg));
+        }
         (target as ExpressionWithTypeArguments).typeArguments = this.p.newNodeList(
           source.typeArguments.pos,
           source.typeArguments.end,
@@ -995,7 +1057,12 @@ function findMatchingParameter(
   let tagIndex = -1;
   let paramCount = -1;
   if (jsDoc.tags !== undefined)
-    for (const tag of jsDoc.tags.nodes)
+    for (
+      let childIndex = 0, childList = jsDoc.tags, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const tag = childList.slots[childList.start + childIndex];
       if (tag.kind === SyntaxKind.JSDocParameterTag) {
         paramCount++;
         if (tag === parameterTag) {
@@ -1003,6 +1070,7 @@ function findMatchingParameter(
           break;
         }
       }
+    }
   const parameters = getParameters(fun);
   if (parameters === undefined) return undefined;
   const params = parameters.nodes;

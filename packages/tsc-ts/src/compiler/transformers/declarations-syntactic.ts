@@ -325,7 +325,7 @@ export class SyntacticDeclarationEmitResolver extends DeclarationEmitResolver {
         if (
           node instanceof VariableDeclaration &&
           node.name instanceof BindingPattern &&
-          node.name.elements.nodes.length === 0
+          node.name.elements.length === 0
         )
           return false;
         if (isExternalModuleAugmentation(node) || isImplicitlyExportedJSDocDeclaration(node)) return true;
@@ -901,7 +901,12 @@ export class SyntacticDeclarationEmitResolver extends DeclarationEmitResolver {
     const members = getMembers(container);
     if (members === undefined) return [];
     const writer = new PseudoTypeWriter(this, context, tracker, enclosingDeclaration, flags);
-    for (const member of members.nodes) {
+    for (
+      let childIndex = 0, childList = members, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       const name = getName(member);
       if (!(name instanceof ComputedPropertyName) || !isEntityNameExpression(name.expression, false)) continue;
       if (this.isLateBindableExpression(name.expression)) continue;
@@ -1453,7 +1458,12 @@ class PositionClearer extends NodeVisitor {
 }
 
 function stripBindingInitializers(pattern: BindingPattern): boolean {
-  for (const element of pattern.elements.nodes) {
+  for (
+    let childIndex = 0, childList = pattern.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     if (!(element instanceof BindingElement)) continue;
     element.initializer = undefined;
     if (element.name instanceof BindingPattern) stripBindingInitializers(element.name);
@@ -1463,7 +1473,14 @@ function stripBindingInitializers(pattern: BindingPattern): boolean {
 
 function appendUnionMember(result: Node[], node: Node): boolean {
   if (node instanceof UnionTypeNode) {
-    for (const member of node.types.nodes) appendUnionMember(result, member);
+    for (
+      let childIndex = 0, childList = node.types, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
+      appendUnionMember(result, member);
+    }
     return true;
   }
   if (node.kind === SyntaxKind.UndefinedKeyword)

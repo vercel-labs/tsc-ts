@@ -301,8 +301,8 @@ function getNextSibling(node: Node): Node | undefined {
   const parent = node.parent!;
   const list = getStatements(parent) ?? getMembers(parent);
   if (list === undefined) return undefined;
-  const index = list.nodes.indexOf(node);
-  return index >= 0 && index + 1 < list.nodes.length ? list.nodes[index + 1]! : undefined;
+  const index = list.indexOfNode(node);
+  return index >= 0 && index + 1 < list.length ? list.slots[list.start + index + 1]! : undefined;
 }
 
 function isSameMemberName(c: Checker, name: Node, other: Node): boolean {

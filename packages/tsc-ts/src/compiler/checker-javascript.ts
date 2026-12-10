@@ -162,7 +162,7 @@ function getAssignmentDeclarationInitializerType(c: Checker, node: Node): Type |
     }
     return t;
   }
-  if (node.kind === SyntaxKind.CallExpression) return getTypeFromPropertyDescriptor(c, getArguments(node)!.nodes[2]!);
+  if (node.kind === SyntaxKind.CallExpression) return getTypeFromPropertyDescriptor(c, getArguments(node)!.at(2)!);
   return undefined;
 }
 
@@ -453,7 +453,7 @@ export function getThisTypeOfAssignedFunction(c: Checker, func: Node): Type | un
 /** The type of an empty object literal with expando members, `const o = {}; o.x = 1`. */
 export function getTypeOfExpandoObjectLiteral(c: Checker, node: Node): Type | undefined {
   const symbol = getSymbol(node);
-  if (getProperties(node)!.nodes.length !== 0 || symbol === undefined) return undefined;
+  if (getProperties(node)!.length !== 0 || symbol === undefined) return undefined;
   const exports = symbol.exports;
   if (exports === undefined || exports.size === 0) return undefined;
   const result = createAnonymousType(c, symbol, exports, [], [], []);

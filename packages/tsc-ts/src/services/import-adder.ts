@@ -621,7 +621,14 @@ function isAnyImportSyntax(node: Node): boolean {
 function insertImports(tracker: ChangeTracker, file: SourceFile, imports: Node[], blankLineBetween: boolean): void {
   const isImport = imports[0]!.kind === SyntaxKind.VariableStatement ? isRequireVariableStatement : isAnyImportSyntax;
   const existing: Node[] = [];
-  for (const statement of file.statements.nodes) if (isImport(statement)) existing.push(statement);
+  for (
+    let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
+    if (isImport(statement)) existing.push(statement);
+  }
   const { comparer, isSorted } = detectModuleSpecifierOrder(existing);
   const compare = (a: Node, b: Node): number => compareImportsOrRequireStatements(a, b, comparer);
   const sortedNewImports = [...imports].sort(compare);
@@ -630,8 +637,7 @@ function insertImports(tracker: ChangeTracker, file: SourceFile, imports: Node[]
       const index = binarySearchInsertionIndex(existing, newImport, compare);
       if (index === 0) {
         // Before the first import, after a header comment when that import starts the file.
-        const leading =
-          existing[0] === file.statements.nodes[0] ? LeadingTriviaOption.Exclude : LeadingTriviaOption.None;
+        const leading = existing[0] === file.statements.at(0) ? LeadingTriviaOption.Exclude : LeadingTriviaOption.None;
         tracker.insertNodeBefore(existing[0]!, newImport, false, leading);
       } else {
         tracker.insertNodeAfter(existing[index - 1]!, newImport);

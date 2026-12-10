@@ -822,8 +822,8 @@ export class ESDecorators extends Transformer {
     // 2. The heritage clause is evaluated outside the private name scope of the class.
     const extendsClause = getHeritageClause(getClassHeritageClauses(cls), SyntaxKind.ExtendsKeyword);
     let extendsElement: ExpressionWithTypeArguments | undefined = undefined;
-    if (extendsClause !== undefined && extendsClause.types.nodes.length > 0) {
-      const first = extendsClause.types.nodes[0];
+    if (extendsClause !== undefined && extendsClause.types.length > 0) {
+      const first = extendsClause.types.at(0);
       if (first instanceof ExpressionWithTypeArguments) extendsElement = first as ExpressionWithTypeArguments;
     }
     const extendsExpression = extendsElement !== undefined ? this.visitNode(extendsElement.expression) : undefined;
@@ -1451,7 +1451,7 @@ export class ESDecorators extends Transformer {
     }
     // Comments of methods and properties without modifiers would print twice on the name.
     if (
-      (modifiers === undefined || modifiers.nodes.length === 0) &&
+      (modifiers === undefined || modifiers.length === 0) &&
       (member.kind === SyntaxKind.MethodDeclaration || member.kind === SyntaxKind.PropertyDeclaration)
     )
       context.setEmitFlags(result.name!, EmitFlags.NoLeadingComments);

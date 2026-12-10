@@ -609,8 +609,8 @@ export class AsyncFunctions extends Transformer {
     if (isSimpleParameterList(list.nodes)) return this.visitParameters(list)!;
     const factory = this.factory;
     const parameters: Node[] = [];
-    for (let i = 0; i < list.nodes.length; i++) {
-      const parameter = list.nodes[i] as ParameterDeclaration;
+    for (let i = 0; i < list.length; i++) {
+      const parameter = list.at(i) as ParameterDeclaration;
       if (parameter.initializer !== undefined || parameter.dotDotDotToken !== undefined) {
         if (node.kind === SyntaxKind.ArrowFunction)
           parameters.push(
@@ -662,9 +662,9 @@ export class AsyncFunctions extends Transformer {
       if (isArrow) {
         // Forward the placeholders of `transformAsyncFunctionParameterList`.
         const bindings: Node[] = [];
-        for (let i = 0; i < parameters.length && i < outerParameters.nodes.length; i++) {
+        for (let i = 0; i < parameters.length && i < outerParameters.length; i++) {
           const original = parameters[i] as ParameterDeclaration;
-          const outer = outerParameters.nodes[i] as ParameterDeclaration;
+          const outer = outerParameters.at(i) as ParameterDeclaration;
           if (original.initializer !== undefined || original.dotDotDotToken !== undefined) {
             bindings.push(factory.created(new SpreadElement(outer.name)));
             break;
@@ -721,7 +721,7 @@ export class AsyncFunctions extends Transformer {
       result = createAwaiterHelper(factory, hasLexicalThis, argumentsExpression, innerParameters, asyncBody);
       if (captureLexicalArguments && this.argumentsUsed) {
         const block = context.convertToFunctionBlock(result, true);
-        if (!(result instanceof Block)) context.setOriginal(block.statements.nodes[0]!, result);
+        if (!(result instanceof Block)) context.setOriginal(block.statements.at(0)!, result);
         result = factory.updateBlock(
           block,
           context.mergeEnvironmentList(block.statements, [this.createCaptureArgumentsStatement()]),

@@ -57,14 +57,14 @@ import { typeToString } from './type-printer.js';
 import { TypeFacts, getNonNullableType, hasTypeFacts } from './checker-flow.js';
 
 export function checkBlock(c: Checker, node: Node): void {
-  const statements = getStatements(node)!.nodes;
+  const statements = getStatements(node)!;
   if (!isFunctionOrModuleBlock(node)) {
-    for (const s of statements) checkSourceElement(c, s);
+    for (let i = 0; i < statements.length; i++) checkSourceElement(c, statements.slots[statements.start + i]);
     return;
   }
   // A body too large for control flow analysis stops narrowing in the rest of that body only
   // (flowAnalysisDisabled, checker-narrowing.ts); what follows the body starts over.
-  for (const s of statements) checkSourceElement(c, s);
+  for (let i = 0; i < statements.length; i++) checkSourceElement(c, statements.slots[statements.start + i]);
   endFlowAnalysisStop(c, node);
 }
 
@@ -113,13 +113,14 @@ export function checkForInStatement(c: Checker, node: Node): void {
     ? getNonNullableType(c, expressionType)
     : expressionType;
   if (s.initializer.kind === SyntaxKind.VariableDeclarationList) {
-    const declarations = (s.initializer as VariableDeclarationList).declarations.nodes;
-    if (declarations.length !== 0 && isBindingPattern(getName(declarations[0]!)))
+    const declarations = (s.initializer as VariableDeclarationList).declarations;
+    if (declarations.length !== 0 && isBindingPattern(getName(declarations.slots[declarations.start + 0]!)))
       c.error(
-        getName(declarations[0]!)!,
+        getName(declarations.slots[declarations.start + 0]!)!,
         Diagnostics.The_left_hand_side_of_a_for_in_statement_cannot_be_a_destructuring_pattern,
       );
-    for (const d of declarations) checkVariableLikeDeclaration(c, d);
+    for (let i = 0; i < declarations.length; i++)
+      checkVariableLikeDeclaration(c, declarations.slots[declarations.start + i]);
   } else {
     // The variable must be a reference that the keys of the object, as strings, are assignable to.
     const varExpr = s.initializer;
@@ -168,7 +169,14 @@ export function checkForOfStatement(c: Checker, node: Node): void {
   // A declaration checks the right side through its type; an expression is checked as a
   // destructuring assignment or a reference the iterated type must be assignable to.
   if (s.initializer.kind === SyntaxKind.VariableDeclarationList) {
-    for (const d of (s.initializer as VariableDeclarationList).declarations.nodes) checkVariableLikeDeclaration(c, d);
+    for (
+      let childIndex = 0, childList = (s.initializer as VariableDeclarationList).declarations;
+      childIndex < childList.length;
+      childIndex++
+    ) {
+      const d = childList.slots[childList.start + childIndex]!;
+      checkVariableLikeDeclaration(c, d);
+    }
   } else {
     const varExpr = s.initializer;
     const iteratedType = checkRightHandSideOfForOf(c, s);
@@ -255,7 +263,12 @@ function getContainingFunction(node: Node): Node | undefined {
 export function checkSwitchStatement(c: Checker, node: Node): void {
   const s = node as SwitchStatement;
   const expressionType = checkExpression(c, s.expression);
-  for (const clause of s.caseBlock.clauses.nodes) {
+  for (
+    let childIndex = 0, childList = s.caseBlock.clauses, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const clause = childList.slots[childList.start + childIndex]!;
     const expression = getExpression(clause);
     if (expression !== undefined) {
       const caseType = checkExpression(c, expression);
@@ -263,7 +276,14 @@ export function checkSwitchStatement(c: Checker, node: Node): void {
       if (!isTypeEqualityComparableTo(c, expressionType, caseType))
         checkTypeComparableTo(c, caseType, expressionType, expression, undefined);
     }
-    for (const statement of getStatements(clause)!.nodes) checkSourceElement(c, statement);
+    for (
+      let childIndex = 0, childList = getStatements(clause)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const statement = childList.slots[childList.start + childIndex]!;
+      checkSourceElement(c, statement);
+    }
     const fallthroughFlowNode = getFallthroughFlowNode(clause);
     if (
       c.compilerOptions.noFallthroughCasesInSwitch === true &&

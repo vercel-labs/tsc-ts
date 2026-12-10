@@ -1182,7 +1182,12 @@ function fileAffectsGlobalScope(file: SourceFile): boolean {
     if (parent !== undefined && isGlobalScopeAugmentation(parent)) return true;
   }
   if (isExternalOrCommonJSModule(file) || isJsonSourceFile(file)) return false;
-  for (const statement of file.statements.nodes) {
+  for (
+    let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (!isModuleWithStringLiteralName(statement)) return true;
   }
   return false;

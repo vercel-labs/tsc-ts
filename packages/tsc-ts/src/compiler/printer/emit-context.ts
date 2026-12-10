@@ -688,13 +688,19 @@ export class EmitContext extends NodeFactory {
         return this.isCustomPrologue(node) && node instanceof FunctionDeclaration;
       case SpanKind.HoistedVariable:
         if (!this.isCustomPrologue(node) || !(node instanceof VariableStatement)) return false;
-        for (const declaration of node.declarationList.declarations.nodes)
+        for (
+          let childIndex = 0, childList = node.declarationList.declarations;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const declaration = childList.slots[childList.start + childIndex]!;
           if (
             !(declaration instanceof VariableDeclaration) ||
             !(declaration.name instanceof Identifier) ||
             declaration.initializer !== undefined
           )
             return false;
+        }
         return true;
     }
     return this.isCustomPrologue(node);

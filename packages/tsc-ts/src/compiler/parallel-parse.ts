@@ -630,7 +630,9 @@ export class ParseSession {
     // Each thread's listeners hold this session. Without its references to the threads, the session
     // and the loader its `onIdle` holds are freed when the threads exit, instead of staying as a
     // cycle until a full cycle collection on the main thread finds it.
-    this.workers.length = 0;
+    // A typed reset: `length = 0` is a dynamic key store in scriptc 0.5.1, which makes the fields of
+    // every class whose instances reach it dynamic. Popping drops the references in typed code.
+    while (this.workers.pop() !== undefined) {}
     shareNodeIds(undefined);
     shareSymbolIds(undefined);
     mark(`parse done, ${parallelParse.files.size} files, ${this.chunks} chunks`);

@@ -182,11 +182,17 @@ function checkWeakMapSetCollision(c: Checker, node: Node): void {
 function checkReflectCollision(c: Checker, node: Node): void {
   let hasCollision = false;
   if (node.kind === SyntaxKind.ClassExpression) {
-    for (const member of getMembers(node)!.nodes)
+    for (
+      let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       if ((c.nodeLinks(member).flags & NodeCheckFlags.ContainsSuperPropertyInStaticInitializer) !== 0) {
         hasCollision = true;
         break;
       }
+    }
   } else if (node.kind === SyntaxKind.FunctionExpression)
     hasCollision = (c.nodeLinks(node).flags & NodeCheckFlags.ContainsSuperPropertyInStaticInitializer) !== 0;
   else {
