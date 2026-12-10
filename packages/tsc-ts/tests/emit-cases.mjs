@@ -121,7 +121,9 @@ export async function compareUnitAlone(command, unitsRoot, unitPaths, flags, tim
     run([tsgo, ...args, '--outDir', expected, ...unitPaths], timeout),
     run([...command, ...args, '--outDir', actual, ...unitPaths], timeout),
   ]);
-  if (theirs.code === null || mine.code === null) return 'timeout';
+  // Only the deadline makes a timeout: a child killed by a signal of its own is a crash.
+  if (theirs.timedOut || mine.timedOut) return 'timeout';
+  if (theirs.signal !== null || mine.signal !== null) return 'crash';
   if (theirs.code !== 0 && mine.code !== 0 && theirs.stderr.includes('panic:')) return 'crash';
   const expectedFiles = listOutputs(expected);
   const actualFiles = listOutputs(actual);
