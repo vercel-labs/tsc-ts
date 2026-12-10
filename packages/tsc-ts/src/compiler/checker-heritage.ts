@@ -1241,7 +1241,13 @@ function checkTypeForDuplicateIndexSignatures(c: Checker, node: Node): void {
     const typeNode = getType(parameters[0]!);
     if (typeNode === undefined) continue;
     const keyType = getTypeFromTypeNode(c, typeNode);
-    const distributed = (keyType.flags & TypeFlags.Union) !== 0 ? typesOf(keyType) : [keyType];
+    // `never` distributes to no types, so index signatures over it never duplicate each other.
+    const distributed =
+      (keyType.flags & TypeFlags.Never) !== 0
+        ? []
+        : (keyType.flags & TypeFlags.Union) !== 0
+          ? typesOf(keyType)
+          : [keyType];
     for (const k of distributed) {
       let index = keyTypes.indexOf(k);
       if (index < 0) {
