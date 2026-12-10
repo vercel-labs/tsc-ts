@@ -44,46 +44,50 @@ for (const [module, disable] of [
   ['esnext', true],
   ['esnext', false],
 ]) {
-  test(`non-literal import()/require() with rewriteRelativeImportExtensions and disable=${disable} (${module})`, { skip }, () => {
-    const project = (compiler) => {
-      const dir = tempDir('tsc-ts-import-rewrite-');
-      for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
-      writeFileSync(
-        join(dir, 'tsconfig.json'),
-        JSON.stringify({
-          compilerOptions: {
-            rewriteRelativeImportExtensions: true,
-            disableDynamicImportExtensionRewriting: disable,
-            module,
-            target: 'es2020',
-            outDir: 'out',
-            allowJs: true,
-            checkJs: false,
-          },
-          files: ['a.ts', 'b.js', 'x.ts'],
-        }),
-      );
-      const dirname = join(dir, 'out');
-      const result = run(compiler, dir);
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.ok(existsSync(dirname));
-      return {
-        a: readFileSync(join(dirname, 'a.js'), 'utf8'),
-        b: readFileSync(join(dirname, 'b.js'), 'utf8'),
-        x: readFileSync(join(dirname, 'x.js'), 'utf8'),
+  test(
+    `non-literal import()/require() with rewriteRelativeImportExtensions and disable=${disable} (${module})`,
+    { skip },
+    () => {
+      const project = (compiler) => {
+        const dir = tempDir('tsc-ts-import-rewrite-');
+        for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+        writeFileSync(
+          join(dir, 'tsconfig.json'),
+          JSON.stringify({
+            compilerOptions: {
+              rewriteRelativeImportExtensions: true,
+              disableDynamicImportExtensionRewriting: disable,
+              module,
+              target: 'es2020',
+              outDir: 'out',
+              allowJs: true,
+              checkJs: false,
+            },
+            files: ['a.ts', 'b.js', 'x.ts'],
+          }),
+        );
+        const dirname = join(dir, 'out');
+        const result = run(compiler, dir);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.ok(existsSync(dirname));
+        return {
+          a: readFileSync(join(dirname, 'a.js'), 'utf8'),
+          b: readFileSync(join(dirname, 'b.js'), 'utf8'),
+          x: readFileSync(join(dirname, 'x.js'), 'utf8'),
+        };
       };
-    };
-    const ours = project(tscTs);
-    const theirs = project([tsgo]);
-    assert.deepEqual(ours, theirs);
-    if (disable) {
-      assert.doesNotMatch(ours.a, /__rewriteRelativeImportExtension/);
-      assert.doesNotMatch(ours.b, /__rewriteRelativeImportExtension/);
-      assert.match(ours.a, /\.\/x\.js/);
-      if (module === 'esnext') assert.match(ours.a, /import\(name\)/);
-    } else {
-      assert.match(ours.a, /__rewriteRelativeImportExtension\(name\)/);
-      if (module === 'commonjs') assert.match(ours.b, /__rewriteRelativeImportExtension\(name\)/);
-    }
-  });
+      const ours = project(tscTs);
+      const theirs = project([tsgo]);
+      assert.deepEqual(ours, theirs);
+      if (disable) {
+        assert.doesNotMatch(ours.a, /__rewriteRelativeImportExtension/);
+        assert.doesNotMatch(ours.b, /__rewriteRelativeImportExtension/);
+        assert.match(ours.a, /\.\/x\.js/);
+        if (module === 'esnext') assert.match(ours.a, /import\(name\)/);
+      } else {
+        assert.match(ours.a, /__rewriteRelativeImportExtension\(name\)/);
+        if (module === 'commonjs') assert.match(ours.b, /__rewriteRelativeImportExtension\(name\)/);
+      }
+    },
+  );
 }

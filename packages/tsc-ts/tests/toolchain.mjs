@@ -34,9 +34,7 @@ export const apiProtocolSkip =
  */
 const bundled = scriptcDist === undefined ? undefined : join(scriptcDist, 'lib/typescript/package.json');
 const bundledTypescript =
-  bundled !== undefined && existsSync(bundled)
-    ? JSON.parse(readFileSync(bundled, 'utf8'))
-    : undefined;
+  bundled !== undefined && existsSync(bundled) ? JSON.parse(readFileSync(bundled, 'utf8')) : undefined;
 export const scriptcProtocolSkip =
   bundledTypescript !== undefined && bundledTypescript.gitHead !== pinnedUpstream
     ? `needs a scriptc release built against TypeScript ${pinnedUpstream.slice(0, 7)} (installed scriptc bundles ${bundledTypescript.version} at ${String(bundledTypescript.gitHead).slice(0, 7)})`

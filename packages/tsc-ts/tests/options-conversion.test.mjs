@@ -13,8 +13,14 @@ const skip = !existsSync(modulePath) && 'run npm run build';
 test('the API option conversions keep disableDynamicImportExtensionRewriting', { skip }, async () => {
   const { compilerOptionsOf, compilerOptionsFromApi } = await import(pathToFileURL(modulePath).href);
   for (const value of [true, false]) {
-    assert.equal(compilerOptionsOf({ disableDynamicImportExtensionRewriting: value }).disableDynamicImportExtensionRewriting, value);
-    assert.equal(compilerOptionsFromApi({ disableDynamicImportExtensionRewriting: value }).disableDynamicImportExtensionRewriting, value);
+    assert.equal(
+      compilerOptionsOf({ disableDynamicImportExtensionRewriting: value }).disableDynamicImportExtensionRewriting,
+      value,
+    );
+    assert.equal(
+      compilerOptionsFromApi({ disableDynamicImportExtensionRewriting: value }).disableDynamicImportExtensionRewriting,
+      value,
+    );
   }
   assert.equal(compilerOptionsOf({}).disableDynamicImportExtensionRewriting, undefined);
   assert.equal(compilerOptionsFromApi({}).disableDynamicImportExtensionRewriting, undefined);
