@@ -268,7 +268,8 @@ class OverloadChecker {
           );
         return;
       }
-      if (nodeIsPresent(getBody(subsequentNode))) {
+      // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+      if (nodeIsPresent(getBody(subsequentNode)) && !hasSyntacticModifier(node, ModifierFlags.Abstract)) {
         c.error(
           errorNode,
           Diagnostics.Function_implementation_name_must_be_0,
