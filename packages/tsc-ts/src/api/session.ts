@@ -1799,6 +1799,10 @@ function resolveNode(project: Project, files: backend.SessionFiles, handle: prot
     throw new ClientError(`invalid node handle ${JSON.stringify(handle)}: invalid syntax`);
   }
   let rest = handle.slice(first + 1);
+  // The path forms name the node's kind after the index (`index.kind.path`, `index.kind.#fileId.path`);
+  // tsc 7.1's request form omits it (`index.#fileId`).
+  const kindEnd = rest.indexOf('.');
+  if (kindEnd > 0 && /^[0-9]+$/.test(rest.slice(0, kindEnd))) rest = rest.slice(kindEnd + 1);
   if (rest.startsWith('#')) {
     const third = rest.indexOf('.');
     if (third < 0) {

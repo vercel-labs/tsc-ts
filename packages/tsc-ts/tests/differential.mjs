@@ -63,14 +63,15 @@ export class Differential {
         if (method === 'getSourceFile') {
           this.files.set(params.file, a.payload);
           // The two encodings name the same file with different node ids; bind them before any
-          // handle, built from either encoding, names the file.
-          const fileId = (payload) =>
-            new DataView(payload.buffer, payload.byteOffset, payload.byteLength).getBigUint64(44, true).toString();
-          const expectedId = fileId(a.payload);
-          const actualId = fileId(b.payload);
-          this.ids.bind('nodeId', expectedId, actualId, `${where}.fileId`);
-          this.filePaths.set(expectedId, params.file);
-          this.actualFileIds.set(params.file, actualId);
+          // handle, built from either encoding, names the file. A file the project does not have
+          // has an empty reply, which carries no header.
+          const expectedId = sourceFileNodeId(a.payload);
+          const actualId = sourceFileNodeId(b.payload);
+          if (expectedId !== undefined && actualId !== undefined) {
+            this.ids.bind('nodeId', expectedId, actualId, `${where}.fileId`);
+            this.filePaths.set(expectedId, params.file);
+            this.actualFileIds.set(params.file, actualId);
+          }
         }
         return a.payload;
       }
@@ -180,6 +181,13 @@ const Kind = {
 };
 
 // The handles of the nodes in an encoded source file: `index.kind.path`.
+/** The node id in a getSourceFile reply's header, or undefined when the reply has no file (an empty payload). */
+export function sourceFileNodeId(encoded) {
+  return encoded.length < 52
+    ? undefined
+    : new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength).getBigUint64(44, true).toString();
+}
+
 /** The request handle of the source file a getSourceFile reply encodes: index 1, its own node id. */
 export function sourceFileHandle(encoded) {
   const view = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
