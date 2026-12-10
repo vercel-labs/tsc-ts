@@ -337,6 +337,18 @@ function aliasCouldContainTypeVariables(c: Checker, type: Type): boolean {
   return false;
 }
 
+/**
+ * Whether `symbol` is the object type wrapping a module for a synthetic default import. Such a symbol
+ * has the module's declarations, and a module is never within the scope of a type parameter.
+ */
+function isModuleWrapperSymbol(symbol: Symbol): boolean {
+  const declaration = getDeclarations(symbol)[0];
+  return (
+    declaration !== undefined &&
+    (declaration.kind === SyntaxKind.SourceFile || declaration.kind === SyntaxKind.ModuleDeclaration)
+  );
+}
+
 /** Whether `type` could reference a type parameter we infer for. Cached on the type. */
 export function couldContainTypeVariables(c: Checker, type: Type): boolean {
   if ((type.flags & TypeFlags.StructuredOrInstantiable) === 0) return false;
@@ -366,7 +378,9 @@ export function couldContainTypeVariables(c: Checker, type: Type): boolean {
               SymbolFlags.Class |
               SymbolFlags.TypeLiteral |
               SymbolFlags.ObjectLiteral)) !==
-            0 && declarationCount(type.symbol) !== 0;
+            0 &&
+          declarationCount(type.symbol) !== 0 &&
+          !isModuleWrapperSymbol(type.symbol);
       }
       if (!result)
         result =
