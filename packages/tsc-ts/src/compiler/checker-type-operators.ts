@@ -1598,7 +1598,7 @@ export function getModifiersTypeFromMappedType(c: Checker, t: MappedType): Type 
 }
 
 export function getHomomorphicTypeVariable(c: Checker, t: MappedType): TypeParameter | undefined {
-  const constraintType = getConstraintTypeFromMappedType(c, t);
+  const constraintType = getActualTypeVariable(c, getConstraintTypeFromMappedType(c, t));
   if ((constraintType.flags & TypeFlags.Index) !== 0) {
     const typeVariable = getActualTypeVariable(c, (constraintType as IndexType).target);
     if ((typeVariable.flags & TypeFlags.TypeParameter) !== 0) return typeVariable as TypeParameter;
