@@ -589,7 +589,8 @@ export function getIndexedAccessTypeOrUndefinedEx(
   if (shouldDeferIndexedAccessType(c, objectType, indexType, accessNode)) {
     if ((objectType.flags & TypeFlags.AnyOrUnknown) !== 0) return objectType;
     const persistent = accessFlags & AccessFlags.Persistent;
-    const key = objectType.id + ',' + indexType.id + ',' + accessFlags + aliasKey(alias);
+    // Deferred accesses are keyed by the flags that persist on the type, not the transient ones.
+    const key = objectType.id + ',' + indexType.id + ',' + persistent + aliasKey(alias);
     let t = c.indexedAccessTypes.get(key);
     if (t === undefined) {
       t = newIndexedAccessType(c, objectType, indexType, persistent);
