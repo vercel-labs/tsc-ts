@@ -114,6 +114,10 @@ export function canProduceDiagnostics(node: Node): boolean {
     case SyntaxKind.Parameter:
     case SyntaxKind.TypeParameter:
     case SyntaxKind.ExpressionWithTypeArguments:
+      return true;
+    case SyntaxKind.TypeReference:
+      // A type reference the declaration emit built for a heritage clause, outside a class expression.
+      return node.parent?.kind === SyntaxKind.HeritageClause && node.parent.parent?.kind !== SyntaxKind.ClassExpression;
     case SyntaxKind.ImportEqualsDeclaration:
     case SyntaxKind.TypeAliasDeclaration:
     case SyntaxKind.JSTypeAliasDeclaration:
@@ -203,6 +207,9 @@ function forDeclaration(node: Node, result: SymbolAccessibilityResult): SymbolAc
       return simple(node, typeParameterConstraintMessage(node));
     case SyntaxKind.ExpressionWithTypeArguments:
       return heritageDiagnostic(node);
+    case SyntaxKind.TypeReference:
+      if (node.parent?.kind === SyntaxKind.HeritageClause) return heritageDiagnostic(node);
+      break;
     case SyntaxKind.ImportEqualsDeclaration:
       return simple(node, Diagnostics.Import_declaration_0_is_using_private_name_1);
     case SyntaxKind.TypeAliasDeclaration:
@@ -237,9 +244,12 @@ function heritageDiagnostic(node: Node): SymbolAccessibilityDiagnostic {
   const declaration = clause.parent!;
   let message: DiagnosticMessage;
   if (declaration.kind === SyntaxKind.ClassDeclaration) {
-    if (clause instanceof HeritageClause && clause.token === SyntaxKind.ImplementsKeyword)
-      message = Diagnostics.Implements_clause_of_exported_class_0_has_or_is_using_private_name_1;
-    else if (getName(declaration) !== undefined)
+    if (clause instanceof HeritageClause && clause.token === SyntaxKind.ImplementsKeyword) {
+      message =
+        getName(declaration) !== undefined
+          ? Diagnostics.Implements_clause_of_exported_class_0_has_or_is_using_private_name_1
+          : Diagnostics.Default_export_of_the_module_has_or_is_using_private_name_0;
+    } else if (getName(declaration) !== undefined)
       message = Diagnostics.X_extends_clause_of_exported_class_0_has_or_is_using_private_name_1;
     else message = Diagnostics.X_extends_clause_of_exported_class_has_or_is_using_private_name_0;
   } else message = Diagnostics.X_extends_clause_of_exported_interface_0_has_or_is_using_private_name_1;

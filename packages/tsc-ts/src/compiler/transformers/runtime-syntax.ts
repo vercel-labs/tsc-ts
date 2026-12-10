@@ -492,7 +492,10 @@ export class RuntimeSyntax extends Transformer {
     if (node.moduleReference instanceof ExternalModuleReference) return this.visitEachChild(node);
     const factory = this.factory;
     const context = this.context;
-    const reference = factory.createExpressionFromEntityName(node.moduleReference);
+    let reference = factory.createExpressionFromEntityName(node.moduleReference);
+    // A merged namespace's reference is qualified as any other expression identifier.
+    reference =
+      reference instanceof Identifier ? this.visitExpressionIdentifier(reference) : this.visitNode(reference)!;
     context.setEmitFlags(reference, EmitFlags.NoComments | EmitFlags.NoNestedComments);
     if (this.isExportOfNamespace(node)) {
       const statement = this.createExportStatement(node.name, reference, node.pos, node.end, node.pos, node.end, node);

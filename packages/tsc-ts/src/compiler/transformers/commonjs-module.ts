@@ -306,7 +306,7 @@ export class CommonJSModuleTransformer extends Transformer {
       const block = nested.visitNode(node.block);
       return factory.updateCatchClause(
         node as CatchClause,
-        node.variableDeclaration,
+        nested.visitNode(node.variableDeclaration) as VariableDeclaration | undefined,
         block instanceof Block ? (block as Block) : node.block,
       );
     }
@@ -1232,7 +1232,7 @@ export class CommonJSModuleTransformer extends Transformer {
           expression = factory.createAssignment(temp, expression);
           context.assignCommentAndSourceMapRanges(expression, node);
         }
-        expression = factory.createCommaExpression(expression, factory.cloneIdentifier(operand));
+        expression = factory.createCommaExpression(expression, this.visitNode(factory.cloneIdentifier(operand))!);
         context.assignCommentAndSourceMapRanges(expression, node);
         for (let i = 0; i < exportedNames.length; i++) {
           expression = this.createExportExpression(exportedNames[i], expression, undefined, false);
