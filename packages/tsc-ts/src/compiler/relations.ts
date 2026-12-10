@@ -554,7 +554,13 @@ export function isTypeRelatedTo(c: Checker, source: Type, target: Type, relation
     const related = relation.get(
       getRelationKey(c, source, target, IntersectionState.None, relation === c.identityRelation, false).key,
     );
-    if (related !== RelationComparisonResult.None) return (related & RelationComparisonResult.Succeeded) !== 0;
+    if (related !== RelationComparisonResult.None) {
+      // Keep the reliability flags recorded with the cached result: a variance probe answered from
+      // the cache must not lose Unmeasurable/Unreliable.
+      c.reliabilityFlags |=
+        related & (RelationComparisonResult.ReportsUnmeasurable | RelationComparisonResult.ReportsUnreliable);
+      return (related & RelationComparisonResult.Succeeded) !== 0;
+    }
   }
   if (
     (source.flags & TypeFlags.StructuredOrInstantiable) !== 0 ||
