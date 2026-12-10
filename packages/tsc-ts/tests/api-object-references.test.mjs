@@ -10,11 +10,11 @@ import test from 'node:test';
 import { Client } from './client.mjs';
 import { nodeHandles } from './differential.mjs';
 import { tempDir } from './temp.mjs';
-import { typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
 
 const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
 const env = { TSC_TS_LIB_DIR: typescriptLib };
-const skip = typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = apiProtocolSkip ?? (typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing);
 
 // The kind of object each method's reply carries.
 const kinds = {

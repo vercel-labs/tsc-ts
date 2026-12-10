@@ -322,7 +322,6 @@ export function isFunctionLikeKind(kind: SyntaxKind): boolean {
   switch (kind) {
     case SyntaxKind.MethodSignature:
     case SyntaxKind.CallSignature:
-    case SyntaxKind.JSDocSignature:
     case SyntaxKind.ConstructSignature:
     case SyntaxKind.IndexSignature:
     case SyntaxKind.FunctionType:

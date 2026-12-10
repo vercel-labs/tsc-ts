@@ -1,6 +1,5 @@
 // Statements.
 import {
-  type CaseOrDefaultClause,
   type CatchClause,
   type DoStatement,
   type ForInOrOfStatement,
@@ -14,6 +13,7 @@ import {
   type VariableDeclarationList,
   type WhileStatement,
   getExpression,
+  getFallthroughFlowNode,
   getStatements,
   getName,
   NodeFlags,
@@ -256,18 +256,19 @@ export function checkSwitchStatement(c: Checker, node: Node): void {
   const s = node as SwitchStatement;
   const expressionType = checkExpression(c, s.expression);
   for (const clause of s.caseBlock.clauses.nodes) {
-    const caseClause = clause as CaseOrDefaultClause;
-    if (caseClause.expression !== undefined) {
-      const caseType = checkExpression(c, caseClause.expression);
+    const expression = getExpression(clause);
+    if (expression !== undefined) {
+      const caseType = checkExpression(c, expression);
       // Without equality comparability, the reversed comparison reports the error.
       if (!isTypeEqualityComparableTo(c, expressionType, caseType))
-        checkTypeComparableTo(c, caseType, expressionType, caseClause.expression, undefined);
+        checkTypeComparableTo(c, caseType, expressionType, expression, undefined);
     }
-    for (const statement of caseClause.statements.nodes) checkSourceElement(c, statement);
+    for (const statement of getStatements(clause)!.nodes) checkSourceElement(c, statement);
+    const fallthroughFlowNode = getFallthroughFlowNode(clause);
     if (
       c.compilerOptions.noFallthroughCasesInSwitch === true &&
-      caseClause.fallthroughFlowNode !== undefined &&
-      isReachableFlowNode(c, caseClause.fallthroughFlowNode)
+      fallthroughFlowNode !== undefined &&
+      isReachableFlowNode(c, fallthroughFlowNode)
     )
       c.error(clause, Diagnostics.Fallthrough_case_in_switch);
   }

@@ -391,14 +391,13 @@ index 1fa377f..32dc447 100644
  
  // ---- Mappers that need the checker
  
-@@ -204,6 +206,7 @@ export function instantiateTypeWithAlias(
-   }
-   if (!could && (type.alias === undefined || !aliasCouldContainTypeVariables(c, type))) return type;
+@@ -206,5 +206,6 @@ export function instantiateTypeWithAlias(
    if (c.instantiationDepth === 100 || c.instantiationCount >= 5000000) {
 +    if (priceEnabled) noteInstantiationLimit(c);
      // Probably infinitely expanding generic types; stop with the error type, naming the types whose
-     // instantiations nest three or more times.
-     const circularTypeNames = getCircularTypeNames(c);
+     // instantiations nest three or more times. The hit is recorded with every other limit hit, reported
+     // or suppressed, because it primes this checker's caches.
+     c.instantiationLimitHits++;
 diff --git a/compiler/parallel-check.ts b/compiler/parallel-check.ts
 index 33a4c63..fe89f7a 100644
 --- a/compiler/parallel-check.ts
