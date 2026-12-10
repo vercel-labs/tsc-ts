@@ -417,7 +417,7 @@ export function instantiateContextualType(
     // Otherwise only return type inferences apply, without `boolean` so that contextually typed
     // boolean literals widen.
     const t = instantiateInstantiableTypes(c, contextualType, returnMapper);
-    if ((t.flags & TypeFlags.AnyOrUnknown) === 0) {
+    if ((t.flags & (TypeFlags.AnyOrUnknown | TypeFlags.Never)) === 0) {
       if (
         (t.flags & TypeFlags.Union) !== 0 &&
         typesOf(t).includes(c.regularFalseType) &&

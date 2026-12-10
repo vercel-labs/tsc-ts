@@ -1455,7 +1455,7 @@ function inferTypeArguments(
         returnContext.inferences,
         returnSourceType,
         inferenceTargetType,
-        InferencePriority.None,
+        InferencePriority.ReturnType,
       );
       context.returnMapper = someInferenceHasCandidates(returnContext.inferences)
         ? getMapperFromContext(cloneInferredPartOfContext(c, returnContext))
