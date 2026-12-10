@@ -37,7 +37,7 @@ async function session(client, dir) {
   const config = join(dir, 'tsconfig.json');
   await call('parseConfigFile', { file: config });
   const update = await call('createSnapshot', { openProjects: [config], ensurePrograms: true });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   const files = await call('getSourceFileNames', base);
   for (const file of files) if (file.startsWith(dir)) await call('getSourceFile', { ...base, file });
   for (const method of ['getProgramDiagnostics', 'getGlobalDiagnostics', 'getSemanticDiagnostics'])
