@@ -8,7 +8,7 @@
 import { Diagnostics, messageWithArgs, type MessageWithArgs } from './diagnostics.js';
 import { compareStringsExact, toPath, type Path } from './path.js';
 
-export const typeScriptVersion = '7.1.0-beta';
+export const typeScriptVersion = '7.1.1-rc';
 export const typeScriptVersionMajorMinor = '7.1';
 
 //// JSON values

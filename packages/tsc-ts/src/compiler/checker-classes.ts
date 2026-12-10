@@ -21,6 +21,7 @@ import {
   NodeVisitor,
   PropertyAccessExpression,
   type PropertyDeclaration,
+  type IndexSignatureDeclaration,
   getBody,
   getName,
   getStatements,
@@ -283,6 +284,8 @@ function checkClassMember(c: Checker, member: Node): void {
     }
     case SyntaxKind.IndexSignature:
       checkSignatureDeclarationTypes(c, member);
+      if (c.noImplicitAny && (member as IndexSignatureDeclaration).type === undefined)
+        c.error(member, Diagnostics.Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type);
       return;
     case SyntaxKind.ClassStaticBlockDeclaration: {
       const body = getBody(member);

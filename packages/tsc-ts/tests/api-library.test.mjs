@@ -9,15 +9,16 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { Client } from './client.mjs';
 import { tempDir } from './temp.mjs';
-import { typescriptLib as bundledLib } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib } from './toolchain.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const dist = join(root, 'dist/tsc-ts/src');
 const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
 const realTsc = join(typescriptLib, 'tsc');
 const skip =
-  (!existsSync(realTsc) && 'needs the scriptc toolchain') ||
-  (!existsSync(join(dist, 'library/index.js')) && 'run npm run build');
+  apiProtocolSkip ??
+  ((!existsSync(realTsc) && 'needs the scriptc toolchain') ||
+    (!existsSync(join(dist, 'library/index.js')) && 'run npm run build'));
 
 const load = async (path) => import(pathToFileURL(join(dist, path)).href);
 const { ObjectFlags, SyntaxKind, TypeFlags } = skip ? {} : await load('library/index.js');

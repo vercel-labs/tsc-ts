@@ -19,7 +19,7 @@ import {
   CallExpression,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -32,6 +32,7 @@ import {
   ConstructorTypeNode,
   ContinueStatement,
   Decorator,
+  DefaultClause,
   DeleteExpression,
   DoStatement,
   ElementAccessExpression,
@@ -571,11 +572,12 @@ function childrenPropertyMask(node: Node): number {
     case SyntaxKind.CaseBlock:
       return node instanceof CaseBlock ? ((node as CaseBlock).clauses !== undefined ? 1 : 0) : 0;
     case SyntaxKind.CaseClause:
-    case SyntaxKind.DefaultClause:
-      return node instanceof CaseOrDefaultClause
-        ? ((node as CaseOrDefaultClause).expression !== undefined ? 1 : 0) |
-            ((node as CaseOrDefaultClause).statements !== undefined ? 2 : 0)
+      return node instanceof CaseClause
+        ? ((node as CaseClause).expression !== undefined ? 1 : 0) |
+            ((node as CaseClause).statements !== undefined ? 2 : 0)
         : 0;
+    case SyntaxKind.DefaultClause:
+      return node instanceof DefaultClause ? ((node as DefaultClause).statements !== undefined ? 1 : 0) : 0;
     case SyntaxKind.ThrowStatement:
       return node instanceof ThrowStatement ? ((node as ThrowStatement).expression !== undefined ? 1 : 0) : 0;
     case SyntaxKind.TryStatement:

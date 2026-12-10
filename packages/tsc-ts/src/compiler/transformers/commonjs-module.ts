@@ -6,7 +6,7 @@ import {
   Block,
   CallExpression,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -14,6 +14,7 @@ import {
   ExportAssignment,
   ExportDeclaration,
   ExportSpecifier,
+  DefaultClause,
   ExpressionStatement,
   ExternalModuleReference,
   ForInOrOfStatement,
@@ -34,6 +35,7 @@ import {
   NodeFlags,
   NodeList,
   NodeVisitor,
+  NoSubstitutionTemplateLiteral,
   ObjectLiteralExpression,
   ArrayLiteralExpression,
   ParenthesizedExpression,
@@ -65,7 +67,13 @@ import {
   getName,
   callQuestionDotToken,
 } from '../ast.js';
-import { getExternalModuleName, isImportCall, isInJSFile, isRequireCall } from '../ast-utilities.js';
+import {
+  getExternalModuleName,
+  isImportCall,
+  isInJSFile,
+  isRequireCall,
+  isStringLiteralLike,
+} from '../ast-utilities.js';
 import { isAssignmentExpression, isDestructuringAssignment } from '../binder-utilities.js';
 import {
   type CompilerOptions,
@@ -286,12 +294,14 @@ export class CommonJSModuleTransformer extends Transformer {
     }
     if (node instanceof CaseBlock || node instanceof TryStatement || node instanceof Block)
       return nested.visitEachChild(node);
-    if (node instanceof CaseOrDefaultClause)
-      return factory.updateCaseOrDefaultClause(
-        node as CaseOrDefaultClause,
-        this.visitNode(node.expression),
+    if (node instanceof CaseClause)
+      return factory.updateCaseClause(
+        node as CaseClause,
+        this.visitNode(node.expression)!,
         nested.visitNodes(node.statements)!,
       );
+    if (node instanceof DefaultClause)
+      return factory.updateDefaultClause(node as DefaultClause, nested.visitNodes(node.statements)!);
     if (node instanceof CatchClause) {
       const block = nested.visitNode(node.block);
       return factory.updateCatchClause(
@@ -1240,9 +1250,12 @@ export class CommonJSModuleTransformer extends Transformer {
 
   /** `(0, mod_1.f)()` for a call of an import; `import()` becomes a `require` call. */
   private visitCallExpression(node: CallExpression): Node {
+    const args = node.arguments.nodes;
     const rewrite =
       this.options.rewriteRelativeImportExtensions === true &&
-      ((isImportCall(node) && node.arguments.nodes.length > 0) || (isInJSFile(node) && isRequireCall(node, false)));
+      ((isImportCall(node) && args.length > 0) || (isInJSFile(node) && isRequireCall(node, false))) &&
+      (this.options.disableDynamicImportExtensionRewriting !== true ||
+        (args.length > 0 && isStringLiteralLike(args[0]!)));
     // `import.source()` and the other phase imports stay as written.
     if (node.expression.kind === SyntaxKind.ImportKeyword && this.shouldTransformImportCall())
       return this.visitImportCallExpression(node, rewrite);
@@ -1286,7 +1299,7 @@ export class CommonJSModuleTransformer extends Transformer {
       argument = moduleName;
     else if (first !== undefined && rewrite)
       argument =
-        first instanceof StringLiteral
+        first instanceof StringLiteral || first instanceof NoSubstitutionTemplateLiteral
           ? rewriteModuleSpecifier(this.context, first, this.options)
           : factory.createRewriteRelativeImportExtensionsHelper(first, this.options.jsx === JsxEmit.Preserve);
     else argument = first;

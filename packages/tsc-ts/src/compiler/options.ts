@@ -171,6 +171,7 @@ export interface CompilerOptions {
   resolvePackageJsonExports?: boolean;
   resolvePackageJsonImports?: boolean;
   removeComments?: boolean;
+  disableDynamicImportExtensionRewriting?: boolean;
   rewriteRelativeImportExtensions?: boolean;
   reactNamespace?: string;
   rootDir?: string;
@@ -252,8 +253,13 @@ export interface TypeAcquisition {
  */
 export type OptionValue = boolean | number | string | string[] | null;
 
-/** A compiler option value as stored in `CompilerOptions`, except `paths`. */
-export type CompilerOptionValue = boolean | number | string | string[];
+/** A compiler option value as stored in `CompilerOptions`. */
+export type CompilerOptionValue =
+  | boolean
+  | number
+  | string
+  | string[]
+  | ReadonlyMap<string, readonly string[] | undefined>;
 
 /** An entry of `plugins`: its `name`, or `''` when it has no string name. */
 export class PluginImport {
@@ -337,6 +343,7 @@ export const compilerOptionNames: readonly string[] = [
   'resolvePackageJsonExports',
   'resolvePackageJsonImports',
   'removeComments',
+  'disableDynamicImportExtensionRewriting',
   'rewriteRelativeImportExtensions',
   'reactNamespace',
   'rootDir',
@@ -629,6 +636,9 @@ export function setCompilerOption(options: CompilerOptions, name: string, value:
       break;
     case 'removeComments':
       options.removeComments = value === true;
+      break;
+    case 'disableDynamicImportExtensionRewriting':
+      options.disableDynamicImportExtensionRewriting = value === true;
       break;
     case 'rewriteRelativeImportExtensions':
       options.rewriteRelativeImportExtensions = value === true;
@@ -995,6 +1005,12 @@ export function mergeCompilerOptions(
     'resolvePackageJsonImports',
   );
   target.removeComments = merged(source.removeComments, target.removeComments, nulls, 'removeComments');
+  target.disableDynamicImportExtensionRewriting = merged(
+    source.disableDynamicImportExtensionRewriting,
+    target.disableDynamicImportExtensionRewriting,
+    nulls,
+    'disableDynamicImportExtensionRewriting',
+  );
   target.rewriteRelativeImportExtensions = merged(
     source.rewriteRelativeImportExtensions,
     target.rewriteRelativeImportExtensions,
@@ -1136,6 +1152,8 @@ function merged<T>(
 
 export function getCompilerOption(options: CompilerOptions, name: string): CompilerOptionValue | undefined {
   switch (name) {
+    case 'paths':
+      return options.paths;
     case 'allowJs':
       return options.allowJs;
     case 'allowArbitraryExtensions':
@@ -1282,6 +1300,8 @@ export function getCompilerOption(options: CompilerOptions, name: string): Compi
       return options.resolvePackageJsonImports;
     case 'removeComments':
       return options.removeComments;
+    case 'disableDynamicImportExtensionRewriting':
+      return options.disableDynamicImportExtensionRewriting;
     case 'rewriteRelativeImportExtensions':
       return options.rewriteRelativeImportExtensions;
     case 'reactNamespace':

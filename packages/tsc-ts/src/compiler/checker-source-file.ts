@@ -23,6 +23,7 @@ import {
   type SourceFile,
   type TypePredicateNode,
   type IndexedAccessTypeNode,
+  type IndexSignatureDeclaration,
   type TupleTypeNode,
   getComment,
   getElements,
@@ -423,7 +424,14 @@ export function checkTypeNodeIfPresent(c: Checker, node: Node | undefined): void
 
 /** Implicit `any` return types of signatures without annotations. */
 function checkSignatureMember(c: Checker, node: Node): void {
-  if (getType(node) !== undefined || !c.noImplicitAny) return;
+  if (!c.noImplicitAny) return;
+  if (node.kind === SyntaxKind.IndexSignature) {
+    // An index signature has no return type; its own type annotation is what an implicit any checks.
+    if ((node as IndexSignatureDeclaration).type === undefined)
+      c.error(node, Diagnostics.Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type);
+    return;
+  }
+  if (getType(node) !== undefined) return;
   if (node.kind === SyntaxKind.MethodSignature) reportImplicitAny(c, node, c.anyType);
   else if (node.kind === SyntaxKind.CallSignature)
     c.error(node, Diagnostics.Call_signature_which_lacks_return_type_annotation_implicitly_has_an_any_return_type);
@@ -458,7 +466,8 @@ function checkTypeNodeWorker(c: Checker, node: Node): void {
       return;
     case SyntaxKind.MethodSignature:
     case SyntaxKind.CallSignature:
-    case SyntaxKind.ConstructSignature: {
+    case SyntaxKind.ConstructSignature:
+    case SyntaxKind.IndexSignature: {
       checkTypeParameters(c, getTypeParameters(node));
       checkSignatureMember(c, node);
       const name = getName(node);
@@ -701,6 +710,7 @@ export class TypeNodeVisitor extends NodeVisitor {
         checkTypeMemberAccessor(this.c, node);
         return false;
       case SyntaxKind.IndexSignature:
+        checkSignatureMember(this.c, node);
         node.forEachChild(this);
         return false;
       case SyntaxKind.TypeParameter:

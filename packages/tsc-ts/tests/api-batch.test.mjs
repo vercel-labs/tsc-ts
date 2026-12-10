@@ -8,11 +8,11 @@ import { Client } from './client.mjs';
 import { symbolKey } from './compare.mjs';
 import { nodeHandles } from './differential.mjs';
 import { tempDir } from './temp.mjs';
-import { typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
 
 const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
 const env = { TSC_TS_LIB_DIR: typescriptLib };
-const skip = typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = apiProtocolSkip ?? (typescriptLib === '' ? 'needs the scriptc toolchain' : tscTsMissing);
 
 // A handle `index.kind.path` relative to a copy's directory, in that copy.
 function inCopy(server, relative) {

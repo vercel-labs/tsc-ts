@@ -15,7 +15,8 @@ const root = resolve(import.meta.dirname, '..');
 const upstream = resolve(root, '../../upstream/TypeScript');
 const cases = resolve(root, '../../upstream/TypeScript/tsc/testdata/tests/cases');
 const parserPath = join(root, 'dist/tsc-ts/src/compiler/parser.js');
-const noUpstream = !existsSync(join(upstream, 'packages/typescript/src/enums')) && 'run npm run fetch:upstream';
+// 7.1 moved the API enums to packages/typescript/enums; the generation checks run against them.
+const noUpstream = !existsSync(join(upstream, 'packages/typescript/enums')) && 'run npm run fetch:upstream';
 
 test('the generated API types are current', { skip: noUpstream }, () => {
   execFileSync(process.execPath, [join(root, 'scripts/generate-api.mjs'), '--check'], { stdio: 'pipe' });

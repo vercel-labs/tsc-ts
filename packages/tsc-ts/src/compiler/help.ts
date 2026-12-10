@@ -13,7 +13,7 @@ import {
 } from './option-declarations.js';
 import type { System } from './tsc-cli.js';
 
-export const version = '7.1.0-beta';
+export const version = '7.1.1-rc';
 
 /**
  * Whether output gets colors. As in Node, a set `FORCE_COLOR` decides: on when empty, `1`, `2`, `3` or `true`, off
