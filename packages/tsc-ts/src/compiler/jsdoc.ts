@@ -3,7 +3,6 @@
 // Comment indentation is measured in UTF-8 bytes, as in tsgo, so comment text matches it exactly.
 import {
   ArrayTypeNode,
-  ExpressionWithTypeArguments,
   Identifier,
   JSDoc,
   JSDocAugmentsTag,
@@ -39,7 +38,6 @@ import {
   type Node,
   NodeFlags,
   NodeList,
-  PropertyAccessExpression,
   QualifiedName,
   TypeParameterDeclaration,
   TypeReferenceNode,
@@ -48,7 +46,7 @@ import {
   type EntityName,
   getText,
 } from './ast.js';
-import { isReservedWord, tokenIsIdentifierOrKeyword } from './ast-utilities.js';
+import { isReservedWord, nodeIsMissing, tokenIsIdentifierOrKeyword } from './ast-utilities.js';
 import { CharacterCodes, isWhiteSpaceLike } from './character-codes.js';
 import { Diagnostics } from './diagnostic-messages.js';
 import { Diagnostic, type DiagnosticMessage } from './diagnostics.js';
@@ -713,7 +711,10 @@ export class JSDocParser {
 
   tryParseTypeExpression(): JSDocTypeExpression | undefined {
     this.skipWhitespaceOrAsterisk();
-    return this.p.token() === SyntaxKind.OpenBraceToken ? this.parseJSDocTypeExpression(false) : undefined;
+    // An inline link starts the tag's description, not a type annotation.
+    return this.p.token() === SyntaxKind.OpenBraceToken && this.p.lookAhead(isNotJSDocLinkPrefix)
+      ? this.parseJSDocTypeExpression(false)
+      : undefined;
   }
 
   /** A name like `foo`, `[foo]`, `foo.bar` or `[foo.bar = 42]`; the caller has parsed an opening `[`. */
@@ -743,7 +744,7 @@ export class JSDocParser {
     const isBracketed = this.parseOptionalJsdoc(SyntaxKind.OpenBracketToken);
     const name = this.parseBracketNameInPropertyAndParamTag(target, isBracketed);
     const indentText = this.skipWhitespaceOrAsterisk();
-    if (isNameFirst && p.lookAhead(isNotJSDocLinkPrefix)) typeExpression = this.tryParseTypeExpression();
+    if (isNameFirst) typeExpression = this.tryParseTypeExpression();
     const comment = this.parseTrailingTagComments(start, p.nodePos(), indent, indentText);
     const nestedTypeLiteral = this.parseNestedTypeLiteral(typeExpression, name, target, indent);
     if (nestedTypeLiteral !== undefined) {
@@ -846,7 +847,7 @@ export class JSDocParser {
 
   parseImplementsTag(start: number, tagName: Identifier, margin: number, indentText: string): Node {
     const p = this.p;
-    const className = this.parseExpressionWithTypeArgumentsForAugments();
+    const className = this.parseJSDocHeritageTypeReference();
     return p.finishNode(
       new JSDocImplementsTag(tagName, className, this.parseTrailingTagComments(start, p.nodePos(), margin, indentText)),
       start,
@@ -855,7 +856,7 @@ export class JSDocParser {
 
   parseAugmentsTag(start: number, tagName: Identifier, margin: number, indentText: string): Node {
     const p = this.p;
-    const className = this.parseExpressionWithTypeArgumentsForAugments();
+    const className = this.parseJSDocHeritageTypeReference();
     return p.finishNode(
       new JSDocAugmentsTag(tagName, className, this.parseTrailingTagComments(start, p.nodePos(), margin, indentText)),
       start,
@@ -887,30 +888,23 @@ export class JSDocParser {
     return p.finishNode(new JSDocImportTag(tagName, importClause, moduleSpecifier, attributes, comments), start);
   }
 
-  parseExpressionWithTypeArgumentsForAugments(): ExpressionWithTypeArguments {
+  parseJSDocHeritageTypeReference(): TypeReferenceNode {
     const p = this.p;
     const usedBrace = p.parseOptional(SyntaxKind.OpenBraceToken);
     const pos = p.nodePos();
-    const expression = this.parsePropertyAccessEntityNameExpression();
+    let typeName: EntityName = this.parseJSDocIdentifierName(Diagnostics.Identifier_expected);
+    while (p.parseOptional(SyntaxKind.DotToken)) {
+      const name = this.parseJSDocIdentifierName(Diagnostics.Identifier_expected);
+      typeName = p.finishNode(new QualifiedName(typeName, name), pos);
+    }
     p.scanner.setSkipJSDocLeadingAsterisks(true);
     const typeArguments = p.parseTypeArguments();
     p.scanner.setSkipJSDocLeadingAsterisks(false);
-    const node = new ExpressionWithTypeArguments(expression, typeArguments);
+    const node = new TypeReferenceNode(typeName, typeArguments);
     p.finishNode(node, pos);
     if (usedBrace) {
       this.skipWhitespace();
       p.parseExpected(SyntaxKind.CloseBraceToken);
-    }
-    return node;
-  }
-
-  parsePropertyAccessEntityNameExpression(): Node {
-    const p = this.p;
-    const pos = p.nodePos();
-    let node: Node = this.parseJSDocIdentifierName(Diagnostics.Identifier_expected);
-    while (p.parseOptional(SyntaxKind.DotToken)) {
-      const name = this.parseJSDocIdentifierName(Diagnostics.Identifier_expected);
-      node = p.finishNode(new PropertyAccessExpression(node, undefined, name, NodeFlags.None), pos);
     }
     return node;
   }
@@ -1016,7 +1010,16 @@ export class JSDocParser {
       else end = tagName.end;
     }
     if (comment === undefined) comment = this.parseTrailingTagComments(start, end, indent, indentText);
-    const typedefTag = p.finishNodeWithEnd(new JSDocTypedefTag(tagName, typeExpression, fullName, comment), start, end);
+    const typedefTag = p.finishNodeWithEnd(
+      new JSDocTypedefTag(
+        tagName,
+        typeExpression as JSDocTypeExpression | JSDocTypeLiteral | undefined,
+        fullName,
+        comment,
+      ),
+      start,
+      end,
+    );
     // Overwrite the parent possibly set by the inner type expression parse.
     if (typeExpression !== undefined) typeExpression.parent = typedefTag;
     return typedefTag;
@@ -1042,11 +1045,11 @@ export class JSDocParser {
   parseJSDocSignature(start: number, indent: number): JSDocSignature {
     const p = this.p;
     const parameters = this.parseCallbackTagParameters(indent);
-    let returnTag: Node | undefined;
+    let returnTag: JSDocReturnTag | undefined;
     const state = p.mark();
     if (this.parseOptionalJsdoc(SyntaxKind.AtToken)) {
       const tag = this.parseTag([], indent);
-      if (tag.kind === SyntaxKind.JSDocReturnTag) returnTag = tag;
+      if (tag instanceof JSDocReturnTag) returnTag = tag;
     }
     if (returnTag === undefined) p.rewind(state);
     const result = new JSDocSignature(undefined, parameters, returnTag);
@@ -1092,9 +1095,11 @@ export class JSDocParser {
             if (child instanceof JSDocParameterOrPropertyTag && name !== undefined) {
               const childName = (child as JSDocParameterOrPropertyTag).name;
               if (
-                childName instanceof Identifier ||
-                !(childName instanceof QualifiedName) ||
-                !textsEqual(name, (childName as QualifiedName).left)
+                childName !== undefined &&
+                !nodeIsMissing(childName) &&
+                (childName instanceof Identifier ||
+                  !(childName instanceof QualifiedName) ||
+                  !textsEqual(name, (childName as QualifiedName).left))
               )
                 return undefined;
             }

@@ -1158,8 +1158,9 @@ class RegularExpressionChecker {
     }
     const ch = this.scanner.codePointAt(this.scanner.pos, this.end);
     this.scanner.pos = (this.scanner.pos + charSize(ch)) | 0;
-    // Like TypeScript 7, treat U+FFFD as an undecodable character.
-    return ch === CharacterCodes.replacementCharacter ? ClassValue.None : ch;
+    // A literal U+FFFD is a real rune, as in TypeScript 7 (only undecodable bytes are errors there,
+    // and UTF-16 text has none).
+    return ch;
   }
 
   private scanExpectedChar(ch: number): void {

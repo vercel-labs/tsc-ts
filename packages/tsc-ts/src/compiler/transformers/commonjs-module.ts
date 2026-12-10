@@ -6,7 +6,7 @@ import {
   Block,
   CallExpression,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -14,6 +14,7 @@ import {
   ExportAssignment,
   ExportDeclaration,
   ExportSpecifier,
+  DefaultClause,
   ExpressionStatement,
   ExternalModuleReference,
   ForInOrOfStatement,
@@ -293,12 +294,14 @@ export class CommonJSModuleTransformer extends Transformer {
     }
     if (node instanceof CaseBlock || node instanceof TryStatement || node instanceof Block)
       return nested.visitEachChild(node);
-    if (node instanceof CaseOrDefaultClause)
-      return factory.updateCaseOrDefaultClause(
-        node as CaseOrDefaultClause,
-        this.visitNode(node.expression),
+    if (node instanceof CaseClause)
+      return factory.updateCaseClause(
+        node as CaseClause,
+        this.visitNode(node.expression)!,
         nested.visitNodes(node.statements)!,
       );
+    if (node instanceof DefaultClause)
+      return factory.updateDefaultClause(node as DefaultClause, nested.visitNodes(node.statements)!);
     if (node instanceof CatchClause) {
       const block = nested.visitNode(node.block);
       return factory.updateCatchClause(
