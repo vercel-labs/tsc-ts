@@ -686,7 +686,11 @@ function convertToObjectElement(visitor: VisitorHooks, element: BindingElement):
   const factory = visitor.factory;
   const name = element.name!;
   if (element.dotDotDotToken !== undefined)
-    return converted(visitor, factory.created(new SpreadAssignment(name)), element);
+    return converted(
+      visitor,
+      factory.created(new SpreadAssignment(convertBindingNameToTarget(visitor, name))),
+      element,
+    );
   if (element.propertyName !== undefined) {
     let target = convertBindingNameToTarget(visitor, name);
     if (element.initializer !== undefined) target = factory.createAssignment(target, element.initializer);

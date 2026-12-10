@@ -1,6 +1,7 @@
 // Lowers class fields, private names, static blocks and `accessor` fields: initializers move to
 // the constructor (useDefineForClassFields: false, or targets before ES2022), private members
 // become WeakMaps, WeakSets and hoisted functions, and static `this` and `super` refer to the class.
+import { isLogicalOrCoalescingAssignmentOperator } from '../binder-utilities.js';
 import {
   ArrayLiteralExpression,
   BinaryExpression,
@@ -1228,7 +1229,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitCallExpression(node: CallExpression): Node {
     const factory = this.factory;
-    const callee = node.expression;
+    const callee = skipOuterExpressions(node.expression, OuterExpressionKinds.All);
     if (
       callee instanceof PropertyAccessExpression &&
       callee.name instanceof PrivateIdentifier &&
@@ -1236,7 +1237,11 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // `obj.#x()` binds `this`: `__classPrivateFieldGet(obj, _C_instances, "m", _C_x).call(obj)`.
       const binding = this.createCallBinding(callee);
-      const target = this.visitNode(binding.target)!;
+      const target = factory.restoreOuterExpressions(
+        node.expression,
+        this.visitNode(binding.target)!,
+        OuterExpressionKinds.All,
+      );
       const args: Node[] = [this.visitNode(binding.thisArg)!];
       const visitedArgs = this.visitNodes(node.arguments)!.nodes;
       for (let i = 0; i < visitedArgs.length; i++) args.push(visitedArgs[i]);
@@ -1251,7 +1256,8 @@ export class ClassFieldsTransformer extends Transformer {
       );
       return factory.updateCallExpression(node, call, undefined, undefined, factory.createNodeList(args), node.flags);
     }
-    const data = this.staticSuperData(callee);
+    // The super-call rewrite is for a plain `super.x(...)`; an optional chain stays optional.
+    const data = this.staticSuperData(node.expression);
     if (data !== undefined && data.classConstructor !== undefined) {
       // `super.f(...)` becomes `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`.
       const invocation = factory.createFunctionCallCall(
@@ -1267,7 +1273,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitTaggedTemplateExpression(node: TaggedTemplateExpression): Node {
     const factory = this.factory;
-    const tag = node.tag;
+    const tag = skipOuterExpressions(node.tag, OuterExpressionKinds.All);
     if (
       tag instanceof PropertyAccessExpression &&
       tag.name instanceof PrivateIdentifier &&
@@ -1275,8 +1281,13 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // A private tag binds `this` with `.bind`.
       const binding = this.createCallBinding(tag);
+      const target = factory.restoreOuterExpressions(
+        node.tag,
+        this.visitNode(binding.target)!,
+        OuterExpressionKinds.All,
+      );
       const bound = factory.createCallExpression(
-        factory.createPropertyAccessExpression(this.visitNode(binding.target)!, factory.createIdentifier('bind')),
+        factory.createPropertyAccessExpression(target, factory.createIdentifier('bind')),
         [this.visitNode(binding.thisArg)!],
       );
       return factory.updateTaggedTemplateExpression(
@@ -1458,9 +1469,21 @@ export class ClassFieldsTransformer extends Transformer {
     receiverExpression: Node,
     rightExpression: Node,
     operator: SyntaxKind,
+    suppressReceiverComments = false,
   ): Node {
     const factory = this.factory;
     let receiver = this.visitNode(receiverExpression)!;
+    if (isLogicalOrCoalescingAssignmentOperator(operator)) {
+      // `obj.#x ||= rhs` keeps short-circuiting: `__classPrivateFieldGet(...) || (__classPrivateFieldSet(...) = rhs)`.
+      const copiable = this.createCopiableReceiver(receiver);
+      const initialize = copiable.initialize !== undefined ? copiable.initialize : copiable.read;
+      const setterReceiver = this.shallowClone(copiable.read);
+      return factory.createBinaryExpression(
+        this.createPrivateIdentifierAccessHelper(info, initialize),
+        nonAssignmentOperatorForCompoundAssignment(operator),
+        this.createPrivateIdentifierAssignment(info, setterReceiver, rightExpression, SyntaxKind.EqualsToken, true),
+      );
+    }
     let right = this.visitNode(rightExpression)!;
     if (isCompoundAssignment(operator)) {
       const copiable = this.createCopiableReceiver(receiver);
@@ -1472,6 +1495,7 @@ export class ClassFieldsTransformer extends Transformer {
       );
     }
     this.context.setCommentRange(receiver, -1, receiver.end);
+    if (suppressReceiverComments) this.context.addEmitFlags(receiver, EmitFlags.NoComments);
     const state = info.brandCheckIdentifier!;
     switch (info.kind) {
       case PrivateKind.Accessor:

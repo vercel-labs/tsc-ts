@@ -137,6 +137,7 @@ import {
   getBaseConstraintOfType,
   getBaseConstraintOrType,
   getConstraintOfType,
+  getDeclarationModifierFlagsFromSymbol,
   getIndexInfoOfType,
   getIndexInfosOfType,
   getPropertiesOfObjectType,
@@ -2456,6 +2457,13 @@ export function resolveReverseMappedTypeMembers(c: Checker, t: ReverseMappedType
   const members = new Map<string, Symbol>();
   const limitedConstraint = getLimitedConstraint(c, t);
   for (const prop of getPropertiesOfType(c, source)) {
+    // Private and protected properties are never produced by keyof, so a reverse mapped type has no
+    // counterpart for them; copying one would surface it as a public property of the inferred type.
+    if (
+      (getDeclarationModifierFlagsFromSymbol(c, prop, false) & (ModifierFlags.Private | ModifierFlags.Protected)) !==
+      0
+    )
+      continue;
     // With an intersection constraint, skip properties the filtering literals exclude.
     if (limitedConstraint !== undefined) {
       const propertyNameType = getLiteralTypeFromProperty(c, prop, TypeFlags.StringOrNumberLiteralOrUnique, false);

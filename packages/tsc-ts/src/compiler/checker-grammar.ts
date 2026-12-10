@@ -241,6 +241,20 @@ export function checkGrammarYieldOfExpression(c: Checker, node: Node): void {
 }
 
 /** Per-file state of the grammar walk. */
+/**
+ * Visits the children a grammar check descends into. The type of a binary expression (a JSDoc
+ * `@type` attached by the reparser) is not grammar-checked: tsc checks only the operands.
+ */
+function forEachGrammarChild(g: GrammarChecker, node: Node): void {
+  if (node.kind === SyntaxKind.BinaryExpression) {
+    const binary = node as BinaryExpression;
+    g.visitNode(binary.left);
+    g.visitNode(binary.right);
+    return;
+  }
+  node.forEachChild(g);
+}
+
 export class GrammarChecker extends NodeVisitor {
   /** The checker of a walk in the checker thread; undefined for a walk in a parse thread. */
   readonly c: Checker | undefined;
@@ -297,7 +311,7 @@ export class GrammarChecker extends NodeVisitor {
   visitNode(node: Node): boolean {
     const diagnostics = this.diagnostics;
     if (diagnostics === undefined) {
-      if (checkGrammarNode(this, node)) node.forEachChild(this);
+      if (checkGrammarNode(this, node)) forEachGrammarChild(this, node);
       return false;
     }
     // A parse thread has no checker: a node whose check needs it is recorded for the checker, with the
@@ -313,7 +327,7 @@ export class GrammarChecker extends NodeVisitor {
       this.residualNodes!.push(node);
       return false;
     }
-    if (descend) node.forEachChild(this);
+    if (descend) forEachGrammarChild(this, node);
     return false;
   }
 

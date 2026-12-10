@@ -591,7 +591,8 @@ export function getIndexedAccessTypeOrUndefinedEx(
   if (shouldDeferIndexedAccessType(c, objectType, indexType, accessNode)) {
     if ((objectType.flags & TypeFlags.AnyOrUnknown) !== 0) return objectType;
     const persistent = accessFlags & AccessFlags.Persistent;
-    const key = objectType.id + ',' + indexType.id + ',' + accessFlags + aliasKey(alias);
+    // Deferred accesses are keyed by the flags that persist on the type, not the transient ones.
+    const key = objectType.id + ',' + indexType.id + ',' + persistent + aliasKey(alias);
     let t = c.indexedAccessTypes.get(key);
     if (t === undefined) {
       t = newIndexedAccessType(c, objectType, indexType, persistent);
@@ -673,6 +674,9 @@ function indexTypeLessThan(indexType: Type, limit: number): boolean {
 export function isStringIndexSignatureOnlyType(c: Checker, t: Type): boolean {
   return (
     ((t.flags & TypeFlags.Object) !== 0 &&
+      // Class and interface types resolve their members when asked; a reference to one is not merely
+      // a string index signature, and asking now can resolve bases before their turn.
+      (t.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) === 0 &&
       !isGenericMappedType(c, t) &&
       !hasPropertiesOfType(c, t) &&
       getIndexInfosOfType(c, t).length === 1 &&

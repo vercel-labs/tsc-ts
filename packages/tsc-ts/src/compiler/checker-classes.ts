@@ -80,12 +80,7 @@ import { getSymbolOfDeclaration } from './checker-symbols.js';
 import { getOptionalType, getTypeOfSymbol } from './checker-symbol-types.js';
 import { convertAutoToAny, getFlowTypeOfReference } from './checker-narrowing.js';
 import { TypeFacts, hasTypeFacts } from './checker-flow.js';
-import {
-  getIndexInfosOfType,
-  getPropertiesOfType,
-  getSignaturesOfType,
-  getTypeOfPropertyOfType,
-} from './checker-members.js';
+import { getPropertiesOfType, getSignaturesOfType, getTypeOfPropertyOfType } from './checker-members.js';
 import { isConstructorDeclaredThisProperty } from './checker-javascript.js';
 import {
   checkJSDocLinksOfNode,
@@ -803,12 +798,6 @@ export function checkInterfaceDeclaration(c: Checker, node: Node): void {
   checkTypeParameters(c, decl.typeParameters);
   checkTypeNameIsReserved(c, decl.name, Diagnostics.Interface_name_cannot_be_0);
   checkExportsOnMergedDeclarations(c, node);
-  const symbol = getSymbolOfDeclaration(c, node);
-  if (symbol !== undefined) {
-    const t = getDeclaredTypeOfSymbol(c, symbol);
-    getBaseTypes(c, t);
-    getIndexInfosOfType(c, t);
-  }
   checkInterfaceHeritage(c, node);
   if (decl.heritageClauses !== undefined) checkHeritageClauses(c, decl.heritageClauses, false);
   for (
