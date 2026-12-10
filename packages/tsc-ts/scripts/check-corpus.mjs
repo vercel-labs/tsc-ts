@@ -110,16 +110,18 @@ function run(command, batch) {
 // Returns the diagnostics, or `{ timedOut }` when the file did not finish within the per-file timeout.
 function runOne(command, file) {
   return new Promise((done) => {
-    const started = performance.now();
-    const child = spawn(command[0], [...command.slice(1), file, libs], {
-      timeout: fileTimeout,
-      killSignal: 'SIGKILL',
-      env,
-    });
+    const child = spawn(command[0], [...command.slice(1), file, libs], { env });
     const chunks = [];
+    // Whether the timer fired, not the elapsed time: a run that finishes just before the deadline
+    // finishes, and any positive timeout is honoured.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, fileTimeout);
     child.stdout.on('data', (d) => chunks.push(d));
     child.on('close', (exitCode) => {
-      const timedOut = performance.now() - started >= fileTimeout - 1000;
+      clearTimeout(timer);
       const lines = Buffer.concat(chunks)
         .toString('utf8')
         .split('\n')
