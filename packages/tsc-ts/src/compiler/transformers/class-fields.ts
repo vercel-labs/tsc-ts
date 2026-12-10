@@ -1228,7 +1228,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitCallExpression(node: CallExpression): Node {
     const factory = this.factory;
-    const callee = node.expression;
+    const callee = skipOuterExpressions(node.expression, OuterExpressionKinds.All);
     if (
       callee instanceof PropertyAccessExpression &&
       callee.name instanceof PrivateIdentifier &&
@@ -1236,7 +1236,11 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // `obj.#x()` binds `this`: `__classPrivateFieldGet(obj, _C_instances, "m", _C_x).call(obj)`.
       const binding = this.createCallBinding(callee);
-      const target = this.visitNode(binding.target)!;
+      const target = factory.restoreOuterExpressions(
+        node.expression,
+        this.visitNode(binding.target)!,
+        OuterExpressionKinds.All,
+      );
       const args: Node[] = [this.visitNode(binding.thisArg)!];
       const visitedArgs = this.visitNodes(node.arguments)!.nodes;
       for (let i = 0; i < visitedArgs.length; i++) args.push(visitedArgs[i]);
@@ -1251,7 +1255,8 @@ export class ClassFieldsTransformer extends Transformer {
       );
       return factory.updateCallExpression(node, call, undefined, undefined, factory.createNodeList(args), node.flags);
     }
-    const data = this.staticSuperData(callee);
+    // The super-call rewrite is for a plain `super.x(...)`; an optional chain stays optional.
+    const data = this.staticSuperData(node.expression);
     if (data !== undefined && data.classConstructor !== undefined) {
       // `super.f(...)` becomes `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`.
       const invocation = factory.createFunctionCallCall(
@@ -1267,7 +1272,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitTaggedTemplateExpression(node: TaggedTemplateExpression): Node {
     const factory = this.factory;
-    const tag = node.tag;
+    const tag = skipOuterExpressions(node.tag, OuterExpressionKinds.All);
     if (
       tag instanceof PropertyAccessExpression &&
       tag.name instanceof PrivateIdentifier &&
@@ -1275,8 +1280,13 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // A private tag binds `this` with `.bind`.
       const binding = this.createCallBinding(tag);
+      const target = factory.restoreOuterExpressions(
+        node.tag,
+        this.visitNode(binding.target)!,
+        OuterExpressionKinds.All,
+      );
       const bound = factory.createCallExpression(
-        factory.createPropertyAccessExpression(this.visitNode(binding.target)!, factory.createIdentifier('bind')),
+        factory.createPropertyAccessExpression(target, factory.createIdentifier('bind')),
         [this.visitNode(binding.thisArg)!],
       );
       return factory.updateTaggedTemplateExpression(
