@@ -12,6 +12,8 @@ import {
   NodeFlags,
   type OptionalTypeNode,
   type QualifiedName,
+  type PropertyAccessExpression,
+  type ImportTypeNode,
   type RestTypeNode,
   type TemplateLiteralTypeNode,
   type TemplateLiteralTypeSpan,
@@ -302,8 +304,58 @@ function getTypeFromTypeNodeWorker(c: Checker, node: Node): Type {
     }
     case SyntaxKind.ImportType:
       return getTypeFromImportTypeNode(c, node);
+    case SyntaxKind.Identifier:
+    case SyntaxKind.QualifiedName:
+    case SyntaxKind.PropertyAccessExpression:
+      return getDeclaredTypeOfTypeNameNode(c, node);
   }
   return c.errorType;
+}
+
+/** The `import("m").Name` whose qualifier `node` is a part of, through any qualified-name chain. */
+function enclosingImportTypeQualifier(node: Node): Node | undefined {
+  let current = node;
+  while (
+    current.parent !== undefined &&
+    current.parent.kind === SyntaxKind.QualifiedName &&
+    (current.parent as QualifiedName).right === current
+  )
+    current = current.parent;
+  const parent = current.parent;
+  return parent !== undefined &&
+    parent.kind === SyntaxKind.ImportType &&
+    (parent as ImportTypeNode).qualifier === current
+    ? parent
+    : undefined;
+}
+
+/**
+ * A name inside a type reference is not a type node, but `isPartOfTypeNode` treats it as one. It answers the
+ * declared type of the symbol it names; the right side of a qualified name or the name of a property access
+ * resolves as the whole entity name it belongs to.
+ */
+function getDeclaredTypeOfTypeNameNode(c: Checker, node: Node): Type {
+  // A qualifier of an import type is not resolved by name; resolve the import first, as tsc does, and
+  // take the symbol the import stored for it.
+  const importType = enclosingImportTypeQualifier(node);
+  if (importType !== undefined) {
+    getTypeFromImportTypeNode(c, importType);
+    // Only the symbol the import resolved: a missing export must not fall back to a local name.
+    const qualifierSymbol = c.resolvedSymbols.get(node.id);
+    return qualifierSymbol === undefined || qualifierSymbol === c.unknownSymbol
+      ? c.errorType
+      : getDeclaredTypeOfSymbol(c, qualifierSymbol);
+  }
+  let name = node;
+  const parent = node.parent;
+  if (
+    parent !== undefined &&
+    ((parent.kind === SyntaxKind.QualifiedName && (parent as QualifiedName).right === node) ||
+      (parent.kind === SyntaxKind.PropertyAccessExpression && (parent as PropertyAccessExpression).name === node))
+  )
+    name = parent;
+  const symbol = resolveEntityName(c, name, SymbolFlags.Type, true /*ignoreErrors*/, false, undefined);
+  return symbol === undefined ? c.errorType : getDeclaredTypeOfSymbol(c, symbol);
 }
 
 export function getTypeFromThisTypeNode(c: Checker, node: Node): Type {
