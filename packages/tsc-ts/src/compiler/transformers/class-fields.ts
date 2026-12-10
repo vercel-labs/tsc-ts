@@ -1,6 +1,7 @@
 // Lowers class fields, private names, static blocks and `accessor` fields: initializers move to
 // the constructor (useDefineForClassFields: false, or targets before ES2022), private members
 // become WeakMaps, WeakSets and hoisted functions, and static `this` and `super` refer to the class.
+import { isLogicalOrCoalescingAssignmentOperator } from '../binder-utilities.js';
 import {
   ArrayLiteralExpression,
   BinaryExpression,
@@ -1458,9 +1459,21 @@ export class ClassFieldsTransformer extends Transformer {
     receiverExpression: Node,
     rightExpression: Node,
     operator: SyntaxKind,
+    suppressReceiverComments = false,
   ): Node {
     const factory = this.factory;
     let receiver = this.visitNode(receiverExpression)!;
+    if (isLogicalOrCoalescingAssignmentOperator(operator)) {
+      // `obj.#x ||= rhs` keeps short-circuiting: `__classPrivateFieldGet(...) || (__classPrivateFieldSet(...) = rhs)`.
+      const copiable = this.createCopiableReceiver(receiver);
+      const initialize = copiable.initialize !== undefined ? copiable.initialize : copiable.read;
+      const setterReceiver = this.shallowClone(copiable.read);
+      return factory.createBinaryExpression(
+        this.createPrivateIdentifierAccessHelper(info, initialize),
+        nonAssignmentOperatorForCompoundAssignment(operator),
+        this.createPrivateIdentifierAssignment(info, setterReceiver, rightExpression, SyntaxKind.EqualsToken, true),
+      );
+    }
     let right = this.visitNode(rightExpression)!;
     if (isCompoundAssignment(operator)) {
       const copiable = this.createCopiableReceiver(receiver);
@@ -1472,6 +1485,7 @@ export class ClassFieldsTransformer extends Transformer {
       );
     }
     this.context.setCommentRange(receiver, -1, receiver.end);
+    if (suppressReceiverComments) this.context.addEmitFlags(receiver, EmitFlags.NoComments);
     const state = info.brandCheckIdentifier!;
     switch (info.kind) {
       case PrivateKind.Accessor:
