@@ -103,9 +103,12 @@ export function buildDriver() {
   return [process.execPath, '--stack-size=16000', join(out, 'drivers/parse.js')];
 }
 
-export function run(argv) {
+export function run(argv, timeout) {
   return new Promise((done) => {
-    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(argv[0], argv.slice(1), {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(timeout === undefined ? {} : { timeout, killSignal: 'SIGKILL' }),
+    });
     const chunks = [];
     const errors = [];
     child.stdout.on('data', (d) => chunks.push(d));

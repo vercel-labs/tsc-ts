@@ -8,9 +8,16 @@
 // Usage: node scripts/emit-corpus.mjs [--native BINARY] [--jobs N] [--limit N] [--sets A,B] [DIR|FILE ...]
 // A native BINARY needs a large stack for the deeply nested cases: run `ulimit -s unlimited` first.
 import { writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { cases, listFiles, materialize } from '../tests/parser-cases.mjs';
-import { buildEmitDriver, compareEmits, emittable, isCommonJSHang, materializeGrouped } from '../tests/emit-cases.mjs';
+import {
+  buildEmitDriver,
+  compareEmits,
+  compareUnitAlone,
+  emittable,
+  isCommonJSHang,
+  materializeGrouped,
+} from '../tests/emit-cases.mjs';
 import { tempDir } from '../tests/temp.mjs';
 
 const args = process.argv.slice(2);
@@ -31,6 +38,8 @@ const testFiles = inputs.flatMap(listFiles);
 const { paths } = materialize(testFiles, 'tsc-ts-emit-cases-');
 const units = paths.filter((unit) => emittable.test(unit.path)).slice(0, limit);
 const unitsRoot = dirname(dirname(units[0].path));
+const unitOf = (path) => path.split('/')[0];
+const confirmTimeout = Number(process.env.EMIT_CONFIRM_TIMEOUT ?? 60_000);
 const groupedRoot = tempDir('tsc-ts-emit-packages-');
 const groupedUnits = materializeGrouped(testFiles, groupedRoot).slice(0, limit);
 
@@ -107,15 +116,35 @@ for (const [label, flags] of [
   const byUnit = new Map(setUnits.map((u) => [u.path.slice(root.length + 1).split('/')[0], u.source]));
   const failures = result.failures.filter((unit) => checkerDependentReason(byUnit.get(unit)) === undefined);
   const dependent = result.failures.filter((unit) => checkerDependentReason(byUnit.get(unit)) !== undefined);
+  // Confirm every failed unit with both compilers alone: a shared batch process can change the output,
+  // and a unit that never finishes is a hang rather than a difference.
+  const setUnitsByUnit = new Map();
+  for (const unit of setUnits) {
+    const key = unitOf(relative(root, unit.path));
+    const list = setUnitsByUnit.get(key);
+    if (list === undefined) setUnitsByUnit.set(key, [unit.path]);
+    else list.push(unit.path);
+  }
+  const differing = [];
+  let batchOnly = 0;
+  let timedOut = 0;
+  let crashed = 0;
+  for (const unit of failures) {
+    const outcome = await compareUnitAlone(command, root, setUnitsByUnit.get(unit), flags, confirmTimeout);
+    if (outcome === 'match') batchOnly++;
+    else if (outcome === 'timeout') timedOut++;
+    else if (outcome === 'crash') crashed++;
+    else differing.push(unit);
+  }
   const compared = result.units - result.unsupported - dependent.length - result.crashes.length;
   console.log(
-    `${label}: ${compared - failures.length}/${compared} match (${result.unsupported} units use unsupported syntax, ${dependent.length} need the checker, ${result.crashes.length} crash tsgo)`,
+    `${label}: ${compared - differing.length - timedOut - crashed}/${compared} match (${result.unsupported} units use unsupported syntax, ${dependent.length} need the checker, ${result.crashes.length} crash tsgo, ${batchOnly} differ only in a batch, ${timedOut} timed out, ${crashed} crashed)`,
   );
   for (const unit of dependent)
     console.log(`  needs the checker (${checkerDependentReason(byUnit.get(unit))}): ${byUnit.get(unit)}`);
   if (process.env.EMIT_FAILURES !== undefined)
-    writeFileSync(process.env.EMIT_FAILURES + '.' + label, failures.map((unit) => byUnit.get(unit)).join('\n') + '\n');
-  for (const unit of failures.slice(0, 15)) console.log(`  ${byUnit.get(unit)} > ${join(root, unit)}`);
-  if (failures.length > 0) failed = true;
+    writeFileSync(process.env.EMIT_FAILURES + '.' + label, differing.map((unit) => byUnit.get(unit)).join('\n') + '\n');
+  for (const unit of differing.slice(0, 15)) console.log(`  ${byUnit.get(unit)} > ${join(root, unit)}`);
+  if (differing.length > 0 || timedOut > 0) failed = true;
 }
 process.exitCode = failed ? 1 : 0;

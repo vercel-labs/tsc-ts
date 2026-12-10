@@ -107,6 +107,33 @@ const unitOf = (path) => path.split('/')[0];
  * batches. Returns `{ units, unsupported, crashes, failures }`: counts of units and of units using
  * unsupported syntax, and the unit directories tsgo crashes on or whose outputs differ.
  */
+/**
+ * Compares one unit with both compilers alone, with a timeout: a batch's shared process can change
+ * what a file emits, and a unit that never finishes is not a difference. Returns 'match', 'differ',
+ * 'timeout' or 'crash'.
+ */
+export async function compareUnitAlone(command, unitsRoot, unitPaths, flags, timeout = 60_000) {
+  const dir = tempDir('tsc-ts-emit-alone-');
+  const expected = join(dir, 'expected');
+  const actual = join(dir, 'actual');
+  const args = [...baseFlags, ...flags, '--rootDir', unitsRoot];
+  const [theirs, mine] = await Promise.all([
+    run([tsgo, ...args, '--outDir', expected, ...unitPaths], timeout),
+    run([...command, ...args, '--outDir', actual, ...unitPaths], timeout),
+  ]);
+  if (theirs.code === null || mine.code === null) return 'timeout';
+  if (theirs.code !== 0 && mine.code !== 0 && theirs.stderr.includes('panic:')) return 'crash';
+  const expectedFiles = listOutputs(expected);
+  const actualFiles = listOutputs(actual);
+  const all = new Set([...expectedFiles, ...actualFiles]);
+  for (const file of all) {
+    const a = join(expected, file);
+    const b = join(actual, file);
+    if (!existsSync(a) || !existsSync(b) || !readFileSync(a).equals(readFileSync(b))) return 'differ';
+  }
+  return 'match';
+}
+
 export async function compareEmits(command, unitsRoot, paths, flags, jobs, batchSize = 150) {
   const dir = tempDir('tsc-ts-emit-out-');
   const failures = new Set();
