@@ -17,6 +17,7 @@ const { createNodeSystem } = await load('drivers/node-system.js');
 const { executeCommandLine } = await load('compiler/tsc-cli.js');
 const { CheckedProgram } = await load('compiler/program-checker.js');
 const { getTypeAtLocation } = await load('compiler/checker-services.js');
+const { getDeclaredTypeOfSymbol } = await load('compiler/checker-declared-types.js');
 const { typeToString } = await load('compiler/type-printer.js');
 
 const dir = tempDir('tsc-ts-type-reference-names-project-');
@@ -35,6 +36,9 @@ writeFileSync(
     'export declare class C implements NS.Bar { b: string }',
     'type Imported = import("./b").Foo;',
     'declare const imported: Imported;',
+    'declare class Missing { local: number }',
+    'type MissingImport = import("./b").Missing;',
+    'declare const missing: MissingImport;',
     '',
   ].join('\n'),
 );
@@ -48,13 +52,24 @@ function setup() {
 
 test('an import type qualifier resolves through the import, not the local scope', () => {
   const { checker, file } = setup();
-  const alias = file.statements.nodes[file.statements.nodes.length - 2];
+  const alias = file.statements.nodes.find((n) => n.name?.text === 'Imported');
   const importType = alias.type;
   const qualifier = importType.qualifier;
   // A local Foo exists and would shadow the qualifier if it were resolved by name.
   const imported = getTypeAtLocation(checker, importType);
   assert.equal(typeToString(checker, imported), 'Foo');
   assert.equal(getTypeAtLocation(checker, qualifier), imported);
+});
+
+test('a missing export of an import type does not fall back to a local name', () => {
+  const { checker, file } = setup();
+  const alias = file.statements.nodes.find((n) => n.name?.text === 'MissingImport');
+  const importType = alias.type;
+  const qualifier = importType.qualifier;
+  const local = getDeclaredTypeOfSymbol(checker, file.locals.get('Missing'));
+  assert.equal(typeToString(checker, local), 'Missing');
+  assert.equal(getTypeAtLocation(checker, qualifier), getTypeAtLocation(checker, importType));
+  assert.notEqual(getTypeAtLocation(checker, qualifier), local);
 });
 
 test('a name in a type reference has the declared type it names', () => {

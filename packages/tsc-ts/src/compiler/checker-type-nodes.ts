@@ -340,7 +340,8 @@ function getDeclaredTypeOfTypeNameNode(c: Checker, node: Node): Type {
   const importType = enclosingImportTypeQualifier(node);
   if (importType !== undefined) {
     getTypeFromImportTypeNode(c, importType);
-    const qualifierSymbol = getResolvedSymbol(c, node);
+    // Only the symbol the import resolved: a missing export must not fall back to a local name.
+    const qualifierSymbol = c.resolvedSymbols.get(node.id);
     return qualifierSymbol === undefined || qualifierSymbol === c.unknownSymbol
       ? c.errorType
       : getDeclaredTypeOfSymbol(c, qualifierSymbol);
