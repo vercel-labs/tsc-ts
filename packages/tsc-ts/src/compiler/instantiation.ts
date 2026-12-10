@@ -378,7 +378,9 @@ export function couldContainTypeVariables(c: Checker, type: Type): boolean {
               SymbolFlags.Class |
               SymbolFlags.TypeLiteral |
               SymbolFlags.ObjectLiteral)) !==
-            0 && declarationCount(type.symbol) !== 0 && !isModuleWrapperSymbol(type.symbol);
+            0 &&
+          declarationCount(type.symbol) !== 0 &&
+          !isModuleWrapperSymbol(type.symbol);
       }
       if (!result)
         result =
