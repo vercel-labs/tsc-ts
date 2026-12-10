@@ -103,16 +103,32 @@ export function buildDriver() {
   return [process.execPath, '--stack-size=16000', join(out, 'drivers/parse.js')];
 }
 
-export function run(argv) {
+export function run(argv, timeout) {
   return new Promise((done) => {
     const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     const errors = [];
+    // Whether the deadline killed the child, rather than the child dying on its own signal.
+    let timedOut = false;
+    const timer =
+      timeout === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+          }, timeout);
     child.stdout.on('data', (d) => chunks.push(d));
     child.stderr.on('data', (d) => errors.push(d));
-    child.on('close', (code) =>
-      done({ code, stdout: Buffer.concat(chunks), stderr: Buffer.concat(errors).toString() }),
-    );
+    child.on('close', (code, signal) => {
+      if (timer !== undefined) clearTimeout(timer);
+      done({
+        code,
+        signal,
+        timedOut,
+        stdout: Buffer.concat(chunks),
+        stderr: Buffer.concat(errors).toString(),
+      });
+    });
   });
 }
 
