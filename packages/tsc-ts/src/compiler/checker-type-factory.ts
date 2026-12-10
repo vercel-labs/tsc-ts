@@ -1789,6 +1789,8 @@ class OrderedTypeSet {
   private static readonly INDEX_AFTER = 8;
   readonly values: Type[] = [];
   private index: Set<Type> | undefined;
+  /** The enum literal types in the set, by the plain value they denote, once it has any. */
+  enumLiterals: Map<string | number, Type> | undefined;
   includes = 0;
 
   has(t: Type): boolean {
@@ -1800,6 +1802,7 @@ class OrderedTypeSet {
     this.values.push(t);
     if (this.index !== undefined) this.index.add(t);
     else if (this.values.length > OrderedTypeSet.INDEX_AFTER) this.index = new Set(this.values);
+    if (isEnumLiteral(t)) (this.enumLiterals ??= new Map()).set(literalValueKey(t), t);
   }
 
   /** Puts `newValue` where `oldValue` was, keeping the order. */
@@ -1811,12 +1814,29 @@ class OrderedTypeSet {
       this.index.delete(oldValue);
       this.index.add(newValue);
     }
+    if (isEnumLiteral(oldValue)) this.enumLiterals?.delete(literalValueKey(oldValue));
+    if (isEnumLiteral(newValue)) (this.enumLiterals ??= new Map()).set(literalValueKey(newValue), newValue);
     return true;
   }
 }
 
 function addTypesToIntersection(c: Checker, set: OrderedTypeSet, types: readonly Type[]): void {
-  for (const t of types) addTypeToIntersection(c, set, getRegularTypeOfLiteralType(c, t));
+  for (const t of types) {
+    addTypeToIntersection(c, set, getRegularTypeOfLiteralType(c, t));
+    // Two distinct unit types, or a unit and its disjoint domain, reduce to never: stop.
+    if ((set.includes & TypeFlags.Never) !== 0) return;
+  }
+}
+
+function isEnumLiteral(t: Type): boolean {
+  return (
+    (t.flags & TypeFlags.EnumLiteral) !== 0 && (t.flags & (TypeFlags.StringLiteral | TypeFlags.NumberLiteral)) !== 0
+  );
+}
+
+/** The plain value an enum literal denotes, as the key of the set's enum-literal index. */
+function literalValueKey(t: Type): string | number {
+  return (t.flags & TypeFlags.StringLiteral) !== 0 ? (t as LiteralType).stringValue : (t as LiteralType).numberValue;
 }
 
 function addTypeToIntersection(c: Checker, set: OrderedTypeSet, t: Type): void {
@@ -1849,11 +1869,15 @@ function addTypeToIntersection(c: Checker, set: OrderedTypeSet, t: Type): void {
             set.includes |= flags & TypeFlags.IncludesMask;
             return;
           }
-        } else if ((t.flags & TypeFlags.StringOrNumberLiteral) !== 0 && (set.includes & TypeFlags.EnumLiteral) !== 0) {
-          for (const existing of set.values) if (getMatchingNonEnumLiteral(c, existing) === t) return;
-        }
+        } else if (
+          (t.flags & TypeFlags.StringOrNumberLiteral) !== 0 &&
+          (set.includes & TypeFlags.EnumLiteral) !== 0 &&
+          // An enum member with the same value is already in the set: the plain literal adds nothing.
+          set.enumLiterals?.has(literalValueKey(t))
+        )
+          return;
         // Two distinct unit types reduce to never; NonPrimitive triggers that.
-        set.includes |= TypeFlags.NonPrimitive;
+        set.includes |= TypeFlags.Never;
       }
       set.add(t);
     }
