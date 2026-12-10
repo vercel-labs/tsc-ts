@@ -789,14 +789,19 @@ export function checkInterfaceHeritage(c: Checker, node: Node): void {
       const typeWithThis = getTypeWithThisArgument(c, t, undefined, false);
       // Later checks run only when inherited properties agree.
       if (checkInheritedPropertiesAreIdentical(c, t, firstName)) {
-        for (const baseType of getBaseTypes(c, t))
+        for (const baseType of getBaseTypes(c, t)) {
+          const message =
+            (baseType.flags & TypeFlags.TypeParameter) !== 0
+              ? Diagnostics.Interface_0_cannot_extend_type_parameter_1
+              : Diagnostics.Interface_0_incorrectly_extends_interface_1;
           checkTypeAssignableTo(
             c,
             typeWithThis,
             getTypeWithThisArgument(c, baseType, t.thisType, false),
             firstName,
-            Diagnostics.Interface_0_incorrectly_extends_interface_1,
+            message,
           );
+        }
         checkIndexConstraints(c, t, symbol, false);
       }
     }
