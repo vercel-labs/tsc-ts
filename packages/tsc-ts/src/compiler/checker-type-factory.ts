@@ -1801,6 +1801,18 @@ class OrderedTypeSet {
     if (this.index !== undefined) this.index.add(t);
     else if (this.values.length > OrderedTypeSet.INDEX_AFTER) this.index = new Set(this.values);
   }
+
+  /** Puts `newValue` where `oldValue` was, keeping the order. */
+  replace(oldValue: Type, newValue: Type): boolean {
+    const at = this.values.indexOf(oldValue);
+    if (at < 0) return false;
+    this.values[at] = newValue;
+    if (this.index !== undefined) {
+      this.index.delete(oldValue);
+      this.index.add(newValue);
+    }
+    return true;
+  }
 }
 
 function addTypesToIntersection(c: Checker, set: OrderedTypeSet, types: readonly Type[]): void {
@@ -1829,9 +1841,20 @@ function addTypeToIntersection(c: Checker, set: OrderedTypeSet, t: Type): void {
       t = c.undefinedType;
     }
     if (!set.has(t)) {
-      // Two distinct unit types reduce to never; NonPrimitive triggers that.
-      if ((t.flags & TypeFlags.Unit) !== 0 && (set.includes & TypeFlags.Unit) !== 0)
+      if ((t.flags & TypeFlags.Unit) !== 0 && (set.includes & TypeFlags.Unit) !== 0) {
+        // An enum member is a subtype of the plain literal with the same value.
+        if ((t.flags & TypeFlags.EnumLiteral) !== 0) {
+          const literal = getMatchingNonEnumLiteral(c, t);
+          if (literal !== undefined && set.replace(literal, t)) {
+            set.includes |= flags & TypeFlags.IncludesMask;
+            return;
+          }
+        } else if ((t.flags & TypeFlags.StringOrNumberLiteral) !== 0 && (set.includes & TypeFlags.EnumLiteral) !== 0) {
+          for (const existing of set.values) if (getMatchingNonEnumLiteral(c, existing) === t) return;
+        }
+        // Two distinct unit types reduce to never; NonPrimitive triggers that.
         set.includes |= TypeFlags.NonPrimitive;
+      }
       set.add(t);
     }
   }
@@ -2093,8 +2116,26 @@ function intersectUnionsOfPrimitiveTypes(c: Checker, types: Type[]): boolean {
 }
 
 function eachUnionContains(c: Checker, unionTypes: Type[], t: Type): boolean {
-  for (const type of unionTypes) if (!unionContainsTypeOrPrimitive(c, type as UnionType, t, true)) return false;
+  const literal = getMatchingNonEnumLiteral(c, t);
+  for (const type of unionTypes)
+    if (
+      !unionContainsTypeOrPrimitive(c, type as UnionType, t, true) &&
+      (literal === undefined || !unionContainsType(c, type as UnionType, literal))
+    )
+      return false;
   return true;
+}
+
+/**
+ * The plain literal with the same value as an enum member, looked up without creating a type.
+ */
+function getMatchingNonEnumLiteral(c: Checker, t: Type): Type | undefined {
+  if ((t.flags & TypeFlags.EnumLiteral) !== 0) {
+    const literal = t as LiteralType;
+    if ((t.flags & TypeFlags.StringLiteral) !== 0) return c.stringLiteralTypes.get(literal.stringValue);
+    if ((t.flags & TypeFlags.NumberLiteral) !== 0) return c.numberLiteralTypes.get(literal.numberValue);
+  }
+  return undefined;
 }
 
 /**
@@ -2183,7 +2224,15 @@ function addCrossProductIntersections(
   const candidates = (t.flags & TypeFlags.Union) !== 0 ? typesOf(t) : [t];
   for (const candidate of candidates) {
     const candidateUnit = getIntersectionUnitType(c, candidate);
-    if (candidateUnit !== undefined && unit !== undefined && candidateUnit !== unit) continue;
+    if (
+      candidateUnit !== undefined &&
+      unit !== undefined &&
+      candidateUnit !== unit &&
+      // An enum member and the plain literal with the same value intersect to the enum member.
+      getMatchingNonEnumLiteral(c, candidateUnit) !== unit &&
+      getMatchingNonEnumLiteral(c, unit) !== candidateUnit
+    )
+      continue;
     constituents[index] = candidate;
     addCrossProductIntersections(c, types, flags, constituents, index + 1, unit ?? candidateUnit, intersections);
   }
