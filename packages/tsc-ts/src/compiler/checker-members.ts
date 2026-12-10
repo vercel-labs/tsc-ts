@@ -2628,7 +2628,24 @@ function hasConstrainedTypeData(t: Type): boolean {
   );
 }
 
-export function getResolvedBaseConstraint(c: Checker, t: Type, stack?: RecursionId[]): Type {
+/** A type on the base-constraint walk: its recursion identity and the id it was created with. */
+interface BaseConstraintFrame {
+  identity: RecursionId;
+  id: number;
+}
+
+/**
+ * Whether the walk already visited a type with this identity at an id no higher than `id`. Type ids
+ * follow creation order: expanding instantiations (`Foo<T>` -> `Foo<Foo<T>>`) create higher ids,
+ * while walking into the object type of an indexed access (`T["a"]["a"]` -> `T["a"]`) moves to lower
+ * ids and terminates.
+ */
+function repeatsInBaseConstraintWalk(identity: RecursionId, id: number, stack: BaseConstraintFrame[]): boolean {
+  for (const frame of stack) if (frame.identity === identity && id >= frame.id) return true;
+  return false;
+}
+
+export function getResolvedBaseConstraint(c: Checker, t: Type, stack?: BaseConstraintFrame[]): Type {
   if (!hasConstrainedTypeData(t)) return t;
   if (t.resolvedBaseConstraint !== undefined) return t.resolvedBaseConstraint;
   const side = sideOf(c, t);
@@ -2638,8 +2655,8 @@ export function getResolvedBaseConstraint(c: Checker, t: Type, stack?: Recursion
   // At least 10 levels; up to 50 without deeply nested types on the stack.
   const identity = getRecursionIdentity(c, t);
   const current = stack ?? [];
-  if (current.length < 10 || (current.length < 50 && !current.includes(identity)))
-    constraint = computeBaseConstraint(c, getSimplifiedType(c, t, false), current.concat([identity]));
+  if (current.length < 10 || (current.length < 50 && !repeatsInBaseConstraintWalk(identity, t.id, current)))
+    constraint = computeBaseConstraint(c, getSimplifiedType(c, t, false), current.concat([{ identity, id: t.id }]));
   if (!popTypeResolution(c)) {
     if ((t.flags & TypeFlags.TypeParameter) !== 0) {
       const errorNode = getConstraintDeclaration(t);
@@ -2653,7 +2670,7 @@ export function getResolvedBaseConstraint(c: Checker, t: Type, stack?: Recursion
   return constraint;
 }
 
-function computeBaseConstraint(c: Checker, t: Type, stack: RecursionId[]): Type | undefined {
+function computeBaseConstraint(c: Checker, t: Type, stack: BaseConstraintFrame[]): Type | undefined {
   const flags = t.flags;
   if ((flags & TypeFlags.TypeParameter) !== 0) {
     const constraint = getConstraintFromTypeParameter(c, t);
@@ -2753,7 +2770,7 @@ function computeBaseConstraint(c: Checker, t: Type, stack: RecursionId[]): Type 
   return t;
 }
 
-function getNextBaseConstraint(c: Checker, t: Type | undefined, stack: RecursionId[]): Type | undefined {
+function getNextBaseConstraint(c: Checker, t: Type | undefined, stack: BaseConstraintFrame[]): Type | undefined {
   if (t === undefined) return undefined;
   const constraint = getResolvedBaseConstraint(c, t, stack);
   return constraint === c.noConstraintType || constraint === c.circularConstraintType ? undefined : constraint;
