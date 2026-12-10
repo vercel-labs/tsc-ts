@@ -15,7 +15,7 @@ import {
   BreakStatement,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   ClassDeclaration,
   ClassExpression,
@@ -28,6 +28,7 @@ import {
   ConstructorTypeNode,
   ContinueStatement,
   DebuggerStatement,
+  DefaultClause,
   Decorator,
   DeleteExpression,
   DoStatement,
@@ -584,6 +585,12 @@ class Decoder {
     throw unexpected(node);
   }
 
+  typeReferenceNode(bit: number): TypeReferenceNode {
+    const node = this.required(bit);
+    if (node instanceof TypeReferenceNode) return node as TypeReferenceNode;
+    throw unexpected(node);
+  }
+
   expressionWithTypeArguments(bit: number): ExpressionWithTypeArguments {
     const node = this.required(bit);
     if (node instanceof ExpressionWithTypeArguments) return node as ExpressionWithTypeArguments;
@@ -635,8 +642,9 @@ class Decoder {
       case SyntaxKind.CaseBlock:
         return new CaseBlock(this.requiredList(0));
       case SyntaxKind.CaseClause:
+        return new CaseClause(this.required(0), this.requiredList(1));
       case SyntaxKind.DefaultClause:
-        return new CaseOrDefaultClause(kind, this.node(0), this.requiredList(1));
+        return new DefaultClause(this.requiredList(0));
       case SyntaxKind.ThrowStatement:
         return new ThrowStatement(this.required(0));
       case SyntaxKind.TryStatement:
@@ -1014,9 +1022,9 @@ class Decoder {
       case SyntaxKind.ParenthesizedType:
         return new ParenthesizedTypeNode(this.required(0));
       case SyntaxKind.FunctionType:
-        return new FunctionTypeNode(this.list(0), this.requiredList(1), this.node(2));
+        return new FunctionTypeNode(this.list(0), this.requiredList(1), this.node(2)!);
       case SyntaxKind.ConstructorType:
-        return new ConstructorTypeNode(this.modifiers(0), this.list(1), this.requiredList(2), this.node(3));
+        return new ConstructorTypeNode(this.modifiers(0), this.list(1), this.requiredList(2), this.node(3)!);
       case SyntaxKind.TemplateLiteralType:
         return new TemplateLiteralTypeNode(this.templateHead(0), this.requiredList(1));
       case SyntaxKind.TemplateLiteralTypeSpan:
@@ -1086,9 +1094,9 @@ class Decoder {
       case SyntaxKind.JSDocSeeTag:
         return new JSDocSeeTag(this.requiredIdentifier(0), this.node(1), this.list(2));
       case SyntaxKind.JSDocImplementsTag:
-        return new JSDocImplementsTag(this.requiredIdentifier(0), this.expressionWithTypeArguments(1), this.list(2));
+        return new JSDocImplementsTag(this.requiredIdentifier(0), this.typeReferenceNode(1), this.list(2));
       case SyntaxKind.JSDocAugmentsTag:
-        return new JSDocAugmentsTag(this.requiredIdentifier(0), this.expressionWithTypeArguments(1), this.list(2));
+        return new JSDocAugmentsTag(this.requiredIdentifier(0), this.typeReferenceNode(1), this.list(2));
       case SyntaxKind.JSDocSatisfiesTag:
         return new JSDocSatisfiesTag(this.requiredIdentifier(0), this.required(1), this.list(2));
       case SyntaxKind.JSDocThrowsTag:
@@ -1108,9 +1116,14 @@ class Decoder {
       case SyntaxKind.JSDocOverloadTag:
         return new JSDocOverloadTag(this.requiredIdentifier(0), this.required(1), this.list(2));
       case SyntaxKind.JSDocTypedefTag:
-        return new JSDocTypedefTag(this.requiredIdentifier(0), this.node(1), this.node(2), this.list(3));
+        return new JSDocTypedefTag(
+          this.requiredIdentifier(0),
+          this.node(1) as JSDocTypeExpression | JSDocTypeLiteral | undefined,
+          this.node(2),
+          this.list(3),
+        );
       case SyntaxKind.JSDocSignature:
-        return new JSDocSignature(this.list(0), this.requiredList(1), this.node(2));
+        return new JSDocSignature(this.list(0), this.requiredList(1), this.node(2) as JSDocReturnTag | undefined);
       case SyntaxKind.JSDocNameReference:
         return new JSDocNameReference(this.node(0));
       case SyntaxKind.ModuleDeclaration:

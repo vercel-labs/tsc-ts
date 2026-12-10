@@ -166,19 +166,27 @@ function optionJson(option: OptionDeclaration, options: CompilerOptions, paths: 
   if (typeof value === 'string') {
     return JSON.stringify(option.isFilePath === true ? paths.relativeToConfig(value) : value);
   }
+  if (option.name === 'paths' && !Array.isArray(value)) {
+    // A pattern to substitutions, as written; the config file's own values are relative to it.
+    const entries: string[] = [];
+    const pathsValue = value as ReadonlyMap<string, readonly string[] | undefined>;
+    for (const [pattern, substitutions] of pathsValue)
+      entries.push(`${JSON.stringify(pattern)}: ${JSON.stringify(substitutions ?? [])}`);
+    return `{${entries.join(',')}}`;
+  }
   const element = option.element;
   if (element?.isFilePath === true)
     return jsonArray(
-      value.map((path) => paths.relativeToConfig(path)),
+      (value as readonly string[]).map((path) => paths.relativeToConfig(path)),
       2,
     );
   // `lib` holds file names; show the first name selecting each.
   if (element?.values !== undefined)
     return jsonArray(
-      value.map((item) => enumNameOf(element, item) ?? item),
+      (value as readonly string[]).map((item) => enumNameOf(element, item) ?? item),
       2,
     );
-  return jsonArray(value, 2);
+  return jsonArray(value as readonly string[], 2);
 }
 
 function impliedJson(option: OptionDeclaration, options: CompilerOptions): string | undefined {

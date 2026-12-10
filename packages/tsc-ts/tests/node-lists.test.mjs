@@ -10,15 +10,16 @@ const load = (path) => import(pathToFileURL(join(out, path)).href);
 const { ClassDeclaration, FunctionDeclaration } = await load('compiler/ast.js');
 const { parseSourceFile } = await load('compiler/parser.js');
 
+// A heritage type written with `extends` is an ExpressionWithTypeArguments; 7.1 hands the
+// @implements tag's TypeReference over as it is.
+const nameOf = (type) => (type.typeName !== undefined ? type.typeName.text : type.expression.text);
+
 test('an @implements tag on a class with an empty implements clause leaves other empty lists empty', () => {
   const js = parseSourceFile('a.js', '/** @implements {I} */\nclass A implements {}\n');
   const cls = js.statements.nodes[0];
   assert.ok(cls instanceof ClassDeclaration);
   const types = cls.heritageClauses.nodes[0].types.nodes;
-  assert.deepEqual(
-    types.map((t) => t.expression.text),
-    ['I'],
-  );
+  assert.deepEqual(types.map(nameOf), ['I']);
   const ts = parseSourceFile('b.ts', 'function f() {}\n');
   const fn = ts.statements.nodes[0];
   assert.ok(fn instanceof FunctionDeclaration);
@@ -29,7 +30,7 @@ test('an @implements tag adds a clause after an existing extends clause', () => 
   const js = parseSourceFile('a.js', '/** @implements {I} */\nclass A extends B {}\n');
   const cls = js.statements.nodes[0];
   assert.deepEqual(
-    cls.heritageClauses.nodes.map((c) => c.types.nodes.map((t) => t.expression.text)),
+    cls.heritageClauses.nodes.map((c) => c.types.nodes.map(nameOf)),
     [['B'], ['I']],
   );
 });
