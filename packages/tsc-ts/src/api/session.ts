@@ -257,6 +257,11 @@ export class Session {
   private timing: ServerTiming | undefined;
   // Whether replies name objects the client holds by their ids (proto.InitializeParams).
   private objectReferences = false;
+  // The snapshot kept at the end of the last client, for the next client to resume (0: none).
+  private retainedSnapshot = 0;
+  // Whether the current client has not made a snapshot request yet, so a createSnapshot can drop a retained snapshot it
+  // does not resume.
+  private clientStart = false;
   // File contents and parsed files kept across snapshots.
   private readonly files: backend.SessionFiles;
   // The projects the live snapshots keep. One no snapshot keeps any more is disposed, which frees its
@@ -273,20 +278,43 @@ export class Session {
     }
   }
 
-  // Ends a client's session (`--listen`): drops its snapshots and timing, and forgets the file contents and real
-  // paths it read, so the next client sees what a new server would. Parsed files stay, and a later project reuses
-  // one whose text is unchanged.
-  reset(): void {
-    const projects = [...this.liveProjects];
-    this.snapshots.clear();
-    this.liveProjects.clear();
-    this.nextSnapshotId = 1;
+  // Ends a client's session (`--listen`): keeps the project of its newest snapshot for the next client to resume,
+  // frees the projects of older snapshots, and forgets the file contents the client read, so a client that does not
+  // resume reads every file again as from a new server. Parsed files stay, so a resuming client's unchanged files keep
+  // their syntax trees; it names the kept snapshot in updateSnapshot and sends the changes it made as file
+  // notifications.
+  retainForNextClient(): void {
+    let newest = 0;
+    for (const id of this.snapshots.keys()) if (id > newest) newest = id;
+    for (const id of this.snapshots.keys()) if (id !== newest) this.snapshots.delete(id);
+    // The kept project's linked paths stay, so a change reported by a real path invalidates its linked file. The
+    // parsed files stay for the next client whether it resumes the snapshot or not.
+    this.files.resetForClient(newest !== 0);
+    this.retainFiles(true);
     this.leases.clear();
     this.nextLeaseId = 1;
+    this.nextSnapshotId = newest + 1;
+    this.retainedSnapshot = newest;
     this.objectReferences = false;
-    this.files.reset();
-    this.disposeProjects(projects);
     this.resetServerTiming();
+  }
+
+  // Notes that a new client connected: a createSnapshot from it drops a snapshot kept for resuming, and starts the
+  // snapshot ids over, so a client that does not resume gets the ids a new server gives.
+  beginClient(): void {
+    this.clientStart = true;
+  }
+
+  // Drops the snapshot kept for a client that did not resume it, and frees its project.
+  private discardRetained(): void {
+    if (this.retainedSnapshot === 0) return;
+    this.snapshots.delete(this.retainedSnapshot);
+    this.retainedSnapshot = 0;
+    this.nextSnapshotId = 1;
+    // The client opens a project afresh: its linked paths are not the kept project's, but the parsed files stay
+    // for the project it opens.
+    this.files.resetForClient(false);
+    this.retainFiles(true);
   }
 
   // Handles a request whose payload is its JSON params, or for `echo`, any bytes.
@@ -579,12 +607,22 @@ export class Session {
 
   // A new snapshot, with nothing opened before it.
   private createSnapshot(params: proto.SnapshotChangesParams | null): proto.SnapshotResponse {
+    if (this.clientStart) {
+      this.discardRetained();
+      this.clientStart = false;
+    }
     return this.deriveSnapshot(undefined, params ?? {});
   }
 
   // A new snapshot from a base snapshot, with changes.
   private updateSnapshot(params: proto.UpdateSnapshotParams | null): proto.SnapshotResponse {
-    return this.deriveSnapshot(this.snapshot(params?.snapshot), params?.changes ?? {});
+    const base = this.snapshot(params?.snapshot);
+    if (this.clientStart) {
+      // Resuming the snapshot kept for this client keeps its project; any other base is the client's own.
+      this.clientStart = false;
+      if (base.id === this.retainedSnapshot) this.retainedSnapshot = 0;
+    }
+    return this.deriveSnapshot(base, params?.changes ?? {});
   }
 
   /**
@@ -663,10 +701,10 @@ export class Session {
    * no live snapshot keeps any more, after dropping the session's files, which would keep their programs
    * alive.
    */
-  private retainFiles(): void {
+  private retainFiles(keepParsed = false): void {
     const projects = new Set<Project>();
     for (const snapshot of this.snapshots.values()) for (const p of snapshot.projects) projects.add(p.project);
-    this.files.retain([...projects], [...this.leases.values()]);
+    this.files.retain([...projects], [...this.leases.values()], keepParsed);
     const released: Project[] = [];
     for (const project of this.liveProjects) if (!projects.has(project)) released.push(project);
     // Disposed after the session stops naming them: a reference here would keep the region alive.

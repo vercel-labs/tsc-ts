@@ -269,3 +269,42 @@ test(
     assert.match(result.stdout, /refuses a socket a server listens on/);
   },
 );
+
+test('a later client resumes the snapshot the server kept', { skip, timeout: 300_000 }, async () => {
+  const dir = copyProject();
+  const server = listen(dir);
+  await server.ready;
+  try {
+    const config = join(dir, 'tsconfig.json');
+    const main = join(dir, 'src/main.ts');
+    const first = Client.connect(server.socket);
+    await first.json('initialize');
+    const created = await first.json('createSnapshot', { openProjects: [config], ensurePrograms: true });
+    const project = created.projects[0].id;
+    const before = await first.json('getSemanticDiagnostics', { snapshot: created.snapshot, project, files: [main] });
+    assert.equal(await first.close(), 0, first.stderr);
+
+    // The next client names the kept snapshot and the file it changed; the project is the same one, updated.
+    appendFileSync(main, '\nexport const broken: number = "text";\n');
+    const second = Client.connect(server.socket);
+    await second.json('initialize');
+    const resumed = await second.json('updateSnapshot', {
+      snapshot: created.snapshot,
+      changes: { fileNotifications: { changed: [main] }, ensurePrograms: true },
+    });
+    const updated = resumed.projects[0];
+    assert.equal(updated.id, project);
+    const diagnostics = await second.json('getSemanticDiagnostics', {
+      snapshot: resumed.snapshot,
+      project: updated.id,
+      files: [main],
+    });
+    assert.ok(
+      diagnostics.length > before.length,
+      `the edited file's error is reported: ${diagnostics.length} vs ${before.length}`,
+    );
+    assert.equal(await second.close(), 0, second.stderr);
+  } finally {
+    server.child.kill();
+  }
+});
