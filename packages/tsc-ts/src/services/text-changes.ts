@@ -494,7 +494,12 @@ export class ChangeTracker {
     const file = this.file;
     const text = file.text;
     let lastPrologue: Node | undefined;
-    for (const statement of file.statements.nodes) {
+    for (
+      let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const statement = childList.slots[childList.start + childIndex]!;
       if (isPrologueDirective(statement)) lastPrologue = statement;
       else break;
     }
@@ -541,9 +546,9 @@ export class ChangeTracker {
         if (computeLineOfPosition(lineStarts, range.pos) >= computeLineOfPosition(lineStarts, lastComment.end) + 2)
           break;
       }
-      if (file.statements.nodes.length > 0) {
+      if (file.statements.length > 0) {
         if (firstNodeLine === -1)
-          firstNodeLine = computeLineOfPosition(lineStarts, getStartOfNode(file.statements.nodes[0]!, file, false));
+          firstNodeLine = computeLineOfPosition(lineStarts, getStartOfNode(file.statements.at(0)!, file, false));
         if (firstNodeLine < computeLineOfPosition(lineStarts, range.end) + 2) break;
       }
       lastComment = range;

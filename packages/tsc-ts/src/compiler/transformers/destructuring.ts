@@ -466,8 +466,8 @@ function propertyNameText(node: Node): string {
 }
 
 function isEmptyPattern(node: Node): boolean {
-  if (node instanceof ArrayLiteralExpression) return node.elements.nodes.length === 0;
-  if (node instanceof ObjectLiteralExpression) return node.properties.nodes.length === 0;
+  if (node instanceof ArrayLiteralExpression) return node.elements.length === 0;
+  if (node instanceof ObjectLiteralExpression) return node.properties.length === 0;
   return false;
 }
 
@@ -686,11 +686,7 @@ function convertToObjectElement(visitor: VisitorHooks, element: BindingElement):
   const factory = visitor.factory;
   const name = element.name!;
   if (element.dotDotDotToken !== undefined)
-    return converted(
-      visitor,
-      factory.created(new SpreadAssignment(convertBindingNameToTarget(visitor, name))),
-      element,
-    );
+    return converted(visitor, factory.created(new SpreadAssignment(name)), element);
   if (element.propertyName !== undefined) {
     let target = convertBindingNameToTarget(visitor, name);
     if (element.initializer !== undefined) target = factory.createAssignment(target, element.initializer);

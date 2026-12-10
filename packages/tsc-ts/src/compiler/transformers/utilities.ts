@@ -324,7 +324,7 @@ export function isSameNode(a: Node | undefined, b: Node | undefined): boolean {
 /** The statement binding a `for...of` head to `boundValue`: a declaration or an assignment. */
 export function createForOfBindingStatement(factory: NodeFactory, node: Node, boundValue: Node): Node {
   if (node instanceof VariableDeclarationList) {
-    const first = node.declarations.nodes[0]! as VariableDeclaration;
+    const first = node.declarations.at(0)! as VariableDeclaration;
     const declaration = factory.updateVariableDeclaration(first, first.name, undefined, undefined, boundValue);
     const statement = factory.createVariableStatement(
       undefined,

@@ -166,7 +166,14 @@ export function checkVariableDeclarationList(c: Checker, node: Node): void {
     c.languageVersion < ScriptTarget.ESNext
   )
     checkExternalEmitHelpers(c, node, ExternalEmitHelpers.AddDisposableResourceAndDisposeResources);
-  for (const d of (node as VariableDeclarationList).declarations.nodes) checkVariableLikeDeclaration(c, d);
+  for (
+    let childIndex = 0, childList = (node as VariableDeclarationList).declarations;
+    childIndex < childList.length;
+    childIndex++
+  ) {
+    const d = childList.slots[childList.start + childIndex]!;
+    checkVariableLikeDeclaration(c, d);
+  }
 }
 
 /** The initializer of a `using` or `await using` declaration must be disposable, `null` or `undefined`. */
@@ -216,7 +223,14 @@ export function checkVariableLikeDeclaration(c: Checker, node: Node): void {
   ) {
     if (initializerNotAllowed)
       c.error(node, Diagnostics.A_parameter_initializer_is_only_allowed_in_a_function_or_constructor_implementation);
-    for (const element of getElements(name)!.nodes) checkBindingElement(c, element as BindingElement);
+    for (
+      let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
+      checkBindingElement(c, element as BindingElement);
+    }
     if (!initializerNotAllowed) checkBindingPatternInitializer(c, node, name, initializer);
     return;
   }
@@ -297,7 +311,12 @@ function checkBindingPatternInitializer(c: Checker, node: Node, name: Node, init
   // A for-in initializer is already an error.
   const needCheckInitializer = initializer !== undefined && node.parent!.parent!.kind !== SyntaxKind.ForInStatement;
   let needCheckWidenedType = true;
-  for (const e of getElements(name)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
     if (getName(e) !== undefined) {
       needCheckWidenedType = false;
       break;
@@ -380,7 +399,7 @@ function checkParameter(c: Checker, node: Node): void {
   )
     c.error(node, Diagnostics.A_binding_pattern_parameter_cannot_be_optional_in_an_implementation_signature);
   if (paramName === 'this' || paramName === 'new') {
-    if (getParameters(fn)!.nodes.indexOf(node) !== 0)
+    if (getParameters(fn)!.indexOfNode(node) !== 0)
       c.error(node, Diagnostics.A_0_parameter_must_be_the_first_parameter, paramName);
     if (
       fn.kind === SyntaxKind.Constructor ||
@@ -508,7 +527,14 @@ function checkBindingElement(c: Checker, element: BindingElement): void {
     name !== undefined &&
     (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern)
   ) {
-    for (const e of getElements(name)!.nodes) checkBindingElement(c, e as BindingElement);
+    for (
+      let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const e = childList.slots[childList.start + childIndex]!;
+      checkBindingElement(c, e as BindingElement);
+    }
   }
   // Initializers in parameters need an implementation.
   if (
@@ -700,10 +726,10 @@ export function checkTypeParameterDeferred(c: Checker, node: Node): void {
 /** Checks a type parameter list: each parameter, default ordering and duplicate names. */
 export function checkTypeParameters(c: Checker, list: NodeList | undefined): void {
   if (list === undefined) return;
-  const typeParameters = list.nodes;
+  const typeParameters = list;
   let seenDefault = false;
   for (let i = 0; i < typeParameters.length; i++) {
-    const node = typeParameters[i]! as TypeParameterDeclaration;
+    const node = typeParameters.slots[typeParameters.start + i]! as TypeParameterDeclaration;
     checkTypeParameter(c, node);
     if (node.defaultType !== undefined) {
       seenDefault = true;
@@ -711,7 +737,7 @@ export function checkTypeParameters(c: Checker, list: NodeList | undefined): voi
       finder.visitNode(node.defaultType);
     } else if (seenDefault) c.error(node, Diagnostics.Required_type_parameters_may_not_follow_optional_type_parameters);
     for (let j = 0; j < i; j++)
-      if (getSymbol(typeParameters[j]!) === getSymbol(node))
+      if (getSymbol(typeParameters.slots[typeParameters.start + j]!) === getSymbol(node))
         c.error(
           node.name,
           Diagnostics.Duplicate_identifier_0,
@@ -723,10 +749,10 @@ export function checkTypeParameters(c: Checker, list: NodeList | undefined): voi
 /** Reports references in a type parameter default to the parameter itself or later ones. */
 class LaterTypeParameterReferenceFinder extends NodeVisitor {
   readonly c: Checker;
-  readonly typeParameters: readonly Node[];
+  readonly typeParameters: NodeList;
   readonly index: number;
 
-  constructor(c: Checker, typeParameters: readonly Node[], index: number) {
+  constructor(c: Checker, typeParameters: NodeList, index: number) {
     super();
     this.c = c;
     this.typeParameters = typeParameters;
@@ -738,7 +764,7 @@ class LaterTypeParameterReferenceFinder extends NodeVisitor {
       const t = getTypeFromTypeNode(this.c, node);
       if ((t.flags & TypeFlags.TypeParameter) !== 0)
         for (let i = this.index; i < this.typeParameters.length; i++)
-          if (t.symbol === getSymbolOfDeclaration(this.c, this.typeParameters[i]!))
+          if (t.symbol === getSymbolOfDeclaration(this.c, this.typeParameters.slots[this.typeParameters.start + i]!))
             this.c.error(
               node,
               Diagnostics.Type_parameter_defaults_can_only_reference_previously_declared_type_parameters,
@@ -756,7 +782,7 @@ export function checkTypeAliasDeclaration(c: Checker, node: Node): void {
   checkTypeParameters(c, typeParameters);
   if (alias.type.kind === SyntaxKind.IntrinsicKeyword) {
     const name = getText(alias.name);
-    const count = typeParameters !== undefined ? typeParameters.nodes.length : 0;
+    const count = typeParameters !== undefined ? typeParameters.length : 0;
     if (
       !(count === 0 && name === 'BuiltinIteratorReturn') &&
       !(count === 1 && intrinsicTypeKind(name) !== IntrinsicTypeKind.Unknown)
@@ -774,7 +800,7 @@ export function checkTypeAliasDeclaration(c: Checker, node: Node): void {
  * not when `type`, the type of the reference, is the error type.
  */
 export function checkTypeArgumentConstraintsOfReference(c: Checker, node: Node, type: Type): void {
-  if (isErrorType(c, type) || (getTypeArguments(node)?.nodes.length ?? 0) === 0) return;
+  if (isErrorType(c, type) || (getTypeArguments(node)?.length ?? 0) === 0) return;
   const symbol = c.resolvedSymbols.get(node.id);
   if (symbol === undefined) return;
   let typeParameters: readonly Type[] | undefined = undefined;
@@ -799,7 +825,14 @@ export function checkEnumDeclaration(c: Checker, node: Node): void {
   checkCollisionsForDeclarationName(c, node, name);
   checkTypeNameIsReserved(c, name, Diagnostics.Enum_name_cannot_be_0);
   checkExportsOnMergedDeclarations(c, node);
-  for (const member of (node as EnumDeclaration).members.nodes) checkSourceElement(c, member);
+  for (
+    let childIndex = 0, childList = (node as EnumDeclaration).members, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
+    checkSourceElement(c, member);
+  }
   if (shouldCheckErasableSyntax(c, node) && (node.flags & NodeFlags.Ambient) === 0)
     c.error(node, Diagnostics.This_syntax_is_not_allowed_when_erasableSyntaxOnly_is_enabled);
   computeEnumMemberValues(c, node);
@@ -819,11 +852,11 @@ export function checkEnumDeclaration(c: Checker, node: Node): void {
   let seenEnumMissingInitialInitializer = false;
   for (const d of getDeclarations(symbol)) {
     if (d.kind !== SyntaxKind.EnumDeclaration) continue;
-    const members = (d as EnumDeclaration).members.nodes;
-    if (members.length === 0 || getInitializer(members[0]!) !== undefined) continue;
+    const members = (d as EnumDeclaration).members;
+    if (members.length === 0 || getInitializer(members.slots[members.start + 0]!) !== undefined) continue;
     if (seenEnumMissingInitialInitializer)
       c.error(
-        getName(members[0]!),
+        getName(members.slots[members.start + 0]!),
         Diagnostics.In_an_enum_with_multiple_declarations_only_one_declaration_can_omit_an_initializer_for_its_first_enum_element,
       );
     else seenEnumMissingInitialInitializer = true;
@@ -919,7 +952,14 @@ export function checkModuleDeclaration(c: Checker, node: Node): void {
     // Check an augmentation's body only when it merged with its target.
     const checkBody = isGlobalAugmentation || (symbol !== undefined && (symbol.flags & SymbolFlags.Transient) !== 0);
     if (checkBody && body !== undefined && body.kind === SyntaxKind.ModuleBlock)
-      for (const statement of getStatements(body)!.nodes) checkModuleAugmentationElement(c, statement);
+      for (
+        let childIndex = 0, childList = getStatements(body)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const statement = childList.slots[childList.start + childIndex]!;
+        checkModuleAugmentationElement(c, statement);
+      }
     return;
   }
   const parent = node.parent!;
@@ -956,8 +996,14 @@ function checkModuleAugmentationElement(c: Checker, node: Node): void {
   switch (node.kind) {
     case SyntaxKind.VariableStatement:
       // Each name, rather than the whole statement.
-      for (const d of (node as VariableStatement).declarationList.declarations.nodes)
+      for (
+        let childIndex = 0, childList = (node as VariableStatement).declarationList.declarations;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const d = childList.slots[childList.start + childIndex]!;
         checkModuleAugmentationElement(c, d);
+      }
       return;
     case SyntaxKind.ExportAssignment:
     case SyntaxKind.ExportDeclaration:

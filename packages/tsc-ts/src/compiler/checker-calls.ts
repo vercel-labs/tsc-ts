@@ -27,7 +27,15 @@ import {
   getSymbol,
   callQuestionDotToken,
   callTypeArguments,
+  NodeList,
+  emptyNodeList,
 } from './ast.js';
+
+/** The arguments of a call as a list: the parsed list itself, or the nodes synthesized for it. */
+function argumentList(nodes: readonly Node[]): NodeList {
+  return nodes.length === 0 ? emptyNodeList : new NodeList(-1, -1, nodes);
+}
+
 import {
   canHaveDecorators,
   getEffectiveCheckNode,
@@ -243,7 +251,7 @@ export function checkCallExpression(c: Checker, node: Node, checkMode: CheckMode
   checkDeprecatedSignature(c, signature, node);
   if (callee.kind === SyntaxKind.SuperKeyword) return c.voidType;
   if (isInJSFile(node) && isCommonJSRequire(c, node))
-    return resolveExternalModuleTypeByLiteral(c, call.arguments.nodes[0]!);
+    return resolveExternalModuleTypeByLiteral(c, call.arguments.at(0)!);
   const returnType = getReturnTypeOfSignature(c, signature);
   // A call of the global `Symbol` in a const or readonly declaration is a fresh unique symbol.
   if ((returnType.flags & TypeFlags.ESSymbolLike) !== 0 && isSymbolOrSymbolForCall(c, call))
@@ -408,7 +416,14 @@ function resolveSuperCall(c: Checker, node: CallExpression, checkMode: CheckMode
   const superType = checkSuperExpression(c, node.expression);
   if ((superType.flags & TypeFlags.Any) !== 0) {
     // Arguments are still checked.
-    for (const arg of node.arguments.nodes) checkExpression(c, arg);
+    for (
+      let childIndex = 0, childList = node.arguments, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const arg = childList.slots[childList.start + childIndex]!;
+      checkExpression(c, arg);
+    }
     return c.anySignature;
   }
   if (!isErrorType(c, superType)) {
@@ -434,7 +449,7 @@ function resolveNewExpression(c: Checker, node: NewExpression, checkMode: CheckM
   expressionType = getApparentType(c, expressionType);
   if (isErrorType(c, expressionType)) return resolveErrorCall(c, node);
   if ((expressionType.flags & TypeFlags.Any) !== 0) {
-    if (node.typeArguments !== undefined && node.typeArguments.nodes.length !== 0)
+    if (node.typeArguments !== undefined && node.typeArguments.length !== 0)
       c.error(node, Diagnostics.Untyped_function_calls_may_not_accept_type_arguments);
     return resolveUntypedCall(c, node);
   }
@@ -480,8 +495,9 @@ function someGenericFunctionReturningFunction(c: Checker, signatures: Signature[
   return false;
 }
 
-function someContextSensitive(c: Checker, nodes: readonly Node[]): boolean {
-  for (const n of nodes) if (isContextSensitive(c, n)) return true;
+function someContextSensitive(c: Checker, nodes: NodeList): boolean {
+  for (let i = 0, n = nodes.length | 0; i < n; i++)
+    if (isContextSensitive(c, nodes.slots[nodes.start + i])) return true;
   return false;
 }
 
@@ -570,8 +586,18 @@ export function resolveUntypedCall(c: Checker, node: Node): Signature {
   if (node.kind === SyntaxKind.TaggedTemplateExpression) {
     const template = (node as TaggedTemplateExpression).template;
     if (template.kind === SyntaxKind.TemplateExpression)
-      for (const span of (template as TemplateExpression).templateSpans.nodes) checkExpression(c, getExpression(span)!);
-  } else for (const arg of getCallArgumentNodes(node)) checkExpression(c, arg);
+      for (
+        let childIndex = 0, childList = (template as TemplateExpression).templateSpans;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const span = childList.slots[childList.start + childIndex]!;
+        checkExpression(c, getExpression(span)!);
+      }
+  } else {
+    const args = getCallArguments(node);
+    for (let i = 0, n = args.length | 0; i < n; i++) checkExpression(c, args.slots[args.start + i]);
+  }
   return c.anySignature;
 }
 
@@ -596,7 +622,7 @@ function invocationError(c: Checker, errorTarget: Node, apparentType: Type, kind
   if (
     parent !== undefined &&
     parent.kind === SyntaxKind.CallExpression &&
-    (parent as CallExpression).arguments.nodes.length === 0
+    (parent as CallExpression).arguments.length === 0
   ) {
     const resolvedSymbol = c.resolvedSymbols.get(errorTarget.id);
     if (resolvedSymbol !== undefined && (resolvedSymbol.flags & SymbolFlags.GetAccessor) !== 0)
@@ -704,47 +730,62 @@ export class SyntheticExpression extends Node {
   }
 }
 
-function getCallArgumentNodes(node: Node): readonly Node[] {
-  if (node.kind === SyntaxKind.BinaryExpression) return [(node as BinaryExpression).left];
+function getCallArguments(node: Node): NodeList {
+  if (node.kind === SyntaxKind.BinaryExpression) return argumentList([(node as BinaryExpression).left]);
   if (node.kind === SyntaxKind.TaggedTemplateExpression) {
     const template = (node as TaggedTemplateExpression).template;
     const args: Node[] = [template];
     if (template.kind === SyntaxKind.TemplateExpression)
-      for (const span of (template as TemplateExpression).templateSpans.nodes) args.push(getExpression(span)!);
-    return args;
+      for (
+        let childIndex = 0, childList = (template as TemplateExpression).templateSpans;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const span = childList.slots[childList.start + childIndex]!;
+        args.push(getExpression(span)!);
+      }
+    return argumentList(args);
   }
   const list = getArgumentList(node);
-  return list !== undefined ? list.nodes : [];
+  return list !== undefined ? list : emptyNodeList;
 }
 
 /** The arguments of a call, with spreads of tuples expanded and a tagged template's strings first. */
-export function getEffectiveCallArguments(c: Checker, node: Node): readonly Node[] {
+export function getEffectiveCallArguments(c: Checker, node: Node): NodeList {
   // A fragment's attributes have no `children` yet, like those of `<React.Fragment>`.
   if (node.kind === SyntaxKind.JsxOpeningFragment)
-    return [new SyntheticExpression(node, c.emptyFreshJsxObjectType, false, undefined)];
-  if (isJsxOpeningLikeElement(node)) return getEffectiveJsxArguments(node);
+    return argumentList([new SyntheticExpression(node, c.emptyFreshJsxObjectType, false, undefined)]);
+  if (isJsxOpeningLikeElement(node)) return argumentList(getEffectiveJsxArguments(node));
   if (node.kind === SyntaxKind.Decorator) {
     // One synthetic argument per parameter of the decorator's call signature.
     const expression = (node as Decorator).expression;
     const args: Node[] = [];
     for (const t of getEffectiveDecoratorArgumentTypes(c, node))
       args.push(new SyntheticExpression(expression, t, false, undefined));
-    return args;
+    return argumentList(args);
   }
   if (node.kind === SyntaxKind.TaggedTemplateExpression) {
     const template = (node as TaggedTemplateExpression).template;
     const args: Node[] = [new SyntheticExpression(template, getGlobalTemplateStringsArrayType(c), false, undefined)];
     if (template.kind === SyntaxKind.TemplateExpression)
-      for (const span of (template as TemplateExpression).templateSpans.nodes) args.push(getExpression(span)!);
-    return args;
+      for (
+        let childIndex = 0, childList = (template as TemplateExpression).templateSpans;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const span = childList.slots[childList.start + childIndex]!;
+        args.push(getExpression(span)!);
+      }
+    return argumentList(args);
   }
-  const args = getCallArgumentNodes(node);
+  const args = getCallArguments(node);
   const spreadIndex = getSpreadArgumentIndex(args);
   if (spreadIndex < 0) return args;
   // Spreads of tuple types become synthetic arguments, one per element.
-  const effectiveArgs = args.slice(0, spreadIndex);
+  const effectiveArgs: Node[] = [];
+  for (let i = 0; i < spreadIndex; i++) effectiveArgs.push(args.slots[args.start + i]);
   for (let i = spreadIndex; i < args.length; i++) {
-    const arg = args[i]!;
+    const arg = args.slots[args.start + i];
     // Spread expressions never have a contextual type, so caching is safe.
     const spreadType =
       arg.kind === SyntaxKind.SpreadElement
@@ -768,7 +809,7 @@ export function getEffectiveCallArguments(c: Checker, node: Node): readonly Node
       }
     } else effectiveArgs.push(arg);
   }
-  return effectiveArgs;
+  return argumentList(effectiveArgs);
 }
 
 /** Checks an argument with the parameter type as its contextual type. */
@@ -790,8 +831,8 @@ function checkSyntheticExpression(c: Checker, node: SyntheticExpression): Type {
     : node.type;
 }
 
-function getSpreadArgumentIndex(args: readonly Node[]): number {
-  for (let i = 0; i < args.length; i++) if (isSpreadArgument(args[i]!)) return i;
+function getSpreadArgumentIndex(args: NodeList): number {
+  for (let i = 0; i < args.length; i++) if (isSpreadArgument(args.slots[args.start + i])) return i;
   return -1;
 }
 
@@ -806,7 +847,7 @@ function isSpreadArgument(arg: Node): boolean {
 function getSpreadArgumentType(
   c: Checker,
   call: Node,
-  args: readonly Node[],
+  args: NodeList,
   index: number,
   argCount: number,
   restType: Type,
@@ -815,7 +856,7 @@ function getSpreadArgumentType(
 ): Type {
   const inConstContext = isConstTypeVariable(c, restType, 0);
   if (argCount > 0 && index >= argCount - 1) {
-    const arg = args[argCount - 1]!;
+    const arg = args.slots[args.start + argCount - 1];
     if (isSpreadArgument(arg)) {
       // A spread in the last position to a rest parameter: both are `...x` forms.
       const spreadType =
@@ -834,7 +875,7 @@ function getSpreadArgumentType(
   const types: Type[] = [];
   const infos: TupleElementInfo[] = [];
   for (let i = index; i < argCount; i++) {
-    const arg = args[i]!;
+    const arg = args.slots[args.start + i];
     if (isSpreadArgument(arg)) {
       const spreadType =
         arg.kind === SyntaxKind.SyntheticExpression
@@ -881,7 +922,7 @@ function getSpreadArgumentType(
 }
 
 /** The type of the arguments from `index` on, for the rest parameter of an immediately invoked function. */
-export function getRestArgumentsType(c: Checker, call: Node, args: readonly Node[], index: number): Type {
+export function getRestArgumentsType(c: Checker, call: Node, args: NodeList, index: number): Type {
   return getSpreadArgumentType(c, call, args, index, args.length, c.anyType, undefined, CheckMode.Normal);
 }
 
@@ -898,7 +939,7 @@ function getMutableArrayOrTupleType(c: Checker, t: Type): Type {
 class CallState {
   readonly node: Node;
   readonly typeArguments: readonly Node[];
-  readonly args: readonly Node[];
+  readonly args: NodeList;
   candidates: Signature[];
   argCheckMode: CheckMode = CheckMode.Normal;
   isSingleNonGenericCandidate = false;
@@ -908,7 +949,7 @@ class CallState {
   candidateForArgumentArityError: Signature | undefined = undefined;
   candidateForTypeArgumentError: Signature | undefined = undefined;
 
-  constructor(node: Node, typeArguments: readonly Node[], args: readonly Node[], candidates: Signature[]) {
+  constructor(node: Node, typeArguments: readonly Node[], args: NodeList, candidates: Signature[]) {
     this.node = node;
     this.typeArguments = typeArguments;
     this.args = args;
@@ -1122,7 +1163,7 @@ function isInJSFile(node: Node | undefined): boolean {
   return node !== undefined && (node.flags & NodeFlags.JavaScriptFile) !== 0;
 }
 
-function hasCorrectArity(c: Checker, node: Node, args: readonly Node[], signature: Signature): boolean {
+function hasCorrectArity(c: Checker, node: Node, args: NodeList, signature: Signature): boolean {
   if (node.kind === SyntaxKind.JsxOpeningFragment) return true;
   let argCount: number;
   let callIsIncomplete = false;
@@ -1141,8 +1182,8 @@ function hasCorrectArity(c: Checker, node: Node, args: readonly Node[], signatur
     const template = (node as TaggedTemplateExpression).template;
     if (template.kind === SyntaxKind.TemplateExpression) {
       // A template without a tail literal makes the call incomplete.
-      const spans = (template as TemplateExpression).templateSpans.nodes;
-      const literal = (spans[spans.length - 1]! as TemplateSpan).literal;
+      const spans = (template as TemplateExpression).templateSpans;
+      const literal = (spans.slots[spans.start + spans.length - 1]! as TemplateSpan).literal;
       callIsIncomplete = literal.end === literal.pos || isUnterminatedLiteral(literal);
     } else callIsIncomplete = isUnterminatedLiteral(template);
   } else if (node.kind === SyntaxKind.Decorator) {
@@ -1226,7 +1267,7 @@ function checkTypeArguments(
 function isSignatureApplicable(
   c: Checker,
   node: Node,
-  args: readonly Node[],
+  args: NodeList,
   signature: Signature,
   relation: Relation,
   checkMode: CheckMode,
@@ -1273,7 +1314,7 @@ function isSignatureApplicable(
   const restType = getNonArrayRestType(c, signature);
   const argCount = restType !== undefined ? Math.min(getParameterCount(c, signature) - 1, args.length) : args.length;
   for (let i = 0; i < argCount; i++) {
-    const arg = args[i]!;
+    const arg = args.slots[args.start + i];
     if (arg.kind === SyntaxKind.OmittedExpression) continue;
     const paramType = getTypeAtPosition(c, signature, i);
     const argType = checkArgument(c, arg, paramType, undefined, checkMode);
@@ -1300,7 +1341,12 @@ function isSignatureApplicable(
     const restArgCount = args.length - argCount;
     let errorNode: Node | undefined = undefined;
     if (reportErrors)
-      errorNode = restArgCount === 0 ? node : restArgCount === 1 ? getEffectiveCheckNode(args[argCount]!) : node;
+      errorNode =
+        restArgCount === 0
+          ? node
+          : restArgCount === 1
+            ? getEffectiveCheckNode(args.slots[args.start + argCount])
+            : node;
     const diagnostics: Diagnostic[] = [];
     const related = checkTypeRelatedTo(
       c,
@@ -1315,8 +1361,8 @@ function isSignatureApplicable(
       if (restArgCount > 1 && reportErrors) {
         // Several rest arguments: report over their combined range.
         const file = getSourceFileOfNode(node);
-        const pos = skipTrivia(file.text, args[argCount]!.pos);
-        const end = args[args.length - 1]!.end;
+        const pos = skipTrivia(file.text, args.slots[args.start + argCount].pos);
+        const end = args.slots[args.start + args.length - 1].end;
         for (const d of diagnostics) {
           const moved = new Diagnostic(file.diagnosticFile(), pos, end, d.message, d.args.slice());
           moved.messageChain = d.messageChain;
@@ -1389,7 +1435,7 @@ function inferTypeArguments(
   c: Checker,
   node: Node,
   signature: Signature,
-  args: readonly Node[],
+  args: NodeList,
   checkMode: CheckMode,
   context: InferenceContext,
 ): Type[] {
@@ -1480,7 +1526,7 @@ function inferTypeArguments(
       false,
     );
   for (let i = 0; i < argCount; i++) {
-    const arg = args[i]!;
+    const arg = args.slots[args.start + i];
     if (arg.kind === SyntaxKind.OmittedExpression) continue;
     const paramType = getTypeAtPosition(c, signature, i);
     if (couldContainTypeVariables(c, paramType)) {
@@ -1502,7 +1548,7 @@ function getCandidateForOverloadFailure(
   c: Checker,
   node: Node,
   candidates: Signature[],
-  args: readonly Node[],
+  args: NodeList,
   checkMode: CheckMode,
 ): Signature {
   checkNodeDeferred(c, node);
@@ -1516,7 +1562,7 @@ function pickLongestCandidateSignature(
   c: Checker,
   node: Node,
   candidates: Signature[],
-  args: readonly Node[],
+  args: NodeList,
   checkMode: CheckMode,
 ): Signature {
   // The longest signature gives contextual types to the most arguments.
@@ -1569,8 +1615,8 @@ function getLongestCandidateIndex(c: Checker, candidates: Signature[], argsCount
   return maxParamsIndex;
 }
 
-function hasSpreadArgumentFrom(args: readonly Node[], start: number): boolean {
-  for (let i = start; i < args.length; i++) if (isSpreadArgument(args[i]!)) return true;
+function hasSpreadArgumentFrom(args: NodeList, start: number): boolean {
+  for (let i = start; i < args.length; i++) if (isSpreadArgument(args.slots[args.start + i])) return true;
   return false;
 }
 
@@ -1766,13 +1812,13 @@ function getArgumentArityError(
   c: Checker,
   node: Node,
   signatures: Signature[],
-  args: readonly Node[],
+  args: NodeList,
   headMessage: DiagnosticMessage | undefined,
 ): Diagnostic {
   const spreadIndex = getSpreadArgumentIndex(args);
   if (spreadIndex > -1)
     return createDiagnosticForNode(
-      args[spreadIndex]!,
+      args.slots[args.start + spreadIndex],
       Diagnostics.A_spread_argument_must_either_have_a_tuple_type_or_be_passed_to_a_rest_parameter,
       [],
     );
@@ -1843,7 +1889,7 @@ function getArgumentArityError(
     const declaration = closestSignature !== undefined ? closestSignature.declaration : undefined;
     const params = declaration !== undefined ? getParameters(declaration) : undefined;
     const index = args.length + (closestSignature!.thisParameter !== undefined ? 1 : 0);
-    const parameter = params !== undefined && index < params.nodes.length ? params.nodes[index]! : undefined;
+    const parameter = params !== undefined && index < params.length ? params.slots[params.start + index]! : undefined;
     if (parameter !== undefined) {
       const name = getName(parameter)!;
       if (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern)
@@ -1874,8 +1920,8 @@ function getArgumentArityError(
     );
   // Too long: the error spans the excess arguments.
   const file = getSourceFileOfNode(node);
-  let pos = args[maxCount]!.pos;
-  let end = args[args.length - 1]!.end;
+  let pos = args.slots[args.start + maxCount].pos;
+  let end = args.slots[args.start + args.length - 1].end;
   if (end === pos) end++;
   pos = skipTrivia(file.text, pos);
   if (end < pos) end = pos;
@@ -2087,7 +2133,15 @@ function getSignatureInstantiationWithInferredTypeParameters(
 /** Checks `f<T>` in an expression, or `typeof f<T>`. */
 export function checkExpressionWithTypeArguments(c: Checker, node: Node): Type {
   const typeArguments = getTypeArgumentList(node);
-  if (typeArguments !== undefined) for (const a of typeArguments.nodes) checkSourceElement(c, a);
+  if (typeArguments !== undefined)
+    for (
+      let childIndex = 0, childList = typeArguments, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const a = childList.slots[childList.start + childIndex]!;
+      checkSourceElement(c, a);
+    }
   let exprType: Type;
   if (node.kind === SyntaxKind.ExpressionWithTypeArguments) {
     let parent = node.parent!;

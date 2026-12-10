@@ -1,6 +1,5 @@
 // Removes TypeScript-only syntax: type annotations and declarations, `declare`d statements,
 // type-only imports and exports, and modifiers such as `public` and `readonly`.
-import { type EnumDeclaration } from '../ast.js';
 import {
   CallExpression,
   ClassDeclaration,
@@ -422,9 +421,9 @@ export class TypeEraser extends Transformer {
           if (
             node.name !== undefined &&
             bindings instanceof NamedImports &&
-            bindings.elements.nodes.length === 0 &&
+            bindings.elements.length === 0 &&
             node.namedBindings instanceof NamedImports &&
-            node.namedBindings.elements.nodes.length !== 0
+            node.namedBindings.elements.length !== 0
           )
             bindings = undefined;
           if (node.name === undefined && bindings === undefined) return undefined;
@@ -433,9 +432,9 @@ export class TypeEraser extends Transformer {
         break;
       case SyntaxKind.NamedImports:
         if (node instanceof NamedImports) {
-          if (node.elements.nodes.length === 0) return node;
+          if (node.elements.length === 0) return node;
           const elements = this.visitNodes(node.elements)!;
-          if (this.options.verbatimModuleSyntax !== true && elements.nodes.length === 0) return undefined;
+          if (this.options.verbatimModuleSyntax !== true && elements.length === 0) return undefined;
           return factory.updateNamedImports(node, elements);
         }
         break;
@@ -461,9 +460,9 @@ export class TypeEraser extends Transformer {
         break;
       case SyntaxKind.NamedExports:
         if (node instanceof NamedExports) {
-          if (node.elements.nodes.length === 0) return node;
+          if (node.elements.length === 0) return node;
           const elements = this.visitNodes(node.elements)!;
-          if (this.options.verbatimModuleSyntax !== true && elements.nodes.length === 0) return undefined;
+          if (this.options.verbatimModuleSyntax !== true && elements.length === 0) return undefined;
           return factory.updateNamedExports(node, elements);
         }
         break;
@@ -480,16 +479,8 @@ export class TypeEraser extends Transformer {
           );
         break;
       case SyntaxKind.EnumDeclaration:
-        if (!hasSyntacticModifier(node, ModifierFlags.Const)) return this.visitEachChild(node);
-        if (!shouldPreserveConstEnums(this.options)) return node;
-        // Preserve the const modifier for the runtime syntax transform, but erase types in its initializers.
-        const declaration = node as EnumDeclaration;
-        return factory.updateEnumDeclaration(
-          declaration,
-          declaration.modifiers,
-          declaration.name,
-          this.visitNodes(declaration.members)!,
-        );
+        if (hasSyntacticModifier(node, ModifierFlags.Const)) return node;
+        return this.visitEachChild(node);
     }
     return this.visitEachChild(node);
   }

@@ -337,18 +337,6 @@ function aliasCouldContainTypeVariables(c: Checker, type: Type): boolean {
   return false;
 }
 
-/**
- * Whether `symbol` is the object type wrapping a module for a synthetic default import. Such a symbol
- * has the module's declarations, and a module is never within the scope of a type parameter.
- */
-function isModuleWrapperSymbol(symbol: Symbol): boolean {
-  const declaration = getDeclarations(symbol)[0];
-  return (
-    declaration !== undefined &&
-    (declaration.kind === SyntaxKind.SourceFile || declaration.kind === SyntaxKind.ModuleDeclaration)
-  );
-}
-
 /** Whether `type` could reference a type parameter we infer for. Cached on the type. */
 export function couldContainTypeVariables(c: Checker, type: Type): boolean {
   if ((type.flags & TypeFlags.StructuredOrInstantiable) === 0) return false;
@@ -378,9 +366,7 @@ export function couldContainTypeVariables(c: Checker, type: Type): boolean {
               SymbolFlags.Class |
               SymbolFlags.TypeLiteral |
               SymbolFlags.ObjectLiteral)) !==
-            0 &&
-          declarationCount(type.symbol) !== 0 &&
-          !isModuleWrapperSymbol(type.symbol);
+            0 && declarationCount(type.symbol) !== 0;
       }
       if (!result)
         result =
@@ -649,7 +635,7 @@ class ReferenceFinder extends NodeVisitor {
         const args = getTypeArgumentNodes(node);
         if (
           !tp.isThisType &&
-          (args === undefined || args.nodes.length === 0) &&
+          (args === undefined || args.length === 0) &&
           getSymbolFromTypeReference(this.c, node) === tp.symbol
         )
           return true;
@@ -669,7 +655,15 @@ class ReferenceFinder extends NodeVisitor {
           if (scope !== undefined) {
             for (const d of getDeclarations(symbol)) if (isNodeDescendantOf(d, scope)) return true;
             const args = getTypeArgumentNodes(node);
-            if (args !== undefined) for (const a of args.nodes) if (this.containsReference(a)) return true;
+            if (args !== undefined)
+              for (
+                let childIndex = 0, childList = args, childEnd = childList.length | 0;
+                childIndex < childEnd;
+                childIndex++
+              ) {
+                const a = childList.slots[childList.start + childIndex]!;
+                if (this.containsReference(a)) return true;
+              }
             return false;
           }
         }
@@ -681,9 +675,24 @@ class ReferenceFinder extends NodeVisitor {
         if (returnType === undefined && getBody(node) !== undefined) return true;
         const typeParameters = getTypeParameterNodes(node);
         if (typeParameters !== undefined)
-          for (const n of typeParameters.nodes) if (this.containsReference(n)) return true;
+          for (
+            let childIndex = 0, childList = typeParameters, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const n = childList.slots[childList.start + childIndex]!;
+            if (this.containsReference(n)) return true;
+          }
         const parameters = getParameters(node);
-        if (parameters !== undefined) for (const n of parameters.nodes) if (this.containsReference(n)) return true;
+        if (parameters !== undefined)
+          for (
+            let childIndex = 0, childList = parameters, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const n = childList.slots[childList.start + childIndex]!;
+            if (this.containsReference(n)) return true;
+          }
         return returnType !== undefined && this.containsReference(returnType);
       }
     }
@@ -964,7 +973,15 @@ function isThislessType(node: Node): boolean {
       return isThislessType((node as ArrayTypeNode).elementType);
     case SyntaxKind.TypeReference: {
       const args = getTypeArgumentNodes(node);
-      if (args !== undefined) for (const a of args.nodes) if (!isThislessType(a)) return false;
+      if (args !== undefined)
+        for (
+          let childIndex = 0, childList = args, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const a = childList.slots[childList.start + childIndex]!;
+          if (!isThislessType(a)) return false;
+        }
       return true;
     }
   }
@@ -976,10 +993,22 @@ function isThislessFunctionLikeDeclaration(node: Node): boolean {
   if (node.kind !== SyntaxKind.Constructor && (returnType === undefined || !isThislessType(returnType))) return false;
   const parameters = getParameters(node);
   if (parameters !== undefined)
-    for (const p of parameters.nodes) if (!isThislessVariableLikeDeclaration(p)) return false;
+    for (
+      let childIndex = 0, childList = parameters, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const p = childList.slots[childList.start + childIndex]!;
+      if (!isThislessVariableLikeDeclaration(p)) return false;
+    }
   const typeParameters = getTypeParameterNodes(node);
   if (typeParameters !== undefined)
-    for (const tp of typeParameters.nodes) {
+    for (
+      let childIndex = 0, childList = typeParameters, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const tp = childList.slots[childList.start + childIndex]!;
       const constraint = (tp as TypeParameterDeclaration).constraint;
       if (constraint !== undefined && !isThislessType(constraint)) return false;
     }

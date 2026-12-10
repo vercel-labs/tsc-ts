@@ -241,20 +241,6 @@ export function checkGrammarYieldOfExpression(c: Checker, node: Node): void {
 }
 
 /** Per-file state of the grammar walk. */
-/**
- * Visits the children a grammar check descends into. The type of a binary expression (a JSDoc
- * `@type` attached by the reparser) is not grammar-checked: tsc checks only the operands.
- */
-function forEachGrammarChild(g: GrammarChecker, node: Node): void {
-  if (node.kind === SyntaxKind.BinaryExpression) {
-    const binary = node as BinaryExpression;
-    g.visitNode(binary.left);
-    g.visitNode(binary.right);
-    return;
-  }
-  node.forEachChild(g);
-}
-
 export class GrammarChecker extends NodeVisitor {
   /** The checker of a walk in the checker thread; undefined for a walk in a parse thread. */
   readonly c: Checker | undefined;
@@ -311,7 +297,7 @@ export class GrammarChecker extends NodeVisitor {
   visitNode(node: Node): boolean {
     const diagnostics = this.diagnostics;
     if (diagnostics === undefined) {
-      if (checkGrammarNode(this, node)) forEachGrammarChild(this, node);
+      if (checkGrammarNode(this, node)) node.forEachChild(this);
       return false;
     }
     // A parse thread has no checker: a node whose check needs it is recorded for the checker, with the
@@ -327,7 +313,7 @@ export class GrammarChecker extends NodeVisitor {
       this.residualNodes!.push(node);
       return false;
     }
-    if (descend) forEachGrammarChild(this, node);
+    if (descend) node.forEachChild(this);
     return false;
   }
 
@@ -603,8 +589,12 @@ function checkGrammarNode(g: GrammarChecker, node: Node): boolean {
       return true;
     case SyntaxKind.MappedType: {
       const members = (node as MappedTypeNode).members;
-      if (members !== undefined && members.nodes.length > 0)
-        grammarErrorOnNode(g, members.nodes[0]!, Diagnostics.A_mapped_type_may_not_declare_properties_or_methods);
+      if (members !== undefined && members.length > 0)
+        grammarErrorOnNode(
+          g,
+          members.slots[members.start + 0]!,
+          Diagnostics.A_mapped_type_may_not_declare_properties_or_methods,
+        );
       return true;
     }
     // Expressions
@@ -685,7 +675,12 @@ function checkGrammarModifiers(g: GrammarChecker, node: Node): boolean {
   // Decorators and modifiers come in four chunks: leading decorators, leading modifiers,
   // trailing decorators and trailing modifiers. Leading and trailing decorators can't both appear.
   let hasLeadingDecorators = false;
-  for (const modifier of modifiers.nodes) {
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
     if (modifier.kind === SyntaxKind.Decorator) {
       if (!nodeCanBeDecorated(g.legacyDecorators, node, parent, parent.parent)) {
         if (node.kind === SyntaxKind.MethodDeclaration && !nodeIsPresent(getBody(node)))
@@ -1292,7 +1287,14 @@ function reportObviousModifierErrors(g: GrammarChecker, node: Node, modifiers: M
 }
 
 function findFirstModifier(modifiers: ModifierList): Node | undefined {
-  for (const modifier of modifiers.nodes) if (isModifierKind(modifier.kind)) return modifier;
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
+    if (isModifierKind(modifier.kind)) return modifier;
+  }
   return undefined;
 }
 
@@ -1351,9 +1353,15 @@ function findFirstIllegalModifier(node: Node, modifiers: ModifierList): Node | u
 
 function reportObviousDecoratorErrors(g: GrammarChecker, node: Node, modifiers: ModifierList): boolean {
   if (!canHaveIllegalDecorators(node)) return false;
-  for (const modifier of modifiers.nodes)
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
     if (modifier.kind === SyntaxKind.Decorator)
       return grammarErrorOnFirstToken(g, modifier, Diagnostics.Decorators_are_not_valid_here);
+  }
   return false;
 }
 
@@ -1371,7 +1379,14 @@ function checkGrammarAsyncModifier(g: GrammarChecker, node: Node, asyncModifier:
 function hasDecorators(node: Node): boolean {
   const modifiers = getModifiers(node);
   if (modifiers === undefined) return false;
-  for (const modifier of modifiers.nodes) if (modifier.kind === SyntaxKind.Decorator) return true;
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
+    if (modifier.kind === SyntaxKind.Decorator) return true;
+  }
   return false;
 }
 
@@ -1433,8 +1448,14 @@ function getFirstAccessorOfPair(c: Checker, node: Node): Node {
 function checkGrammarDecorators(g: GrammarChecker, node: Node): void {
   if (!canHaveDecorators(node) || !hasDecorators(node)) return;
   if (!nodeCanBeDecorated(g.legacyDecorators, node, node.parent, node.parent!.parent)) return;
-  for (const modifier of getModifiers(node)!.nodes)
+  for (
+    let childIndex = 0, childList = getModifiers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
     if (modifier.kind === SyntaxKind.Decorator) checkGrammarDecorator(g, modifier as Decorator);
+  }
 }
 
 function checkGrammarDecorator(g: GrammarChecker, decorator: Decorator): boolean {
@@ -1502,7 +1523,7 @@ function checkGrammarForDisallowedTrailingComma(
 }
 
 function checkGrammarTypeParameterList(g: GrammarChecker, typeParameters: NodeList | undefined): boolean {
-  if (typeParameters === undefined || typeParameters.nodes.length !== 0) return false;
+  if (typeParameters === undefined || typeParameters.length !== 0) return false;
   const start = typeParameters.pos - 1;
   const end = skipTrivia(g.file.text, typeParameters.end) + 1;
   return grammarErrorAtPos(g, start, end - start, Diagnostics.Type_parameter_list_cannot_be_empty);
@@ -1510,9 +1531,9 @@ function checkGrammarTypeParameterList(g: GrammarChecker, typeParameters: NodeLi
 
 function checkGrammarParameterList(g: GrammarChecker, parameters: NodeList): boolean {
   let seenOptionalParameter = false;
-  const count = parameters.nodes.length;
+  const count = parameters.length;
   for (let i = 0; i < count; i++) {
-    const parameter = parameters.nodes[i]! as ParameterDeclaration;
+    const parameter = parameters.slots[parameters.start + i]! as ParameterDeclaration;
     if (parameter.dotDotDotToken !== undefined) {
       if (i !== count - 1)
         return grammarErrorOnNode(
@@ -1550,10 +1571,15 @@ function checkGrammarForUseStrictSimpleParameterList(g: GrammarChecker, node: No
   if (g.languageVersion < ScriptTarget.ES2016) return false;
   const body = getBody(node);
   if (body === undefined || body.kind !== SyntaxKind.Block) return false;
-  const useStrictDirective = findUseStrictPrologue(g.file, getStatements(body)!.nodes);
+  const useStrictDirective = findUseStrictPrologue(g.file, getStatements(body)!);
   if (useStrictDirective === undefined) return false;
   const nonSimpleParameters: Node[] = [];
-  for (const parameter of getParameters(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getParameters(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const parameter = childList.slots[childList.start + childIndex]!;
     const p = parameter as ParameterDeclaration;
     if (p.initializer !== undefined || isBindingPattern(p.name) || p.dotDotDotToken !== undefined)
       nonSimpleParameters.push(parameter);
@@ -1581,15 +1607,16 @@ function checkGrammarArrowFunction(g: GrammarChecker, node: Node): boolean {
   const arrow = node as ArrowFunction;
   const typeParameters = arrow.typeParameters;
   if (typeParameters !== undefined) {
-    const nodes = typeParameters.nodes;
-    const hasConstraint = nodes.length > 0 && (nodes[0]! as TypeParameterDeclaration).constraint !== undefined;
+    const nodes = typeParameters;
+    const hasConstraint =
+      nodes.length > 0 && (nodes.slots[nodes.start + 0]! as TypeParameterDeclaration).constraint !== undefined;
     if (
       !(nodes.length > 1 || typeParameters.hasTrailingComma() || hasConstraint) &&
       fileExtensionIsOneOf(g.file.fileName, ['.mts', '.cts'])
     )
       grammarErrorOnNode(
         g,
-        nodes[0]!,
+        nodes.slots[nodes.start + 0]!,
         Diagnostics.This_syntax_is_reserved_in_files_with_the_mts_or_cts_extension_Add_a_trailing_comma_or_explicit_constraint,
       );
   }
@@ -1632,8 +1659,8 @@ function isThisParameter(node: Node): boolean {
 
 function getThisParameter(signature: Node): Node | undefined {
   const parameters = getParameters(signature);
-  if (parameters === undefined || parameters.nodes.length === 0) return undefined;
-  const first = parameters.nodes[0]!;
+  if (parameters === undefined || parameters.length === 0) return undefined;
+  const first = parameters.slots[parameters.start + 0]!;
   return isThisParameter(first) ? first : undefined;
 }
 
@@ -1647,10 +1674,10 @@ function isBindingPattern(node: Node | undefined): boolean {
 // ---- Signatures and members
 
 function checkGrammarIndexSignatureParameters(g: GrammarChecker, node: IndexSignatureDeclaration): boolean {
-  const parameters = node.parameters.nodes;
+  const parameters = node.parameters;
   if (parameters.length === 0)
     return grammarErrorOnNode(g, node, Diagnostics.An_index_signature_must_have_exactly_one_parameter);
-  const parameter = parameters[0]! as ParameterDeclaration;
+  const parameter = parameters.slots[parameters.start + 0]! as ParameterDeclaration;
   if (parameters.length !== 1)
     return grammarErrorOnNode(g, parameter.name, Diagnostics.An_index_signature_must_have_exactly_one_parameter);
   checkGrammarForDisallowedTrailingComma(
@@ -1712,7 +1739,7 @@ function everyTypeIsValidIndexKey(c: Checker, t: Type): boolean {
 
 function checkGrammarTypeArguments(g: GrammarChecker, typeArguments: NodeList | undefined): boolean {
   if (checkGrammarForDisallowedTrailingComma(g, typeArguments, Diagnostics.Trailing_comma_not_allowed)) return true;
-  if (typeArguments === undefined || typeArguments.nodes.length !== 0) return false;
+  if (typeArguments === undefined || typeArguments.length !== 0) return false;
   const start = typeArguments.pos - 1;
   const end = skipTrivia(g.file.text, typeArguments.end) + 1;
   return grammarErrorAtPos(g, start, end - start, Diagnostics.Type_argument_list_cannot_be_empty);
@@ -1736,9 +1763,12 @@ function checkGrammarExpressionWithTypeArguments(g: GrammarChecker, node: Node):
 function checkGrammarHeritageClause(g: GrammarChecker, clause: HeritageClause): boolean {
   const types = clause.types;
   if (checkGrammarForDisallowedTrailingComma(g, types, Diagnostics.Trailing_comma_not_allowed)) return true;
-  if (types.nodes.length === 0)
+  if (types.length === 0)
     return grammarErrorAtPos(g, types.pos, 0, Diagnostics.X_0_list_cannot_be_empty, tokenToString(clause.token));
-  for (const type of types.nodes) if (checkGrammarExpressionWithTypeArguments(g, type)) return true;
+  for (let childIndex = 0, childList = types, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const type = childList.slots[childList.start + childIndex]!;
+    if (checkGrammarExpressionWithTypeArguments(g, type)) return true;
+  }
   return false;
 }
 
@@ -1746,21 +1776,36 @@ function checkGrammarClassDeclaration(g: GrammarChecker, node: Node): void {
   const modifiers = getModifiers(node);
   if (g.legacyDecorators && modifiers !== undefined) {
     let firstDecorator: Node | undefined;
-    for (const modifier of modifiers.nodes)
+    for (
+      let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const modifier = childList.slots[childList.start + childIndex]!;
       if (modifier.kind === SyntaxKind.Decorator) {
         firstDecorator = modifier;
         break;
       }
-    if (firstDecorator !== undefined)
-      for (const member of getMembers(node)!.nodes)
-        if (hasSyntacticModifier(member, ModifierFlags.Static) && isPrivateIdentifierClassElementDeclaration(member)) {
-          grammarErrorOnNode(
-            g,
-            firstDecorator,
-            Diagnostics.Class_decorators_can_t_be_used_with_static_private_identifier_Consider_removing_the_experimental_decorator,
-          );
-          break;
+      if (firstDecorator !== undefined)
+        for (
+          let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const member = childList.slots[childList.start + childIndex]!;
+          if (
+            hasSyntacticModifier(member, ModifierFlags.Static) &&
+            isPrivateIdentifierClassElementDeclaration(member)
+          ) {
+            grammarErrorOnNode(
+              g,
+              firstDecorator,
+              Diagnostics.Class_decorators_can_t_be_used_with_static_private_identifier_Consider_removing_the_experimental_decorator,
+            );
+            break;
+          }
         }
+    }
   }
   if (getName(node) === undefined && !hasSyntacticModifier(node, ModifierFlags.Default))
     grammarErrorOnFirstToken(g, node, Diagnostics.A_class_declaration_without_the_default_modifier_must_have_a_name);
@@ -1775,9 +1820,22 @@ function checkGrammarClassLikeDeclaration(g: GrammarChecker, node: Node): void {
   // `implements` clause elements are checked again as type references.
   const clauses = getHeritageClauses(node);
   if (clauses !== undefined)
-    for (const clause of clauses.nodes)
+    for (
+      let childIndex = 0, childList = clauses, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const clause = childList.slots[childList.start + childIndex]!;
       if ((clause as HeritageClause).token === SyntaxKind.ImplementsKeyword)
-        for (const type of (clause as HeritageClause).types.nodes) checkGrammarTypeArguments(g, getTypeArguments(type));
+        for (
+          let childIndex = 0, childList = (clause as HeritageClause).types;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const type = childList.slots[childList.start + childIndex]!;
+          checkGrammarTypeArguments(g, getTypeArguments(type));
+        }
+    }
 }
 
 function checkGrammarClassDeclarationHeritageClauses(g: GrammarChecker, node: Node): boolean {
@@ -1785,14 +1843,15 @@ function checkGrammarClassDeclarationHeritageClauses(g: GrammarChecker, node: No
   let seenImplementsClause = false;
   const clauses = getHeritageClauses(node);
   if (checkGrammarModifiers(g, node) || clauses === undefined) return false;
-  for (const clauseNode of clauses.nodes) {
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clauseNode = childList.slots[childList.start + childIndex]!;
     const clause = clauseNode as HeritageClause;
     if (clause.token === SyntaxKind.ExtendsKeyword) {
       if (seenExtendsClause) return grammarErrorOnFirstToken(g, clause, Diagnostics.X_extends_clause_already_seen);
       if (seenImplementsClause)
         return grammarErrorOnFirstToken(g, clause, Diagnostics.X_extends_clause_must_precede_implements_clause);
-      if (clause.types.nodes.length > 1)
-        return grammarErrorOnFirstToken(g, clause.types.nodes[1]!, Diagnostics.Classes_can_only_extend_a_single_class);
+      if (clause.types.length > 1)
+        return grammarErrorOnFirstToken(g, clause.types.at(1)!, Diagnostics.Classes_can_only_extend_a_single_class);
       seenExtendsClause = true;
     } else {
       if (seenImplementsClause)
@@ -1808,7 +1867,12 @@ function checkGrammarInterfaceDeclaration(g: GrammarChecker, node: Node): void {
   const clauses = getHeritageClauses(node);
   if (!checkGrammarModifiers(g, node) && clauses !== undefined) {
     let seenExtendsClause = false;
-    for (const clauseNode of clauses.nodes) {
+    for (
+      let childIndex = 0, childList = clauses, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const clauseNode = childList.slots[childList.start + childIndex]!;
       const clause = clauseNode as HeritageClause;
       if (clause.token === SyntaxKind.ExtendsKeyword) {
         if (seenExtendsClause) {
@@ -1827,9 +1891,22 @@ function checkGrammarInterfaceDeclaration(g: GrammarChecker, node: Node): void {
     grammarErrorOnNode(g, node, Diagnostics.X_0_declarations_can_only_be_declared_inside_a_block, 'interface');
   // `extends` clause elements are checked again as type references.
   if (clauses !== undefined)
-    for (const clause of clauses.nodes)
+    for (
+      let childIndex = 0, childList = clauses, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const clause = childList.slots[childList.start + childIndex]!;
       if ((clause as HeritageClause).token === SyntaxKind.ExtendsKeyword)
-        for (const type of (clause as HeritageClause).types.nodes) checkGrammarTypeArguments(g, getTypeArguments(type));
+        for (
+          let childIndex = 0, childList = (clause as HeritageClause).types;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const type = childList.slots[childList.start + childIndex]!;
+          checkGrammarTypeArguments(g, getTypeArguments(type));
+        }
+    }
 }
 
 function checkGrammarComputedPropertyName(g: GrammarChecker, node: Node): boolean {
@@ -1920,7 +1997,7 @@ function checkGrammarMethod(g: GrammarChecker, node: Node): boolean {
       const modifiers = getModifiers(node);
       if (
         modifiers !== undefined &&
-        !(modifiers.nodes.length === 1 && modifiers.nodes[0]!.kind === SyntaxKind.AsyncKeyword)
+        !(modifiers.length === 1 && modifiers.slots[modifiers.start + 0]!.kind === SyntaxKind.AsyncKeyword)
       )
         return grammarErrorOnFirstToken(g, node, Diagnostics.Modifiers_cannot_appear_here);
       const postfixToken = getPostfixToken(node);
@@ -2005,10 +2082,11 @@ function checkGrammarAccessor(g: GrammarChecker, accessor: Node): boolean {
   const name = getName(accessor)!;
   if (getTypeParameters(accessor) !== undefined)
     return grammarErrorOnNode(g, name, Diagnostics.An_accessor_cannot_have_type_parameters);
-  const parameters = getParameters(accessor)!.nodes;
+  const parameters = getParameters(accessor)!;
   const isGetter = accessor.kind === SyntaxKind.GetAccessor;
   // A `this` parameter only counts with the right number of other parameters.
-  const hasThisParameter = parameters.length === (isGetter ? 1 : 2) && isThisParameter(parameters[0]!);
+  const hasThisParameter =
+    parameters.length === (isGetter ? 1 : 2) && isThisParameter(parameters.slots[parameters.start + 0]!);
   if (!hasThisParameter && parameters.length !== (isGetter ? 0 : 1))
     return grammarErrorOnNode(
       g,
@@ -2020,7 +2098,7 @@ function checkGrammarAccessor(g: GrammarChecker, accessor: Node): boolean {
   if (!isGetter) {
     if (getType(accessor) !== undefined)
       return grammarErrorOnNode(g, name, Diagnostics.A_set_accessor_cannot_have_a_return_type_annotation);
-    const parameter = parameters[hasThisParameter ? 1 : 0]! as ParameterDeclaration;
+    const parameter = parameters.at(hasThisParameter ? 1 : 0)! as ParameterDeclaration;
     if (parameter.dotDotDotToken !== undefined)
       return grammarErrorOnNode(g, parameter.dotDotDotToken, Diagnostics.A_set_accessor_cannot_have_rest_parameter);
     if (parameter.questionToken !== undefined)
@@ -2051,7 +2129,7 @@ function checkGrammarProperty(g: GrammarChecker, node: Node): boolean {
     )
       return grammarErrorOnNode(
         g,
-        getMembers(parent)!.nodes[0]!,
+        getMembers(parent)!.at(0)!,
         Diagnostics.A_mapped_type_may_not_declare_properties_or_methods,
       );
   }
@@ -2280,7 +2358,7 @@ function containerAllowsBlockScopedVariable(parent: Node): boolean {
 function checkGrammarVariableDeclarationList(g: GrammarChecker, list: VariableDeclarationList): boolean {
   const declarations = list.declarations;
   if (checkGrammarForDisallowedTrailingComma(g, declarations, Diagnostics.Trailing_comma_not_allowed)) return true;
-  if (declarations.nodes.length === 0)
+  if (declarations.length === 0)
     return grammarErrorAtPos(
       g,
       declarations.pos,
@@ -2383,7 +2461,12 @@ function checkGrammarForEsModuleMarkerInBindingName(g: GrammarChecker, name: Nod
         Diagnostics.Identifier_expected_esModule_is_reserved_as_an_exported_marker_when_transforming_ECMAScript_modules,
       )
     );
-  for (const element of getElements(name)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     const elementName = getName(element);
     if (elementName !== undefined) return checkGrammarForEsModuleMarkerInBindingName(g, elementName);
   }
@@ -2401,7 +2484,12 @@ function checkGrammarNameInLetOrConstDeclarations(g: GrammarChecker, name: Node)
       );
     return false;
   }
-  for (const element of getElements(name)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     const elementName = getName(element);
     if (elementName !== undefined) checkGrammarNameInLetOrConstDeclarations(g, elementName);
   }
@@ -2411,7 +2499,7 @@ function checkGrammarNameInLetOrConstDeclarations(g: GrammarChecker, name: Node)
 function checkGrammarBindingElement(g: GrammarChecker, node: BindingElement): boolean {
   if (node.dotDotDotToken !== undefined) {
     const elements = getElements(node.parent!)!;
-    if (node !== elements.nodes[elements.nodes.length - 1]!)
+    if (node !== elements.slots[elements.start + elements.length - 1]!)
       return grammarErrorOnNode(g, node, Diagnostics.A_rest_element_must_be_last_in_a_destructuring_pattern);
     checkGrammarForDisallowedTrailingComma(
       g,
@@ -2503,18 +2591,18 @@ function checkGrammarForInOrForOfStatementWorker(g: GrammarChecker, node: ForInO
   const list = initializer as VariableDeclarationList;
   if (checkGrammarVariableDeclarationList(g, list)) return false;
   // Declarations can be empty after a parse error, as in `for (let of x)`.
-  const declarations = list.declarations.nodes;
+  const declarations = list.declarations;
   if (declarations.length === 0) return false;
   const isForIn = node.kind === SyntaxKind.ForInStatement;
   if (declarations.length > 1)
     return grammarErrorOnFirstToken(
       g,
-      declarations[1]!,
+      declarations.slots[declarations.start + 1]!,
       isForIn
         ? Diagnostics.Only_a_single_variable_declaration_is_allowed_in_a_for_in_statement
         : Diagnostics.Only_a_single_variable_declaration_is_allowed_in_a_for_of_statement,
     );
-  const first = declarations[0]! as VariableDeclaration;
+  const first = declarations.slots[declarations.start + 0]! as VariableDeclaration;
   if (first.initializer !== undefined)
     return grammarErrorOnNode(
       g,
@@ -2642,7 +2730,12 @@ function checkGrammarWithStatement(g: GrammarChecker, node: WithStatement): void
 function checkGrammarSwitchStatement(g: GrammarChecker, node: SwitchStatement): void {
   checkGrammarStatementInAmbientContext(g, node);
   let seenDefaultClause = false;
-  for (const clause of node.caseBlock.clauses.nodes) {
+  for (
+    let childIndex = 0, childList = node.caseBlock.clauses, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if (clause.kind !== SyntaxKind.DefaultClause) continue;
     if (!seenDefaultClause) seenDefaultClause = true;
     else {
@@ -2719,7 +2812,12 @@ export function getContainingFunctionOrClassStaticBlock(node: Node): Node | unde
 // ---- Modules, imports and exports
 
 function checkGrammarTopLevelElementsForRequiredDeclareModifier(g: GrammarChecker, file: SourceFile): boolean {
-  for (const statement of file.statements.nodes) {
+  for (
+    let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (!isDeclarationNode(statement) && statement.kind !== SyntaxKind.VariableStatement) continue;
     // Everything but interfaces, type aliases, imports and exports needs `declare` or `export`.
     switch (statement.kind) {
@@ -2759,17 +2857,26 @@ function checkGrammarModuleElementContext(g: GrammarChecker, node: Node, message
 /** An ambient module's import attributes type: property signatures with string literal types, each required,
  * not readonly, named by an identifier or a string other than `resolution-mode`. */
 function checkGrammarImportAttributesType(g: GrammarChecker, attributes: TypeLiteralNode): boolean {
-  for (const member of attributes.members.nodes) {
+  for (
+    let childIndex = 0, childList = attributes.members, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (member.kind !== SyntaxKind.PropertySignature)
       return grammarErrorOnNode(g, member, Diagnostics.An_import_attributes_type_may_only_contain_property_signatures);
     const property = member as PropertySignatureDeclaration;
-    for (const modifier of property.modifiers?.nodes ?? [])
-      if (modifier.kind === SyntaxKind.ReadonlyKeyword)
-        return grammarErrorOnNode(
-          g,
-          modifier,
-          Diagnostics.An_import_attributes_property_cannot_have_a_readonly_modifier,
-        );
+    const modifiers = property.modifiers;
+    if (modifiers !== undefined)
+      for (let i = 0, n = modifiers.length | 0; i < n; i++) {
+        const modifier = modifiers.slots[modifiers.start + i]!;
+        if (modifier.kind === SyntaxKind.ReadonlyKeyword)
+          return grammarErrorOnNode(
+            g,
+            modifier,
+            Diagnostics.An_import_attributes_property_cannot_have_a_readonly_modifier,
+          );
+      }
     if (property.type === undefined)
       return grammarErrorOnNode(g, member, Diagnostics.An_import_attributes_property_must_have_a_type_annotation);
     if (property.postfixToken?.kind === SyntaxKind.QuestionToken)
@@ -2854,7 +2961,12 @@ function checkExternalImportOrExportDeclaration(g: GrammarChecker, node: Node): 
 /** Reports attribute values that are not string literals, and returns whether there are any. */
 function checkGrammarImportAttributeValues(g: GrammarChecker, node: ImportAttributes): boolean {
   let hasError = false;
-  for (const attribute of node.attributes.nodes) {
+  for (
+    let childIndex = 0, childList = node.attributes, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const attribute = childList.slots[childList.start + childIndex]!;
     const value = (attribute as ImportAttribute).value;
     if (value.kind !== SyntaxKind.StringLiteral) {
       hasError = true;
@@ -2946,7 +3058,12 @@ function checkGrammarImportClause(g: GrammarChecker, node: ImportClause): boolea
 
 function checkGrammarTypeOnlyNamedImportsOrExports(g: GrammarChecker, namedBindings: Node): boolean {
   const isImport = namedBindings.kind === SyntaxKind.NamedImports;
-  for (const specifier of getElements(namedBindings)!.nodes)
+  for (
+    let childIndex = 0, childList = getElements(namedBindings)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const specifier = childList.slots[childList.start + childIndex]!;
     if (getIsTypeOnly(specifier))
       return grammarErrorOnFirstToken(
         g,
@@ -2955,6 +3072,7 @@ function checkGrammarTypeOnlyNamedImportsOrExports(g: GrammarChecker, namedBindi
           ? Diagnostics.The_type_modifier_cannot_be_used_on_a_named_import_when_import_type_is_used_on_its_import_statement
           : Diagnostics.The_type_modifier_cannot_be_used_on_a_named_export_when_export_type_is_used_on_its_export_statement,
       );
+  }
   return false;
 }
 
@@ -3019,7 +3137,12 @@ function checkGrammarExportDeclaration(g: GrammarChecker, node: ExportDeclaratio
     clause !== undefined &&
     clause.kind === SyntaxKind.NamedExports
   ) {
-    for (const specifier of getElements(clause)!.nodes) {
+    for (
+      let childIndex = 0, childList = getElements(clause)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const specifier = childList.slots[childList.start + childIndex]!;
       checkGrammarModuleExportName(g, (specifier as ExportSpecifier).propertyName, hasModuleSpecifier);
       checkGrammarModuleExportName(g, (specifier as ExportSpecifier).name, true);
     }
@@ -3220,7 +3343,12 @@ function checkGrammarInferType(g: GrammarChecker, node: Node): void {
 function checkGrammarTupleType(g: GrammarChecker, node: TupleTypeNode): void {
   let seenOptionalElement = false;
   let seenRestElement = false;
-  for (const element of node.elements.nodes) {
+  for (
+    let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     let flags = getTupleElementFlags(element);
     if ((flags & ElementFlags.Variadic) !== 0) {
       const c = g.c;
@@ -3386,8 +3514,13 @@ function checkGrammarObjectLiteralExpression(
   inDestructuring: boolean,
 ): boolean {
   // An object literal with one property can't repeat a name, so it needs no table of names.
-  const seen = node.properties.nodes.length > 1 ? new Map<string, DeclarationMeaning>() : undefined;
-  for (const property of node.properties.nodes) {
+  const seen = node.properties.length > 1 ? new Map<string, DeclarationMeaning>() : undefined;
+  for (
+    let childIndex = 0, childList = node.properties, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const property = childList.slots[childList.start + childIndex]!;
     if (property.kind === SyntaxKind.SpreadAssignment) {
       if (inDestructuring) {
         // A rest property can't be destructured further.
@@ -3422,7 +3555,12 @@ function checkGrammarObjectLiteralExpression(
     // Only `async` is allowed, and only on methods.
     const modifiers = getModifiers(property);
     if (modifiers !== undefined)
-      for (const modifier of modifiers.nodes)
+      for (
+        let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const modifier = childList.slots[childList.start + childIndex]!;
         if (
           isModifierKind(modifier.kind) &&
           (modifier.kind !== SyntaxKind.AsyncKeyword || property.kind !== SyntaxKind.MethodDeclaration)
@@ -3433,6 +3571,7 @@ function checkGrammarObjectLiteralExpression(
             Diagnostics.X_0_modifier_cannot_be_used_here,
             getTextOfNodeFromSourceText(g.file.text, modifier),
           );
+      }
     // Duplicate data properties are errors in strict mode only, but accessors and data
     // properties never mix, and get/set accessors can't repeat (ECMA-262 11.1.5).
     let currentKind: DeclarationMeaning;
@@ -3588,7 +3727,7 @@ function checkGrammarImportCallExpression(g: GrammarChecker, node: CallExpressio
       Diagnostics.This_use_of_import_is_invalid_import_calls_can_be_written_but_they_must_have_parentheses_and_cannot_have_type_arguments,
     );
   const args = node.arguments;
-  const argumentNodes = args.nodes;
+  const argumentNodes = args;
   if (
     !(moduleKind >= ModuleKind.Node16 && moduleKind <= ModuleKind.NodeNext) &&
     moduleKind !== ModuleKind.ESNext &&
@@ -3599,7 +3738,7 @@ function checkGrammarImportCallExpression(g: GrammarChecker, node: CallExpressio
     if (argumentNodes.length > 1)
       return grammarErrorOnNode(
         g,
-        argumentNodes[1]!,
+        argumentNodes.slots[argumentNodes.start + 1]!,
         Diagnostics.Dynamic_imports_only_support_a_second_argument_when_the_module_option_is_set_to_esnext_node16_node18_node20_nodenext_or_preserve,
       );
   }
@@ -3610,9 +3749,13 @@ function checkGrammarImportCallExpression(g: GrammarChecker, node: CallExpressio
       Diagnostics.Dynamic_imports_can_only_accept_a_module_specifier_and_an_optional_set_of_attributes_as_arguments,
     );
   // Arguments are parsed like array elements, which allows spreads.
-  for (const argument of argumentNodes)
-    if (argument.kind === SyntaxKind.SpreadElement)
-      return grammarErrorOnNode(g, argument, Diagnostics.Argument_of_dynamic_import_cannot_be_spread_element);
+  for (let i = 0; i < argumentNodes.length; i++)
+    if (argumentNodes.slots[argumentNodes.start + i].kind === SyntaxKind.SpreadElement)
+      return grammarErrorOnNode(
+        g,
+        argumentNodes.slots[argumentNodes.start + i],
+        Diagnostics.Argument_of_dynamic_import_cannot_be_spread_element,
+      );
   return false;
 }
 

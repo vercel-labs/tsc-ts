@@ -216,7 +216,7 @@ export class UsingTransformer extends Transformer {
     const body = node.statement;
     if (body instanceof Block) {
       const statements: Node[] = [usingStatement];
-      for (let i = 0; i < body.statements.nodes.length; i++) statements.push(body.statements.nodes[i]);
+      for (let i = 0; i < body.statements.length; i++) statements.push(body.statements.at(i));
       statement = factory.updateBlock(body as Block, factory.createNodeList(statements), body.multiLine) as Node;
     } else statement = factory.createBlock([usingStatement, body], true);
     return this.visitNode(

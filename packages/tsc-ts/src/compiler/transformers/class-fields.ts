@@ -1,7 +1,6 @@
 // Lowers class fields, private names, static blocks and `accessor` fields: initializers move to
 // the constructor (useDefineForClassFields: false, or targets before ES2022), private members
 // become WeakMaps, WeakSets and hoisted functions, and static `this` and `super` refer to the class.
-import { isLogicalOrCoalescingAssignmentOperator } from '../binder-utilities.js';
 import {
   ArrayLiteralExpression,
   BinaryExpression,
@@ -1229,7 +1228,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitCallExpression(node: CallExpression): Node {
     const factory = this.factory;
-    const callee = skipOuterExpressions(node.expression, OuterExpressionKinds.All);
+    const callee = node.expression;
     if (
       callee instanceof PropertyAccessExpression &&
       callee.name instanceof PrivateIdentifier &&
@@ -1237,11 +1236,7 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // `obj.#x()` binds `this`: `__classPrivateFieldGet(obj, _C_instances, "m", _C_x).call(obj)`.
       const binding = this.createCallBinding(callee);
-      const target = factory.restoreOuterExpressions(
-        node.expression,
-        this.visitNode(binding.target)!,
-        OuterExpressionKinds.All,
-      );
+      const target = this.visitNode(binding.target)!;
       const args: Node[] = [this.visitNode(binding.thisArg)!];
       const visitedArgs = this.visitNodes(node.arguments)!.nodes;
       for (let i = 0; i < visitedArgs.length; i++) args.push(visitedArgs[i]);
@@ -1256,8 +1251,7 @@ export class ClassFieldsTransformer extends Transformer {
       );
       return factory.updateCallExpression(node, call, undefined, undefined, factory.createNodeList(args), node.flags);
     }
-    // The super-call rewrite is for a plain `super.x(...)`; an optional chain stays optional.
-    const data = this.staticSuperData(node.expression);
+    const data = this.staticSuperData(callee);
     if (data !== undefined && data.classConstructor !== undefined) {
       // `super.f(...)` becomes `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`.
       const invocation = factory.createFunctionCallCall(
@@ -1273,7 +1267,7 @@ export class ClassFieldsTransformer extends Transformer {
 
   private visitTaggedTemplateExpression(node: TaggedTemplateExpression): Node {
     const factory = this.factory;
-    const tag = skipOuterExpressions(node.tag, OuterExpressionKinds.All);
+    const tag = node.tag;
     if (
       tag instanceof PropertyAccessExpression &&
       tag.name instanceof PrivateIdentifier &&
@@ -1281,13 +1275,8 @@ export class ClassFieldsTransformer extends Transformer {
     ) {
       // A private tag binds `this` with `.bind`.
       const binding = this.createCallBinding(tag);
-      const target = factory.restoreOuterExpressions(
-        node.tag,
-        this.visitNode(binding.target)!,
-        OuterExpressionKinds.All,
-      );
       const bound = factory.createCallExpression(
-        factory.createPropertyAccessExpression(target, factory.createIdentifier('bind')),
+        factory.createPropertyAccessExpression(this.visitNode(binding.target)!, factory.createIdentifier('bind')),
         [this.visitNode(binding.thisArg)!],
       );
       return factory.updateTaggedTemplateExpression(
@@ -1323,14 +1312,14 @@ export class ClassFieldsTransformer extends Transformer {
     const context = this.context;
     const factory = this.factory;
     if (isClassThisAssignmentBlock(context, node)) {
-      const result = this.visitNode((node.body.statements.nodes[0] as ExpressionStatement).expression)!;
+      const result = this.visitNode((node.body.statements.at(0) as ExpressionStatement).expression)!;
       // `_classThis = _classThis` does nothing.
       if (result instanceof BinaryExpression && isAssignmentExpression(result, true) && result.left === result.right)
         return undefined;
       return result;
     }
     if (isClassNamedEvaluationHelperBlock(context, node))
-      return this.visitNode((node.body.statements.nodes[0] as ExpressionStatement).expression);
+      return this.visitNode((node.body.statements.at(0) as ExpressionStatement).expression);
     context.startVariableEnvironment();
     const saved = this.currentClassElement;
     this.currentClassElement = node;
@@ -1469,21 +1458,9 @@ export class ClassFieldsTransformer extends Transformer {
     receiverExpression: Node,
     rightExpression: Node,
     operator: SyntaxKind,
-    suppressReceiverComments = false,
   ): Node {
     const factory = this.factory;
     let receiver = this.visitNode(receiverExpression)!;
-    if (isLogicalOrCoalescingAssignmentOperator(operator)) {
-      // `obj.#x ||= rhs` keeps short-circuiting: `__classPrivateFieldGet(...) || (__classPrivateFieldSet(...) = rhs)`.
-      const copiable = this.createCopiableReceiver(receiver);
-      const initialize = copiable.initialize !== undefined ? copiable.initialize : copiable.read;
-      const setterReceiver = this.shallowClone(copiable.read);
-      return factory.createBinaryExpression(
-        this.createPrivateIdentifierAccessHelper(info, initialize),
-        nonAssignmentOperatorForCompoundAssignment(operator),
-        this.createPrivateIdentifierAssignment(info, setterReceiver, rightExpression, SyntaxKind.EqualsToken, true),
-      );
-    }
     let right = this.visitNode(rightExpression)!;
     if (isCompoundAssignment(operator)) {
       const copiable = this.createCopiableReceiver(receiver);
@@ -1495,7 +1472,6 @@ export class ClassFieldsTransformer extends Transformer {
       );
     }
     this.context.setCommentRange(receiver, -1, receiver.end);
-    if (suppressReceiverComments) this.context.addEmitFlags(receiver, EmitFlags.NoComments);
     const state = info.brandCheckIdentifier!;
     switch (info.kind) {
       case PrivateKind.Accessor:
@@ -1926,8 +1902,7 @@ export class ClassFieldsTransformer extends Transformer {
     let members = this.classElementMode.visitNodes(memberList)!;
     let syntheticConstructor: Node | undefined = undefined;
     let hasConstructor = false;
-    for (let i = 0; i < members.nodes.length; i++)
-      if (members.nodes[i].kind === SyntaxKind.Constructor) hasConstructor = true;
+    for (let i = 0; i < members.length; i++) if (members.at(i).kind === SyntaxKind.Constructor) hasConstructor = true;
     if (!hasConstructor) syntheticConstructor = this.transformConstructor(undefined, node);
     // Without static blocks transformed, computed name expressions are evaluated in a static block
     // at the top of the class, before other static initializers.
@@ -2136,7 +2111,7 @@ export class ClassFieldsTransformer extends Transformer {
     const merged = context.mergeEnvironment(statements, context.endVariableEnvironment());
     if (merged.length === 0 && constructor === undefined) return undefined;
     const multiLine =
-      constructorBody !== undefined && constructorBody.statements.nodes.length >= merged.length
+      constructorBody !== undefined && constructorBody.statements.length >= merged.length
         ? constructorBody.multiLine
         : merged.length > 0;
     const members = getMembers(container)!;
@@ -2907,10 +2882,10 @@ function getClassExtendsHeritageElement(node: Node): ExpressionWithTypeArguments
   if (node instanceof ClassDeclaration) clauses = node.heritageClauses;
   else if (node instanceof ClassExpression) clauses = node.heritageClauses;
   if (clauses === undefined) return undefined;
-  for (let i = 0; i < clauses.nodes.length; i++) {
-    const clause = clauses.nodes[i];
+  for (let i = 0; i < clauses.length; i++) {
+    const clause = clauses.at(i);
     if (clause instanceof HeritageClause && clause.token === SyntaxKind.ExtendsKeyword) {
-      const first = clause.types.nodes[0];
+      const first = clause.types.at(0);
       return first instanceof ExpressionWithTypeArguments ? (first as ExpressionWithTypeArguments) : undefined;
     }
   }
@@ -2964,12 +2939,11 @@ function posPastModifiers(node: Node): number {
   if (node instanceof MethodDeclaration) return node.name.pos;
   if (node.kind === SyntaxKind.ClassStaticBlockDeclaration) return node.pos;
   const modifiers = getModifiers(node);
-  if (modifiers === undefined || modifiers.nodes.length === 0) return node.pos;
-  const last = modifiers.nodes[modifiers.nodes.length - 1];
+  if (modifiers === undefined || modifiers.length === 0) return node.pos;
+  const last = modifiers.at(modifiers.length - 1);
   if (last.end >= 0) return last.end;
-  for (let i = modifiers.nodes.length - 1; i >= 0; i--)
-    if (modifiers.nodes[i].kind === SyntaxKind.Decorator)
-      return modifiers.nodes[i].end >= 0 ? modifiers.nodes[i].end : node.pos;
+  for (let i = modifiers.length - 1; i >= 0; i--)
+    if (modifiers.at(i).kind === SyntaxKind.Decorator) return modifiers.at(i).end >= 0 ? modifiers.at(i).end : node.pos;
   return node.pos;
 }
 

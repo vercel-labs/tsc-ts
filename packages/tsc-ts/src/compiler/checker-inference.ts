@@ -11,6 +11,7 @@ import {
   NodeFlags,
   type TypeParameterDeclaration,
   type ConditionalTypeNode,
+  NodeList,
 } from './ast.js';
 import { isInJSFile } from './ast-utilities.js';
 import { hasSyntacticModifier } from './binder-utilities.js';
@@ -136,7 +137,6 @@ import {
   getBaseConstraintOfType,
   getBaseConstraintOrType,
   getConstraintOfType,
-  getDeclarationModifierFlagsFromSymbol,
   getIndexInfoOfType,
   getIndexInfosOfType,
   getPropertiesOfObjectType,
@@ -2456,13 +2456,6 @@ export function resolveReverseMappedTypeMembers(c: Checker, t: ReverseMappedType
   const members = new Map<string, Symbol>();
   const limitedConstraint = getLimitedConstraint(c, t);
   for (const prop of getPropertiesOfType(c, source)) {
-    // Private and protected properties are never produced by keyof, so a reverse mapped type has no
-    // counterpart for them; copying one would surface it as a public property of the inferred type.
-    if (
-      (getDeclarationModifierFlagsFromSymbol(c, prop, false) & (ModifierFlags.Private | ModifierFlags.Protected)) !==
-      0
-    )
-      continue;
     // With an intersection constraint, skip properties the filtering literals exclude.
     if (limitedConstraint !== undefined) {
       const propertyNameType = getLiteralTypeFromProperty(c, prop, TypeFlags.StringOrNumberLiteralOrUnique, false);
@@ -2926,11 +2919,11 @@ export class InferenceCaches {
  */
 class TypeArgumentMapper extends TypeMapper {
   readonly c: Checker;
-  readonly typeArgumentNodes: readonly Node[];
+  readonly typeArgumentNodes: NodeList;
   readonly typeParameters: readonly Type[];
   filled: Type[] | undefined = undefined;
 
-  constructor(c: Checker, typeArgumentNodes: readonly Node[], typeParameters: readonly Type[]) {
+  constructor(c: Checker, typeArgumentNodes: NodeList, typeParameters: readonly Type[]) {
     super();
     this.c = c;
     this.typeArgumentNodes = typeArgumentNodes;
@@ -2940,10 +2933,14 @@ class TypeArgumentMapper extends TypeMapper {
   map(t: Type): Type {
     const index = this.typeParameters.indexOf(t);
     if (index < 0) return t;
-    if (index < this.typeArgumentNodes.length) return getTypeFromTypeNode(this.c, this.typeArgumentNodes[index]!);
+    if (index < this.typeArgumentNodes.length)
+      return getTypeFromTypeNode(this.c, this.typeArgumentNodes.slots[this.typeArgumentNodes.start + index]!);
     if (this.filled === undefined) {
       const typeArguments: Type[] = [];
-      for (const n of this.typeArgumentNodes) typeArguments.push(getTypeFromTypeNode(this.c, n));
+      for (let i = 0, n = this.typeArgumentNodes.length | 0; i < n; i++)
+        typeArguments.push(
+          getTypeFromTypeNode(this.c, this.typeArgumentNodes.slots[this.typeArgumentNodes.start + i]!),
+        );
       this.filled = fillMissingTypeArguments(
         this.c,
         typeArguments,
@@ -2980,7 +2977,7 @@ export function getInferredTypeParameterConstraint(c: Checker, t: Type, omitType
           const typeArgumentNodes = (parent as TypeReferenceNode).typeArguments;
           const typeParameters = getTypeParametersForTypeReference(c, parent);
           if (typeArgumentNodes === undefined || typeParameters === undefined) break;
-          const index = typeArgumentNodes.nodes.indexOf(child);
+          const index = typeArgumentNodes.indexOfNode(child);
           if (index < 0 || index >= typeParameters.length) break;
           const declaredConstraint = getConstraintOfTypeParameter(c, typeParameters[index]!);
           if (declaredConstraint === undefined) break;
@@ -2988,7 +2985,7 @@ export function getInferredTypeParameterConstraint(c: Checker, t: Type, omitType
           const constraint = instantiateType(
             c,
             declaredConstraint,
-            new TypeArgumentMapper(c, typeArgumentNodes.nodes, typeParameters),
+            new TypeArgumentMapper(c, typeArgumentNodes, typeParameters),
           );
           if (constraint !== t) inferences.push(constraint);
           break;

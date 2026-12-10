@@ -862,9 +862,9 @@ export class Program {
     const object = paths?.initializer;
     if (object instanceof ObjectLiteralExpression) {
       const array = findPropertyAssignment(object as ObjectLiteralExpression, key)?.initializer;
-      if (array instanceof ArrayLiteralExpression && array.elements.nodes.length > index) {
+      if (array instanceof ArrayLiteralExpression && array.elements.length > index) {
         this.addProgramDiagnostic(
-          diagnosticAtNode(this.configSourceFile(), array.elements.nodes[index], message, ...args),
+          diagnosticAtNode(this.configSourceFile(), array.elements.at(index), message, ...args),
         );
         return;
       }
@@ -1432,8 +1432,8 @@ export class Program {
   ): void {
     const file = parent.configFile?.sourceFile;
     const references = findPropertyAssignment(getTsConfigObjectLiteral(file), 'references')?.initializer;
-    if (references instanceof ArrayLiteralExpression && references.elements.nodes.length > index) {
-      this.programDiagnosticsList.push(diagnosticAtNode(file, references.elements.nodes[index], message, ...args));
+    if (references instanceof ArrayLiteralExpression && references.elements.length > index) {
+      this.programDiagnosticsList.push(diagnosticAtNode(file, references.elements.at(index), message, ...args));
     } else {
       this.programDiagnosticsList.push(createCompilerDiagnostic(message, ...args));
     }
@@ -1462,7 +1462,12 @@ function getAdditionalJSSyntacticDiagnostics(file: SourceFile, options: Compiler
   file.forEachChild(pending);
   for (let node = pending.nodes.pop(); node !== undefined; node = pending.nodes.pop()) {
     if (node instanceof ParameterDeclaration && node.modifiers !== undefined) {
-      for (const modifier of node.modifiers.nodes) {
+      for (
+        let childIndex = 0, childList = node.modifiers, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const modifier = childList.slots[childList.start + childIndex]!;
         if (!(modifier instanceof Decorator)) continue;
         diagnostics.push(
           new Diagnostic(file.diagnosticFile(), modifier.pos, modifier.end, Diagnostics.Decorators_are_not_valid_here),

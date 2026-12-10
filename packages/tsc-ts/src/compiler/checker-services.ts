@@ -179,7 +179,12 @@ export function getSymbolAtLocationWorker(c: Checker, node: Node, ignoreErrors: 
     } else if (parent.kind === SyntaxKind.JSDocParameterTag && getName(parent) === node) {
       const fn = getNodeAtPosition(getSourceFileOfNode(node), node.pos, false);
       if (isFunctionLike(fn)) {
-        for (const param of getParameters(fn)!.nodes) {
+        for (
+          let childIndex = 0, childList = getParameters(fn)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const param = childList.slots[childList.start + childIndex]!;
           const name = getName(param);
           if (name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === getText(node))
             return getSymbolOfDeclaration(c, param);
@@ -232,7 +237,7 @@ export function getSymbolAtLocationWorker(c: Checker, node: Node, ignoreErrors: 
       if (
         parent.kind === SyntaxKind.CallExpression &&
         isBindableObjectDefinePropertyCall(parent) &&
-        getArguments(parent)!.nodes[1]! === node
+        getArguments(parent)!.at(1)! === node
       )
         return getSymbolOfDeclaration(c, parent);
       return getSymbolOfLiteralIndex(c, node);
@@ -980,7 +985,7 @@ function isPartOfTypeNodeInParent(node: Node): boolean {
     case SyntaxKind.NewExpression:
     case SyntaxKind.TaggedTemplateExpression: {
       const typeArguments = getTypeArguments(parent);
-      return typeArguments !== undefined && typeArguments.nodes.includes(node);
+      return typeArguments !== undefined && typeArguments.includes(node);
     }
   }
   return false;

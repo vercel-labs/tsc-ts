@@ -317,9 +317,10 @@ function getChildrenOf(node: Node): readonly Node[] {
 }
 
 /** Children that produce values: non-empty expressions, non-whitespace text and elements. */
-export function getSemanticJsxChildren(children: readonly Node[]): Node[] {
+export function getSemanticJsxChildren(children: NodeList): Node[] {
   const result: Node[] = [];
-  for (const child of children) {
+  for (let childIndex = 0, childList = children, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const child = childList.slots[childList.start + childIndex]!;
     if (child.kind === SyntaxKind.JsxExpression) {
       if ((child as JsxExpression).expression !== undefined) result.push(child);
     } else if (child.kind === SyntaxKind.JsxText) {
@@ -778,7 +779,7 @@ function getJsxPropsTypeFromClassType(c: Checker, sig: Signature, context: Node)
   else if (forcedLookupLocation === '') attributesType = getReturnTypeOfSignature(c, sig);
   else {
     attributesType = getJsxPropsTypeForSignatureFromMember(c, sig, forcedLookupLocation);
-    if (attributesType === undefined && getAttributesOf(context).properties.nodes.length !== 0)
+    if (attributesType === undefined && getAttributesOf(context).properties.length !== 0)
       c.error(
         context,
         Diagnostics.JSX_element_class_does_not_support_attributes_because_it_does_not_have_a_0_property,
@@ -935,9 +936,9 @@ function parentHasSemanticJsxChildren(openingLikeElement: Node): boolean {
   const parent = openingLikeElement.parent;
   if (parent === undefined) return false;
   if (parent.kind === SyntaxKind.JsxElement && (parent as JsxElement).openingElement === openingLikeElement)
-    return getSemanticJsxChildren((parent as JsxElement).children.nodes).length !== 0;
+    return getSemanticJsxChildren((parent as JsxElement).children).length !== 0;
   if (parent.kind === SyntaxKind.JsxFragment && (parent as JsxFragment).openingFragment === openingLikeElement)
-    return getSemanticJsxChildren((parent as JsxFragment).children.nodes).length !== 0;
+    return getSemanticJsxChildren((parent as JsxFragment).children).length !== 0;
   return false;
 }
 
@@ -974,7 +975,12 @@ export function createJsxAttributesTypeFromAttributesProperty(
     attributesSymbol = attributes.symbol;
     attributeParent = attributes;
     const contextualType = getContextualType(c, attributes);
-    for (const attributeDecl of attributes.properties.nodes) {
+    for (
+      let childIndex = 0, childList = attributes.properties, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const attributeDecl = childList.slots[childList.start + childIndex]!;
       if (attributeDecl.kind === SyntaxKind.JsxAttribute) {
         const member = getSymbol(attributeDecl)!;
         const exprType = checkJsxAttribute(c, attributeDecl, checkMode);
@@ -1115,8 +1121,8 @@ export function isArrayOrTupleLikeType(c: Checker, t: Type): boolean {
 export function getEffectiveJsxArguments(node: Node): Node[] {
   const attributes = getAttributesOf(node);
   if (
-    attributes.properties.nodes.length !== 0 ||
-    (node.kind === SyntaxKind.JsxOpeningElement && (node.parent as JsxElement).children.nodes.length !== 0)
+    attributes.properties.length !== 0 ||
+    (node.kind === SyntaxKind.JsxOpeningElement && (node.parent as JsxElement).children.length !== 0)
   )
     return [attributes];
   return [];
@@ -1251,8 +1257,15 @@ export function resolveJsxOpeningLikeElement(c: Checker, node: Node, checkMode: 
         attributes,
       );
       const typeArguments = getTypeArgumentListOf(node);
-      if (typeArguments !== undefined && typeArguments.nodes.length !== 0) {
-        for (const t of typeArguments.nodes) checkSourceElement(c, t);
+      if (typeArguments !== undefined && typeArguments.length !== 0) {
+        for (
+          let childIndex = 0, childList = typeArguments, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const t = childList.slots[childList.start + childIndex]!;
+          checkSourceElement(c, t);
+        }
         const file = getSourceFileOfNode(node);
         c.addDiagnostic(
           new Diagnostic(
@@ -1260,7 +1273,7 @@ export function resolveJsxOpeningLikeElement(c: Checker, node: Node, checkMode: 
             skipTrivia(file.text, typeArguments.pos),
             typeArguments.end,
             Diagnostics.Expected_0_type_arguments_but_got_1,
-            ['0', String(typeArguments.nodes.length)],
+            ['0', String(typeArguments.length)],
           ),
         );
       }
@@ -1320,7 +1333,15 @@ function resolveUntypedCall(c: Checker, node: Node): Signature {
     // Type arguments are checked even though an untyped element can't accept them: they get their
     // diagnostics and mark what they reference as used.
     const typeArguments = getTypeArgumentListOf(node);
-    if (typeArguments !== undefined) for (const t of typeArguments.nodes) checkSourceElement(c, t);
+    if (typeArguments !== undefined)
+      for (
+        let childIndex = 0, childList = typeArguments, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const t = childList.slots[childList.start + childIndex]!;
+        checkSourceElement(c, t);
+      }
     checkExpression(c, getAttributesOf(node));
   }
   return c.anySignature;
@@ -1540,7 +1561,12 @@ function checkGrammarJsxElement(c: Checker, node: Node): boolean {
   checkGrammarJsxName(c, getTagNameOf(node));
   checkGrammarTypeArguments(c, node, getTypeArgumentListOf(node));
   const seen = new Set<string>();
-  for (const attrNode of getAttributesOf(node).properties.nodes) {
+  for (
+    let childIndex = 0, childList = getAttributesOf(node).properties, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const attrNode = childList.slots[childList.start + childIndex]!;
     if (attrNode.kind === SyntaxKind.JsxSpreadAttribute) continue;
     const attr = attrNode as JsxAttribute;
     const textOfName = jsxNameText(attr.name);
@@ -1590,12 +1616,12 @@ function checkGrammarTypeArguments(c: Checker, node: Node, typeArguments: NodeLi
   if (typeArguments.hasTrailingComma())
     return grammarErrorAtPos(
       c,
-      typeArguments.nodes[0]!,
+      typeArguments.slots[typeArguments.start + 0]!,
       typeArguments.end - 1,
       1,
       Diagnostics.Trailing_comma_not_allowed,
     );
-  if (typeArguments.nodes.length === 0) {
+  if (typeArguments.length === 0) {
     const file = getSourceFileOfNode(node);
     const start = typeArguments.pos - 1;
     const end = skipTrivia(file.text, typeArguments.end) + 1;
@@ -1683,7 +1709,7 @@ function getContextualTypeForChildJsxExpression(
     jsxChildrenPropertyName === ''
   )
     return undefined;
-  const realChildren = getSemanticJsxChildren(element.children.nodes);
+  const realChildren = getSemanticJsxChildren(element.children);
   const childIndex = realChildren.indexOf(child);
   const childFieldType = getTypeOfPropertyOfContextualType(c, attributesType, jsxChildrenPropertyName);
   if (childFieldType === undefined) return undefined;
@@ -1697,10 +1723,23 @@ function getContextualTypeForChildJsxExpression(
 }
 
 export function isJsxAttributesContextSensitive(c: Checker, node: Node): boolean {
-  for (const p of (node as JsxAttributes).properties.nodes) if (isContextSensitive(c, p)) return true;
+  for (
+    let childIndex = 0, childList = (node as JsxAttributes).properties;
+    childIndex < childList.length;
+    childIndex++
+  ) {
+    const p = childList.slots[childList.start + childIndex]!;
+    if (isContextSensitive(c, p)) return true;
+  }
   if (node.parent!.kind === SyntaxKind.JsxOpeningElement)
-    for (const child of (node.parent!.parent as JsxElement).children.nodes)
+    for (
+      let childIndex = 0, childList = (node.parent!.parent as JsxElement).children;
+      childIndex < childList.length;
+      childIndex++
+    ) {
+      const child = childList.slots[childList.start + childIndex]!;
       if (isContextSensitive(c, child)) return true;
+    }
   return false;
 }
 
@@ -1739,7 +1778,12 @@ export function elaborateJsxComponents(
   diagnosticOutput: Diagnostic[] | undefined,
 ): boolean {
   let reportedError = false;
-  for (const prop of (node as JsxAttributes).properties.nodes) {
+  for (
+    let childIndex = 0, childList = (node as JsxAttributes).properties;
+    childIndex < childList.length;
+    childIndex++
+  ) {
+    const prop = childList.slots[childList.start + childIndex]!;
     if (prop.kind === SyntaxKind.JsxSpreadAttribute) continue;
     const attr = prop as JsxAttribute;
     const name = jsxNameText(attr.name);
@@ -1768,7 +1812,7 @@ export function elaborateJsxComponents(
   if (childrenPropName === InternalSymbolName.Missing) childrenPropName = 'children';
   const childrenNameType = getStringLiteralType(c, childrenPropName);
   const childrenTargetType = getIndexedAccessType(c, target, childrenNameType);
-  const validChildren = getSemanticJsxChildren(containingElement.children.nodes);
+  const validChildren = getSemanticJsxChildren(containingElement.children);
   if (validChildren.length === 0) return reportedError;
   const moreThanOneRealChildren = validChildren.length > 1;
   let arrayLikeTargetParts: Type;
@@ -1794,9 +1838,12 @@ export function elaborateJsxComponents(
       const realSource = createTupleType(c, checkJsxChildren(c, containingElement, CheckMode.Normal));
       const children: JsxElaborationElement[] = [];
       let memberOffset = 0;
-      const allChildren = containingElement.children.nodes;
+      const allChildren = containingElement.children;
       for (let i = 0; i < allChildren.length; i++) {
-        const e = getElaborationElementForJsxChild(allChildren[i]!, getNumberLiteralType(c, i - memberOffset));
+        const e = getElaborationElementForJsxChild(
+          allChildren.slots[allChildren.start + i]!,
+          getNumberLiteralType(c, i - memberOffset),
+        );
         if (e !== undefined) children.push(e);
         else memberOffset++;
       }

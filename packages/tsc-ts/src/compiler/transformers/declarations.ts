@@ -372,7 +372,14 @@ export class DeclarationTransformer extends Transformer {
     const result: Node[] = [];
     if (this.cjsExportAssignment !== undefined) appendFlattened(result, this.cjsExportAssignment);
     for (const member of this.cjsExportMembers) appendFlattened(result, member);
-    for (const statement of statements.nodes) result.push(statement);
+    for (
+      let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const statement = childList.slots[childList.start + childIndex]!;
+      result.push(statement);
+    }
     return this.factory.createNodeList(result);
   }
 
@@ -451,7 +458,12 @@ export class DeclarationTransformer extends Transformer {
       this.lateStatementReplacements.set(this.context.mostOriginal(next), result);
     }
     const results: Node[] = [];
-    for (const statement of statements.nodes) {
+    for (
+      let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const statement = childList.slots[childList.start + childIndex]!;
       if (!isLateVisibilityPaintedStatement(statement)) {
         results.push(statement);
         continue;
@@ -1503,7 +1515,8 @@ export class DeclarationTransformer extends Transformer {
   private stripExportModifiersOfList(list: NodeList): NodeList {
     const nodes: Node[] = [];
     let changed = false;
-    for (const statement of list.nodes) {
+    for (let childIndex = 0, childList = list, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const statement = childList.slots[childList.start + childIndex]!;
       const stripped = this.stripExportModifiers(statement);
       if (stripped !== statement) changed = true;
       nodes.push(stripped);
@@ -1591,7 +1604,12 @@ export class DeclarationTransformer extends Transformer {
     const constructor = getFirstConstructorWithBody(classMembers);
     if (constructor !== undefined) {
       const oldContext = tracker.diagnosticContext;
-      for (const parameter of constructor.parameters.nodes) {
+      for (
+        let childIndex = 0, childList = constructor.parameters, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const parameter = childList.slots[childList.start + childIndex]!;
         if (!(parameter instanceof ParameterDeclaration)) continue;
         if (
           !hasSyntacticModifier(parameter, ModifierFlags.ParameterPropertyModifier) ||
@@ -1619,7 +1637,12 @@ export class DeclarationTransformer extends Transformer {
     }
     const members: Node[] = [];
     // A class with private names gets a `#private` member to keep it nominal.
-    for (const member of classMembers.nodes) {
+    for (
+      let childIndex = 0, childList = classMembers, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       const name = getName(member);
       if (name instanceof PrivateIdentifier) {
         members.push(
@@ -1647,12 +1670,25 @@ export class DeclarationTransformer extends Transformer {
     for (const property of parameterProperties) members.push(property);
     for (const member of extraMembers) members.push(member);
     const visited = this.visitNodes(classMembers);
-    if (visited !== undefined) for (const member of visited.nodes) members.push(member);
+    if (visited !== undefined)
+      for (
+        let childIndex = 0, childList = visited, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const member = childList.slots[childList.start + childIndex]!;
+        members.push(member);
+      }
     return this.factory.createNodeList(members);
   }
 
   private walkBindingPattern(pattern: BindingPattern, parameter: ParameterDeclaration, result: Node[]): boolean {
-    for (const element of pattern.elements.nodes) {
+    for (
+      let childIndex = 0, childList = pattern.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (!(element instanceof BindingElement) || element.name === undefined) continue;
       if (element.name instanceof BindingPattern) {
         this.walkBindingPattern(element.name, parameter, result);
@@ -1737,7 +1773,15 @@ export class DeclarationTransformer extends Transformer {
       const heritageClauses: Node[] = [defined(heritageClause)];
       // The rest are `implements` clauses.
       const retained = this.visitNodes(input.heritageClauses);
-      if (retained !== undefined) for (const other of retained.nodes) heritageClauses.push(other);
+      if (retained !== undefined)
+        for (
+          let childIndex = 0, childList = retained, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const other = childList.slots[childList.start + childIndex]!;
+          heritageClauses.push(other);
+        }
       result = this.factory.createSyntaxList([
         statement,
         defined(
@@ -1826,7 +1870,12 @@ export class DeclarationTransformer extends Transformer {
 
   private transformEnumDeclaration(input: EnumDeclaration): Node {
     const members: Node[] = [];
-    for (const member of input.members.nodes) {
+    for (
+      let childIndex = 0, childList = input.members, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       if (member === undefined || !(member instanceof EnumMember) || this.shouldStripInternal(member)) continue;
       // Initializers are rewritten to their constant values.
       const value = this.resolver.getEnumMemberValue(member);
@@ -1878,7 +1927,7 @@ export class DeclarationTransformer extends Transformer {
   /** `const x = require("m")` as `import x = require("m")`, `const { a } = require("m")` as `import { a } from "m"`. */
   private transformCjsRequireVariableDeclaration(input: VariableDeclaration): Node | undefined {
     const call = skipParenthesesOnly(input.initializer!);
-    const specifier = this.rewriteModuleSpecifier(input, getArguments(call)!.nodes[0])!;
+    const specifier = this.rewriteModuleSpecifier(input, getArguments(call)!.at(0))!;
     const name = input.name;
     if (name instanceof Identifier)
       return this.factory.created(
@@ -1892,7 +1941,12 @@ export class DeclarationTransformer extends Transformer {
     if (!(name instanceof BindingPattern) || name.kind === SyntaxKind.ArrayBindingPattern) return undefined;
     const importsAllBindings = canTransformCjsRequireToImport(input);
     const specifiers: Node[] = [];
-    for (const element of name.elements.nodes) {
+    for (
+      let childIndex = 0, childList = name.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       // Nested destructuring is skipped.
       if (!(element instanceof BindingElement) || !(element.name instanceof Identifier)) continue;
       // Declared as a variable by transformVariableDeclaration.
@@ -1970,7 +2024,7 @@ export class DeclarationTransformer extends Transformer {
         if (file.commonJSModuleIndicator !== undefined) {
           const result = this.transformCommonJSExport(
             node,
-            this.getNameExpressionPreferringIdentifier(getArguments(node)!.nodes[1]),
+            this.getNameExpressionPreferringIdentifier(getArguments(node)!.at(1)),
           );
           if (result !== undefined) this.cjsExportMembers.push(result);
         }
@@ -2208,7 +2262,14 @@ export class DeclarationTransformer extends Transformer {
     const modifiers = getModifiers(node);
     if (modifiers === undefined || (modifiers.modifierFlags & ModifierFlags.Ambient) === 0) return node;
     const kept: Node[] = [];
-    for (const modifier of modifiers.nodes) if (modifier.kind !== SyntaxKind.DeclareKeyword) kept.push(modifier);
+    for (
+      let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const modifier = childList.slots[childList.start + childIndex]!;
+      if (modifier.kind !== SyntaxKind.DeclareKeyword) kept.push(modifier);
+    }
     return this.replaceModifiers(node, this.factory.createModifierList(kept));
   }
 
@@ -2450,7 +2511,7 @@ export class DeclarationTransformer extends Transformer {
       return false;
     this.seenProperties.add(key);
     const heritage = getHeritageClauses(classNode);
-    if (heritage !== undefined && heritage.nodes.length > 0 && !isClassExtendingNull(classNode)) {
+    if (heritage !== undefined && heritage.length > 0 && !isClassExtendingNull(classNode)) {
       // A base class may provide the member; that needs types.
       this.tracker.reportInferenceFallback(classNode);
       if (this.resolver.isThisPropertyAssignmentDeclarationRedundant(node)) return false;
@@ -2495,15 +2556,28 @@ export class DeclarationTransformer extends Transformer {
       const modifiers = getModifiers(node);
       if (modifiers === undefined) return undefined;
       let reusable = true;
-      for (const modifier of modifiers.nodes)
+      for (
+        let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const modifier = childList.slots[childList.start + childIndex]!;
         if (isModifier(modifier) && (modifier.flags & NodeFlags.Reparsed) !== 0) {
           reusable = false;
           break;
         }
-      if (reusable) {
-        const kept: Node[] = [];
-        for (const modifier of modifiers.nodes) if (isModifier(modifier)) kept.push(modifier);
-        return this.factory.createModifierList(kept);
+        if (reusable) {
+          const kept: Node[] = [];
+          for (
+            let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const modifier = childList.slots[childList.start + childIndex]!;
+            if (isModifier(modifier)) kept.push(modifier);
+          }
+          return this.factory.createModifierList(kept);
+        }
       }
     }
     return this.createModifiers(newFlags);
@@ -2546,9 +2620,12 @@ export class DeclarationTransformer extends Transformer {
   }
 
   private updateParamList(node: Node, params: NodeList): NodeList {
-    if (this.isPrivate(this.parseNode(node)) || params.nodes.length === 0) return this.factory.createNodeList([]);
+    if (this.isPrivate(this.parseNode(node)) || params.length === 0) return this.factory.createNodeList([]);
     const results: Node[] = [];
-    for (const parameter of params.nodes) results.push(this.ensureParameterNode(parameter));
+    for (let childIndex = 0, childList = params, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const parameter = childList.slots[childList.start + childIndex]!;
+      results.push(this.ensureParameterNode(parameter));
+    }
     return this.factory.createNodeList(results);
   }
 
@@ -2581,7 +2658,12 @@ export class DeclarationTransformer extends Transformer {
     if (node instanceof BindingPattern) {
       const elements: Node[] = [];
       let changed = false;
-      for (const element of node.elements.nodes) {
+      for (
+        let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const element = childList.slots[childList.start + childIndex]!;
         const visited = this.visitBindingName(element);
         if (visited !== element) changed = true;
         elements.push(visited);
@@ -2740,8 +2822,14 @@ export class DeclarationTransformer extends Transformer {
     }
     const visibleBindings: Node[] = [];
     if (bindings instanceof NamedImports)
-      for (const element of bindings.elements.nodes)
+      for (
+        let childIndex = 0, childList = bindings.elements, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const element = childList.slots[childList.start + childIndex]!;
         if (this.resolver.isDeclarationVisible(element)) visibleBindings.push(element);
+      }
     if (visibleBindings.length > 0 || defaultBinding !== undefined) {
       const namedImports =
         visibleBindings.length > 0 && bindings instanceof NamedImports
@@ -2813,7 +2901,14 @@ export class DeclarationTransformer extends Transformer {
     if (name === undefined) return false;
     if (name instanceof BindingPattern) {
       // Visible if any element was marked visible, as by referenced aliases.
-      for (const child of name.elements.nodes) if (this.getBindingNameVisible(child)) return true;
+      for (
+        let childIndex = 0, childList = name.elements, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const child = childList.slots[childList.start + childIndex]!;
+        if (this.getBindingNameVisible(child)) return true;
+      }
       return false;
     }
     return this.resolver.isDeclarationVisible(element);
@@ -2964,8 +3059,14 @@ function needsScopeMarker(node: Node): boolean {
 }
 
 function hasScopeMarker(statements: NodeList): boolean {
-  for (const statement of statements.nodes)
+  for (
+    let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (statement.kind === SyntaxKind.ExportAssignment || statement.kind === SyntaxKind.ExportDeclaration) return true;
+  }
   return false;
 }
 
@@ -3070,20 +3171,24 @@ function skipOuterExpressions(node: Node): Node {
 }
 
 function getFirstConstructorWithBody(members: NodeList): ConstructorDeclaration | undefined {
-  for (const member of members.nodes)
+  for (let childIndex = 0, childList = members, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (member !== undefined && member instanceof ConstructorDeclaration && nodeIsPresent(member.body)) return member;
+  }
   return undefined;
 }
 
 function getClassExtendsHeritageElement(node: Node): ExpressionWithTypeArguments | undefined {
   const clauses = getHeritageClauses(node);
   if (clauses === undefined) return undefined;
-  for (const clause of clauses.nodes)
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if (clause instanceof HeritageClause && clause.token === SyntaxKind.ExtendsKeyword) {
-      const first = clause.types.nodes.length > 0 ? clause.types.nodes[0] : undefined;
+      const first = clause.types.length > 0 ? clause.types.at(0) : undefined;
       return first !== undefined && first instanceof ExpressionWithTypeArguments ? first : undefined;
     }
-  return undefined;
+    return undefined;
+  }
 }
 
 /** Whether the original of `node` is on one line of its source file. */
@@ -3172,7 +3277,8 @@ function isNonContextualKeyword(kind: SyntaxKind): boolean {
 function isClassExtendingNull(node: Node): boolean {
   const heritage = getHeritageClauses(node);
   if (heritage === undefined) return false;
-  for (const clause of heritage.nodes) {
+  for (let childIndex = 0, childList = heritage, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if ((clause as HeritageClause).token !== SyntaxKind.ExtendsKeyword) continue;
     const types = (clause as HeritageClause).types.nodes;
     return types.length === 1 && getExpression(types[0]!)?.kind === SyntaxKind.NullKeyword;
@@ -3249,7 +3355,8 @@ class ThisPropertyWalker extends NodeVisitor {
 function getTextOfJSDocComment(comment: NodeList | undefined): string {
   if (comment === undefined) return '';
   let text = '';
-  for (const n of comment.nodes) {
+  for (let childIndex = 0, childList = comment, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const n = childList.slots[childList.start + childIndex]!;
     if (n instanceof JSDocText) text += n.text;
     else if (
       n.kind === SyntaxKind.JSDocLink ||
@@ -3262,7 +3369,12 @@ function getTextOfJSDocComment(comment: NodeList | undefined): string {
 }
 
 function hasAnyBindingInitializers(pattern: BindingPattern): boolean {
-  for (const element of pattern.elements.nodes) {
+  for (
+    let childIndex = 0, childList = pattern.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     if (!(element instanceof BindingElement)) continue;
     if (element.initializer !== undefined) return true;
     if (element.name instanceof BindingPattern && hasAnyBindingInitializers(element.name)) return true;
@@ -3274,7 +3386,14 @@ function hasAnyBindingInitializers(pattern: BindingPattern): boolean {
 function canTransformCjsRequireToImport(declaration: VariableDeclaration): boolean {
   const name = declaration.name;
   if (!(name instanceof BindingPattern)) return true;
-  for (const element of name.elements.nodes) if (!isCjsRequireImportableBinding(element)) return false;
+  for (
+    let childIndex = 0, childList = name.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
+    if (!isCjsRequireImportableBinding(element)) return false;
+  }
   return true;
 }
 
