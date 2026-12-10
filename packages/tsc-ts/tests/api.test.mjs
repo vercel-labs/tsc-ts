@@ -15,6 +15,8 @@ const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realp
 const realTsc = join(typescriptLib, 'tsc');
 const env = { TSC_TS_LIB_DIR: typescriptLib };
 const skip = apiProtocolSkip ?? (!existsSync(realTsc) ? 'needs the scriptc toolchain' : tscTsMissing);
+// A focused comparison that already passes: it does not wait for the rest of the API step.
+const focusedSkip = !existsSync(realTsc) ? 'needs the scriptc toolchain' : tscTsMissing;
 
 function copyProject() {
   const dir = tempDir('tsc-ts-api-');
@@ -148,6 +150,32 @@ test('tsc-ts --api answers like tsc --api', { skip, timeout: 600_000 }, async ()
   console.log(`compared ${d.count} responses`);
   report(d);
 });
+
+test(
+  'getPropertiesOfType lists late-bound members after the declared ones, as tsc --api does',
+  { skip: focusedSkip, timeout: 120_000 },
+  async () => {
+    const dir = copyProject();
+    const d = new Differential([realTsc], tscTs, dir, env);
+    try {
+      await d.call('initialize');
+      const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
+      const base = { snapshot: update.snapshot, project: update.projects[0].handle };
+      // String's `[Symbol.iterator]` is late-bound from lib.es2015.iterable. Its declaration file
+      // merges before the members of later lib files, but tsc 7.1's member layout keeps the
+      // late-bound member after every declared one.
+      const stringType = await d.call('getStringType', base);
+      const properties = await d.call('getPropertiesOfType', { ...base, type: stringType.id });
+      assert.ok(
+        properties.at(-1).name.startsWith('__@iterator@'),
+        properties.map((property) => property.name).join(','),
+      );
+      assert.deepEqual(d.failures, []);
+    } finally {
+      await d.close();
+    }
+  },
+);
 
 // A source file lease keeps the file's symbols resolvable by their references after the snapshots that returned them
 // are released.

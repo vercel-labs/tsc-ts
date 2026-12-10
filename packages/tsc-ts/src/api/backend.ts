@@ -115,6 +115,7 @@ import { type ApiCompilerOptions as CompilerOptions, compilerOptionsOf } from '.
 export type { ApiCompilerOptions as CompilerOptions } from '../library/options.js';
 import { checkedFileDiagnostics, type DiagnosticKind, programDiagnostics } from '../library/diagnostics.js';
 import {
+  CheckFlags,
   getDeclarations,
   getSymbolId,
   type Symbol as CompilerSymbol,
@@ -709,7 +710,15 @@ export class Project {
   }
 
   propertiesOfType(type: Type): Symbol[] {
-    return getPropertiesOfType(this.checker, type).slice();
+    const properties = getPropertiesOfType(this.checker, type);
+    // tsc 7.1's member layout keeps late-bound members (from computed names such as
+    // `[Symbol.iterator]`) after every declared member, even when their declaration file merges
+    // before the files of later members.
+    const early: Symbol[] = [];
+    const late: Symbol[] = [];
+    for (const property of properties)
+      (property.checkFlags & CheckFlags.Late) !== 0 ? late.push(property) : early.push(property);
+    return late.length === 0 ? properties.slice() : early.concat(late);
   }
 
   apparentType(type: Type): Type | undefined {
