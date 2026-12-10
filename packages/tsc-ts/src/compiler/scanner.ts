@@ -69,7 +69,6 @@ const textToKeyword: Map<string, SyntaxKind> = new Map<string, SyntaxKind>([
   ['function', SyntaxKind.FunctionKeyword],
   ['get', SyntaxKind.GetKeyword],
   ['if', SyntaxKind.IfKeyword],
-  ['immediate', SyntaxKind.ImmediateKeyword],
   ['implements', SyntaxKind.ImplementsKeyword],
   ['import', SyntaxKind.ImportKeyword],
   ['in', SyntaxKind.InKeyword],
@@ -2542,7 +2541,8 @@ export class Scanner {
 
   /** Extends an identifier or keyword with `-` and further parts, as JSX names allow. */
   scanJsxIdentifier(): SyntaxKind {
-    if (!tokenIsIdentifierOrKeyword(this.token)) return this.token;
+    // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+    if (this.token === SyntaxKind.PrivateIdentifier || !tokenIsIdentifierOrKeyword(this.token)) return this.token;
     // An identifier or keyword is scanned: append a following `-` and the rest of the name.
     const value = this.getTokenValue() + this.scanIdentifierParts(IdentifierVariant.JSX);
     this.setValue(value);
@@ -2686,21 +2686,17 @@ export const enum IdentifierVariant {
 
 const mergeConflictMarkerLength = 7;
 
-function utf8Length(ch: number): number {
-  return ch < 0x80 ? 1 : ch < 0x800 ? 2 : ch >= 0xd800 && ch <= 0xdfff ? 4 : 3;
-}
-
-// Whether a conflict marker at `pos` is at a line start, as TypeScript 7 decides it:
-// after a CR or LF, or after a line terminator followed by two bytes of UTF-8
-// (two ASCII characters or one two-byte character).
+// Whether a conflict marker at `pos` is at a line start: after a line break, including a
+// non-ASCII one such as U+2028 that starts two code units back when it's a surrogate pair.
 function isConflictMarkerLineStart(text: string, pos: number): boolean {
   if (pos === 0) return true;
   const previous = text.charCodeAt(pos - 1);
-  if (previous === CharacterCodes.lineFeed || previous === CharacterCodes.carriageReturn) return true;
-  const length = utf8Length(previous);
-  if (length === 2) return pos >= 2 && isLineBreak(text.charCodeAt(pos - 2));
-  if (length === 1 && pos >= 3 && text.charCodeAt(pos - 2) < 0x80) return isLineBreak(text.charCodeAt(pos - 3));
-  return false;
+  if (isLineBreak(previous)) return true;
+  // A character above ASCII is one rune (U+2028 and U+2029 are line breaks); a low surrogate
+  // starts two code units back.
+  if (previous <= 0x7f) return false;
+  const last = isLowSurrogate(previous) && pos >= 2 ? text.codePointAt(pos - 2)! : previous;
+  return isLineBreak(last);
 }
 
 /** Whether `text` has a `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` marker at `pos`. */

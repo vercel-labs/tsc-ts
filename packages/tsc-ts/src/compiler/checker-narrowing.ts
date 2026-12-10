@@ -16,7 +16,6 @@ import {
   type QualifiedName,
   type SwitchStatement,
   type ShorthandPropertyAssignment,
-  type CaseOrDefaultClause,
   getExpression,
   getFlowNode,
   getInitializer,
@@ -2200,7 +2199,7 @@ function getSwitchClauseTypes(c: Checker, statement: Node): Type[] {
   if (links.switchTypes === undefined) {
     const types: Type[] = [];
     for (const clause of getClauses(statement)) {
-      const expr = (clause as CaseOrDefaultClause).expression;
+      const expr = getExpression(clause);
       types.push(expr !== undefined ? getRegularTypeOfLiteralType(c, getTypeOfExpression(c, expr)) : c.neverType);
     }
     links.switchTypes = types;
@@ -2268,7 +2267,7 @@ function getSwitchClauseTypeOfWitnesses(c: Checker, statement: Node): string[] |
     const witnesses: string[] = [];
     let valid = true;
     for (const clause of getClauses(statement)) {
-      const expr = (clause as CaseOrDefaultClause).expression;
+      const expr = getExpression(clause);
       if (expr === undefined) {
         witnesses.push('');
         continue;
@@ -2322,19 +2321,19 @@ function narrowTypeBySwitchOnTrue(c: Checker, f: FlowState, typeIn: Type, flow: 
   const hasDefaultClause =
     flow.clauseStart === flow.clauseEnd || (defaultIndex >= flow.clauseStart && defaultIndex < flow.clauseEnd);
   for (let i = 0; i < flow.clauseStart; i++) {
-    const expr = (clauses[i]! as CaseOrDefaultClause).expression;
+    const expr = getExpression(clauses[i]!);
     if (expr !== undefined) t = narrowType(c, f, t, expr, false);
   }
   if (hasDefaultClause) {
     for (let i = flow.clauseEnd; i < clauses.length; i++) {
-      const expr = (clauses[i]! as CaseOrDefaultClause).expression;
+      const expr = getExpression(clauses[i]!);
       if (expr !== undefined) t = narrowType(c, f, t, expr, false);
     }
     return t;
   }
   const types: Type[] = [];
   for (let i = flow.clauseStart; i < flow.clauseEnd; i++) {
-    const expr = (clauses[i]! as CaseOrDefaultClause).expression;
+    const expr = getExpression(clauses[i]!);
     types.push(expr !== undefined ? narrowType(c, f, t, expr, true) : c.neverType);
   }
   return getUnionType(c, types);

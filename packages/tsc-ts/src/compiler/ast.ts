@@ -1103,26 +1103,26 @@ export class CaseBlock extends Node {
   }
 }
 
-export class CaseOrDefaultClause extends Node {
-  expression: Expression | undefined;
+export class CaseClause extends Node {
+  expression: Expression;
   statements: NodeList;
   // Set by the binder.
   fallthroughFlowNode: FlowNode | undefined;
 
-  constructor(kind: SyntaxKind, expression: Expression | undefined, statements: NodeList) {
-    super(kind);
+  constructor(expression: Expression, statements: NodeList) {
+    super(SyntaxKind.CaseClause);
     this.expression = expression;
     this.statements = statements;
     this.fallthroughFlowNode = undefined;
   }
 
   forEachChild(v: NodeVisitor): boolean {
-    if (this.expression !== undefined && v.visitNode(this.expression)) return true;
+    if (v.visitNode(this.expression)) return true;
     return v.visitList(this.statements);
   }
 
   setParentOfChildren(): void {
-    if (this.expression !== undefined) this.expression.parent = this;
+    this.expression.parent = this;
     setParents(this.statements.nodes, this);
   }
 
@@ -1130,12 +1130,40 @@ export class CaseOrDefaultClause extends Node {
     return this.copy();
   }
 
-  copy(): CaseOrDefaultClause {
-    const node = new CaseOrDefaultClause(
-      this.kind,
-      this.expression === undefined ? undefined : this.expression.deepClone(),
-      cloneList(this.statements),
-    );
+  copy(): CaseClause {
+    const node = new CaseClause(this.expression.deepClone(), cloneList(this.statements));
+    node.flags = this.flags;
+    node.pos = this.pos;
+    node.end = this.end;
+    return node;
+  }
+}
+
+export class DefaultClause extends Node {
+  statements: NodeList;
+  // Set by the binder.
+  fallthroughFlowNode: FlowNode | undefined;
+
+  constructor(statements: NodeList) {
+    super(SyntaxKind.DefaultClause);
+    this.statements = statements;
+    this.fallthroughFlowNode = undefined;
+  }
+
+  forEachChild(v: NodeVisitor): boolean {
+    return v.visitList(this.statements);
+  }
+
+  setParentOfChildren(): void {
+    setParents(this.statements.nodes, this);
+  }
+
+  deepClone(): Node {
+    return this.copy();
+  }
+
+  copy(): DefaultClause {
+    const node = new DefaultClause(cloneList(this.statements));
     node.flags = this.flags;
     node.pos = this.pos;
     node.end = this.end;
@@ -5716,13 +5744,13 @@ export class ParenthesizedTypeNode extends Node {
 export class FunctionTypeNode extends Node {
   typeParameters: NodeList | undefined;
   parameters: NodeList;
-  type: TypeNode | undefined;
+  type: TypeNode;
   // Set by the binder.
   symbol: Symbol | undefined;
   locals: SymbolTable | undefined;
   nextContainer: Node | undefined;
 
-  constructor(typeParameters: NodeList | undefined, parameters: NodeList, type: TypeNode | undefined) {
+  constructor(typeParameters: NodeList | undefined, parameters: NodeList, type: TypeNode) {
     super(SyntaxKind.FunctionType);
     this.typeParameters = typeParameters;
     this.parameters = parameters;
@@ -5735,13 +5763,13 @@ export class FunctionTypeNode extends Node {
   forEachChild(v: NodeVisitor): boolean {
     if (this.typeParameters !== undefined && v.visitList(this.typeParameters)) return true;
     if (v.visitList(this.parameters)) return true;
-    return this.type !== undefined && v.visitNode(this.type);
+    return v.visitNode(this.type);
   }
 
   setParentOfChildren(): void {
     if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
     setParents(this.parameters.nodes, this);
-    if (this.type !== undefined) this.type.parent = this;
+    this.type.parent = this;
   }
 
   deepClone(): Node {
@@ -5752,7 +5780,7 @@ export class FunctionTypeNode extends Node {
     const node = new FunctionTypeNode(
       this.typeParameters === undefined ? undefined : cloneList(this.typeParameters),
       cloneList(this.parameters),
-      this.type === undefined ? undefined : this.type.deepClone(),
+      this.type.deepClone(),
     );
     node.flags = this.flags;
     node.pos = this.pos;
@@ -5765,7 +5793,7 @@ export class ConstructorTypeNode extends Node {
   modifiers: ModifierList | undefined;
   typeParameters: NodeList | undefined;
   parameters: NodeList;
-  type: TypeNode | undefined;
+  type: TypeNode;
   // Set by the binder.
   symbol: Symbol | undefined;
   locals: SymbolTable | undefined;
@@ -5775,7 +5803,7 @@ export class ConstructorTypeNode extends Node {
     modifiers: ModifierList | undefined,
     typeParameters: NodeList | undefined,
     parameters: NodeList,
-    type: TypeNode | undefined,
+    type: TypeNode,
   ) {
     super(SyntaxKind.ConstructorType);
     this.modifiers = modifiers;
@@ -5791,14 +5819,14 @@ export class ConstructorTypeNode extends Node {
     if (this.modifiers !== undefined && v.visitModifiers(this.modifiers)) return true;
     if (this.typeParameters !== undefined && v.visitList(this.typeParameters)) return true;
     if (v.visitList(this.parameters)) return true;
-    return this.type !== undefined && v.visitNode(this.type);
+    return v.visitNode(this.type);
   }
 
   setParentOfChildren(): void {
     if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
     if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
     setParents(this.parameters.nodes, this);
-    if (this.type !== undefined) this.type.parent = this;
+    this.type.parent = this;
   }
 
   deepClone(): Node {
@@ -5810,7 +5838,7 @@ export class ConstructorTypeNode extends Node {
       this.modifiers === undefined ? undefined : cloneModifiers(this.modifiers),
       this.typeParameters === undefined ? undefined : cloneList(this.typeParameters),
       cloneList(this.parameters),
-      this.type === undefined ? undefined : this.type.deepClone(),
+      this.type.deepClone(),
     );
     node.flags = this.flags;
     node.pos = this.pos;
@@ -7117,10 +7145,10 @@ export class JSDocSeeTag extends Node {
 
 export class JSDocImplementsTag extends Node {
   tagName: Identifier;
-  className: ExpressionWithTypeArguments;
+  className: TypeReferenceNode;
   comment: NodeList | undefined;
 
-  constructor(tagName: Identifier, className: ExpressionWithTypeArguments, comment: NodeList | undefined) {
+  constructor(tagName: Identifier, className: TypeReferenceNode, comment: NodeList | undefined) {
     super(SyntaxKind.JSDocImplementsTag);
     this.tagName = tagName;
     this.className = className;
@@ -7158,10 +7186,10 @@ export class JSDocImplementsTag extends Node {
 
 export class JSDocAugmentsTag extends Node {
   tagName: Identifier;
-  className: ExpressionWithTypeArguments;
+  className: TypeReferenceNode;
   comment: NodeList | undefined;
 
-  constructor(tagName: Identifier, className: ExpressionWithTypeArguments, comment: NodeList | undefined) {
+  constructor(tagName: Identifier, className: TypeReferenceNode, comment: NodeList | undefined) {
     super(SyntaxKind.JSDocAugmentsTag);
     this.tagName = tagName;
     this.className = className;
@@ -7471,13 +7499,13 @@ export class JSDocOverloadTag extends Node {
 
 export class JSDocTypedefTag extends Node {
   tagName: Identifier;
-  typeExpression: Node | undefined;
+  typeExpression: JSDocTypeExpression | JSDocTypeLiteral | undefined;
   name: JSDocFullName | undefined;
   comment: NodeList | undefined;
 
   constructor(
     tagName: Identifier,
-    typeExpression: Node | undefined,
+    typeExpression: JSDocTypeExpression | JSDocTypeLiteral | undefined,
     name: JSDocFullName | undefined,
     comment: NodeList | undefined,
   ) {
@@ -7509,7 +7537,9 @@ export class JSDocTypedefTag extends Node {
   copy(): JSDocTypedefTag {
     const node = new JSDocTypedefTag(
       this.tagName.copy(),
-      this.typeExpression === undefined ? undefined : this.typeExpression.deepClone(),
+      this.typeExpression === undefined
+        ? undefined
+        : (this.typeExpression.deepClone() as JSDocTypeExpression | JSDocTypeLiteral),
       this.name === undefined ? undefined : this.name.deepClone(),
       this.comment === undefined ? undefined : cloneList(this.comment),
     );
@@ -7523,20 +7553,16 @@ export class JSDocTypedefTag extends Node {
 export class JSDocSignature extends Node {
   typeParameters: NodeList | undefined;
   parameters: NodeList;
-  type: TypeNode | undefined;
+  type: JSDocReturnTag | undefined;
   // Set by the binder.
   symbol: Symbol | undefined;
-  locals: SymbolTable | undefined;
-  nextContainer: Node | undefined;
 
-  constructor(typeParameters: NodeList | undefined, parameters: NodeList, type: TypeNode | undefined) {
+  constructor(typeParameters: NodeList | undefined, parameters: NodeList, type: JSDocReturnTag | undefined) {
     super(SyntaxKind.JSDocSignature);
     this.typeParameters = typeParameters;
     this.parameters = parameters;
     this.type = type;
     this.symbol = undefined;
-    this.locals = undefined;
-    this.nextContainer = undefined;
   }
 
   forEachChild(v: NodeVisitor): boolean {
@@ -7559,7 +7585,7 @@ export class JSDocSignature extends Node {
     const node = new JSDocSignature(
       this.typeParameters === undefined ? undefined : cloneList(this.typeParameters),
       cloneList(this.parameters),
-      this.type === undefined ? undefined : this.type.deepClone(),
+      this.type === undefined ? undefined : this.type.copy(),
     );
     node.flags = this.flags;
     node.pos = this.pos;
@@ -9503,9 +9529,8 @@ export function getExpression(node: Node): Node | undefined {
       }
       break;
     case SyntaxKind.CaseClause:
-    case SyntaxKind.DefaultClause:
-      if (node instanceof CaseOrDefaultClause) {
-        const holder: CaseOrDefaultClause = node;
+      if (node instanceof CaseClause) {
+        const holder: CaseClause = node;
         return holder.expression;
       }
       break;
@@ -9895,9 +9920,14 @@ export function getMembers(node: Node): NodeList | undefined {
 export function getStatements(node: Node): NodeList | undefined {
   switch (node.kind) {
     case SyntaxKind.CaseClause:
+      if (node instanceof CaseClause) {
+        const holder: CaseClause = node;
+        return holder.statements;
+      }
+      break;
     case SyntaxKind.DefaultClause:
-      if (node instanceof CaseOrDefaultClause) {
-        const holder: CaseOrDefaultClause = node;
+      if (node instanceof DefaultClause) {
+        const holder: DefaultClause = node;
         return holder.statements;
       }
       break;
@@ -10820,7 +10850,6 @@ export function isLocalsContainer(node: Node): boolean {
     case SyntaxKind.MappedType:
     case SyntaxKind.FunctionType:
     case SyntaxKind.ConstructorType:
-    case SyntaxKind.JSDocSignature:
     case SyntaxKind.SourceFile:
     case SyntaxKind.ModuleDeclaration:
       return true;
@@ -11832,12 +11861,6 @@ export function getLocals(node: Node): SymbolTable | undefined {
         return holder.locals;
       }
       break;
-    case SyntaxKind.JSDocSignature:
-      if (node instanceof JSDocSignature) {
-        const holder: JSDocSignature = node;
-        return holder.locals;
-      }
-      break;
     case SyntaxKind.SourceFile:
       if (node instanceof SourceFile) {
         const holder: SourceFile = node;
@@ -11999,12 +12022,6 @@ export function setLocals(node: Node, value: SymbolTable | undefined): void {
     case SyntaxKind.ConstructorType:
       if (node instanceof ConstructorTypeNode) {
         const target: ConstructorTypeNode = node;
-        target.locals = value;
-      }
-      break;
-    case SyntaxKind.JSDocSignature:
-      if (node instanceof JSDocSignature) {
-        const target: JSDocSignature = node;
         target.locals = value;
       }
       break;
@@ -12171,12 +12188,6 @@ export function getNextContainer(node: Node): Node | undefined {
         return holder.nextContainer;
       }
       break;
-    case SyntaxKind.JSDocSignature:
-      if (node instanceof JSDocSignature) {
-        const holder: JSDocSignature = node;
-        return holder.nextContainer;
-      }
-      break;
     case SyntaxKind.SourceFile:
       if (node instanceof SourceFile) {
         const holder: SourceFile = node;
@@ -12338,12 +12349,6 @@ export function setNextContainer(node: Node, value: Node | undefined): void {
     case SyntaxKind.ConstructorType:
       if (node instanceof ConstructorTypeNode) {
         const target: ConstructorTypeNode = node;
-        target.nextContainer = value;
-      }
-      break;
-    case SyntaxKind.JSDocSignature:
-      if (node instanceof JSDocSignature) {
-        const target: JSDocSignature = node;
         target.nextContainer = value;
       }
       break;
@@ -13066,6 +13071,41 @@ export function setReturnFlowNode(node: Node, value: FlowNode | undefined): void
       if (node instanceof FunctionExpression) {
         const target: FunctionExpression = node;
         target.returnFlowNode = value;
+      }
+      break;
+  }
+}
+
+export function getFallthroughFlowNode(node: Node): FlowNode | undefined {
+  switch (node.kind) {
+    case SyntaxKind.CaseClause:
+      if (node instanceof CaseClause) {
+        const holder: CaseClause = node;
+        return holder.fallthroughFlowNode;
+      }
+      break;
+    case SyntaxKind.DefaultClause:
+      if (node instanceof DefaultClause) {
+        const holder: DefaultClause = node;
+        return holder.fallthroughFlowNode;
+      }
+      break;
+  }
+  return undefined;
+}
+
+export function setFallthroughFlowNode(node: Node, value: FlowNode | undefined): void {
+  switch (node.kind) {
+    case SyntaxKind.CaseClause:
+      if (node instanceof CaseClause) {
+        const target: CaseClause = node;
+        target.fallthroughFlowNode = value;
+      }
+      break;
+    case SyntaxKind.DefaultClause:
+      if (node instanceof DefaultClause) {
+        const target: DefaultClause = node;
+        target.fallthroughFlowNode = value;
       }
       break;
   }
