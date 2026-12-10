@@ -66,6 +66,7 @@ import {
   type Node,
   NodeFlags,
   NodeList,
+  NoSubstitutionTemplateLiteral,
   NumericLiteral,
   ParameterDeclaration,
   PrefixUnaryExpression,
@@ -126,6 +127,8 @@ import {
   hasSyntacticModifier,
   isEntityNameExpression,
   isExternalOrCommonJSModule,
+  isDynamicName,
+  isSignedNumericLiteral,
   isStatic,
 } from '../binder-utilities.js';
 import { type Diagnostic, Diagnostics } from '../diagnostics.js';
@@ -146,7 +149,7 @@ import {
 import type { CommentRange } from '../types.js';
 import { getRelativePathToDirectoryOrUrl } from '../sourcemap.js';
 import { SyntaxKind } from '../syntax-kind.js';
-import { TokenFlags } from '../types.js';
+import { LanguageVariant, TokenFlags } from '../types.js';
 import {
   DiagnosticContext,
   DiagnosticContextKind,
@@ -159,6 +162,7 @@ import {
 import { type DeclarationEmitResolver, NodeBuilderFlags } from './declarations-resolver.js';
 import { ConstantKind } from './reference-resolver.js';
 import { DeclarationTracker } from './declarations-tracker.js';
+import { getPropertyNameForPropertyNameNode } from './decorator-utilities.js';
 import { Transformer } from './transformer.js';
 import { declarationCount, getDeclarations, SymbolFlags } from '../symbol.js';
 import { IdentifierName } from '../identifier-name.js';
@@ -891,8 +895,16 @@ export class DeclarationTransformer extends Transformer {
       file !== undefined &&
       file.commonJSModuleIndicator !== undefined &&
       isVariableDeclarationInitializedToRequire(input)
-    )
-      return this.transformCjsRequireVariableDeclaration(input);
+    ) {
+      if (canTransformCjsRequireToImport(input)) return this.transformCjsRequireVariableDeclaration(input);
+      // bindings with dynamic property names can't be named imports, so declare those and any nested or rest
+      // bindings with their types; the remaining bindings are imported by transformVariableStatement
+      return this.recreateBindingElements(
+        input.name instanceof BindingPattern
+          ? input.name.elements.nodes.filter((element) => !isCjsRequireImportableBinding(element))
+          : [],
+      );
+    }
     // A binding pattern with initializers becomes a declaration per name; without them it stays.
     if (input.name instanceof BindingPattern && hasAnyBindingInitializers(input.name))
       return this.recreateBindingPattern(input.name);
@@ -908,8 +920,12 @@ export class DeclarationTransformer extends Transformer {
   }
 
   private recreateBindingPattern(pattern: BindingPattern): Node | undefined {
+    return this.recreateBindingElements(pattern.elements.nodes);
+  }
+
+  private recreateBindingElements(elements: readonly Node[]): Node | undefined {
     const results: Node[] = [];
-    for (const element of pattern.elements.nodes) {
+    for (const element of elements) {
       if (element === undefined || !(element instanceof BindingElement)) continue;
       const result = this.recreateBindingElement(element);
       if (result instanceof SyntaxList) for (const child of result.children) results.push(child);
@@ -1766,13 +1782,26 @@ export class DeclarationTransformer extends Transformer {
     if (file !== undefined && file.commonJSModuleIndicator !== undefined) {
       // `const x = require("m")` declarations become imports.
       const kept: Node[] = [];
+      const partial: Node[] = [];
       for (const declaration of declarations) {
-        if (isVariableDeclarationInitializedToRequire(declaration)) {
+        if (!isVariableDeclarationInitializedToRequire(declaration)) {
+          kept.push(declaration);
+        } else if (canTransformCjsRequireToImport(declaration as VariableDeclaration)) {
           const visited = this.visit(declaration);
           if (visited !== undefined) imports.push(visited);
-        } else kept.push(declaration);
+        } else {
+          // Dynamic, nested and rest bindings are declared as variables, and static identifier bindings are imported.
+          kept.push(declaration);
+          partial.push(declaration);
+        }
       }
       normal = kept;
+      for (const declaration of partial) {
+        // Match visitDeclarationSubtree's @internal and visibility checks.
+        if (this.shouldStripInternal(declaration) || this.isDeclarationAndNotVisible(declaration)) continue;
+        const imp = this.transformCjsRequireVariableDeclaration(declaration as VariableDeclaration);
+        if (imp !== undefined) imports.push(imp);
+      }
     }
     const nodes = this.visitArray(normal);
     if (nodes.length === 0) return imports.length > 0 ? this.factory.createSyntaxList(imports) : undefined;
@@ -1861,12 +1890,32 @@ export class DeclarationTransformer extends Transformer {
         ),
       );
     if (!(name instanceof BindingPattern) || name.kind === SyntaxKind.ArrayBindingPattern) return undefined;
+    const importsAllBindings = canTransformCjsRequireToImport(input);
     const specifiers: Node[] = [];
     for (const element of name.elements.nodes) {
       // Nested destructuring is skipped.
       if (!(element instanceof BindingElement) || !(element.name instanceof Identifier)) continue;
-      specifiers.push(this.factory.created(new ImportSpecifier(false, element.propertyName, element.name)));
+      // Declared as a variable by transformVariableDeclaration.
+      if (!importsAllBindings && !isCjsRequireImportableBinding(element)) continue;
+      let propertyName = element.propertyName;
+      if (
+        propertyName !== undefined &&
+        !(propertyName instanceof Identifier) &&
+        !(propertyName instanceof StringLiteral)
+      ) {
+        // Numeric and literal computed keys aren't valid import names, so normalize them to an identifier or string.
+        let text = getPropertyNameForPropertyNameNode(propertyName);
+        if (propertyName instanceof ComputedPropertyName && isSignedNumericLiteral(propertyName.expression)) {
+          // The property key is the string form of the number, so `[-0]` names property "0".
+          text = String(Number(text));
+        }
+        propertyName = isIdentifierText(text, LanguageVariant.Standard)
+          ? this.factory.createIdentifier(text)
+          : this.factory.createStringLiteral(text, TokenFlags.None);
+      }
+      specifiers.push(this.factory.created(new ImportSpecifier(false, propertyName, element.name)));
     }
+    if (!importsAllBindings && specifiers.length === 0) return undefined;
     const clause = this.factory.created(
       new ImportClause(
         undefined,
@@ -1952,6 +2001,9 @@ export class DeclarationTransformer extends Transformer {
         return identifier;
       }
     }
+    if (result.kind === SyntaxKind.NoSubstitutionTemplateLiteral)
+      // Template literals aren't valid module export names.
+      result = this.factory.createStringLiteral((result as NoSubstitutionTemplateLiteral).text, TokenFlags.None);
     return result;
   }
 
@@ -3216,4 +3268,27 @@ function hasAnyBindingInitializers(pattern: BindingPattern): boolean {
     if (element.name instanceof BindingPattern && hasAnyBindingInitializers(element.name)) return true;
   }
   return false;
+}
+
+/** Whether a `require` declaration can become an import declaration with only named bindings. */
+function canTransformCjsRequireToImport(declaration: VariableDeclaration): boolean {
+  const name = declaration.name;
+  if (!(name instanceof BindingPattern)) return true;
+  for (const element of name.elements.nodes) {
+    if (!(element instanceof BindingElement)) continue;
+    const propertyName = element.propertyName;
+    if (propertyName !== undefined && isDynamicName(propertyName)) return false;
+  }
+  return true;
+}
+
+/** Whether a binding element of a `require` declaration can be a named import. */
+function isCjsRequireImportableBinding(element: Node): boolean {
+  if (!(element instanceof BindingElement)) return false;
+  const propertyName = element.propertyName;
+  return (
+    element.name instanceof Identifier &&
+    element.dotDotDotToken === undefined &&
+    (propertyName === undefined || !isDynamicName(propertyName))
+  );
 }
