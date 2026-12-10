@@ -1018,6 +1018,14 @@ function checkGrammarModifiers(g: GrammarChecker, node: Node): boolean {
       case SyntaxKind.DeclareKeyword:
         if ((flags & ModifierFlags.Ambient) !== 0)
           return grammarErrorOnNode(g, modifier, Diagnostics.X_0_modifier_already_seen, 'declare');
+        if ((flags & ModifierFlags.Abstract) !== 0 && (modifier.flags & NodeFlags.Reparsed) === 0)
+          return grammarErrorOnNode(
+            g,
+            modifier,
+            Diagnostics.X_0_modifier_must_precede_1_modifier,
+            'declare',
+            'abstract',
+          );
         if ((flags & ModifierFlags.Async) !== 0)
           return grammarErrorOnNode(
             g,
