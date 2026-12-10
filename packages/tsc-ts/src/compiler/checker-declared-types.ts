@@ -708,19 +708,33 @@ export function isValidBaseType(c: Checker, t: Type): boolean {
 }
 
 export function hasBaseType(c: Checker, t: Type, checkBase: Type): boolean {
-  if (
-    (t.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) !== 0 &&
-    (t.flags & TypeFlags.Object) !== 0
-  ) {
-    const target = getTargetType(t);
-    if (target === checkBase) return true;
-    for (const b of getBaseTypes(c, target)) if (hasBaseType(c, b, checkBase)) return true;
+  // Paths through base types only branch at types with several base types and at intersections.
+  // Searching each of those once keeps shared base types from making the search exponential, and
+  // single inheritance allocates nothing.
+  const visited = new Set<Type>();
+  const check = (t: Type): boolean => {
+    if (
+      (t.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) !== 0 &&
+      (t.flags & TypeFlags.Object) !== 0
+    ) {
+      const target = getTargetType(t);
+      if (target === checkBase) return true;
+      const baseTypes = getBaseTypes(c, target);
+      if (baseTypes.length >= 2) {
+        if (visited.has(target)) return false;
+        visited.add(target);
+      }
+      for (const b of baseTypes) if (check(b)) return true;
+      return false;
+    }
+    if ((t.flags & TypeFlags.Intersection) !== 0) {
+      if (visited.has(t)) return false;
+      visited.add(t);
+      for (const u of typesOf(t)) if (check(u)) return true;
+    }
     return false;
-  }
-  if ((t.flags & TypeFlags.Intersection) !== 0) {
-    for (const u of typesOf(t)) if (hasBaseType(c, u, checkBase)) return true;
-  }
-  return false;
+  };
+  return check(t);
 }
 
 export function getBaseConstructorTypeOfClass(c: Checker, t: InterfaceType): Type {
