@@ -117,6 +117,7 @@ import {
   getIndexInfoOfType,
   getPropertyOfObjectType,
   getIndexInfosOfType,
+  getLayoutPropertiesOfType,
   getPropertiesOfType,
   getPropertyOfType,
   getReducedApparentType,
@@ -342,7 +343,7 @@ export function getLiteralTypeFromProperties(c: Checker, t: Type, include: TypeF
       ? newIndexType(c, t, IndexFlags.None)
       : undefined;
   const types: Type[] = [];
-  for (const prop of getPropertiesOfType(c, t)) types.push(getLiteralTypeFromProperty(c, prop, include, false));
+  for (const prop of getLayoutPropertiesOfType(c, t)) types.push(getLiteralTypeFromProperty(c, prop, include, false));
   for (const info of getIndexInfosOfType(c, t))
     if (info !== c.enumNumberIndexInfo && isKeyTypeIncluded(info.keyType, include))
       types.push(
@@ -461,7 +462,7 @@ function forEachMappedTypePropertyKeyTypeAndIndexSignatureKeyType(
   stringsOnly: boolean,
   cb: (keyType: Type) => void,
 ): void {
-  for (const prop of getPropertiesOfType(c, t)) cb(getLiteralTypeFromProperty(c, prop, include, false));
+  for (const prop of getLayoutPropertiesOfType(c, t)) cb(getLiteralTypeFromProperty(c, prop, include, false));
   if ((t.flags & TypeFlags.Any) !== 0) cb(c.stringType);
   else
     for (const info of getIndexInfosOfType(c, t))
