@@ -31,6 +31,8 @@ const files = directories.flatMap((d) =>
 );
 for (const name of readdirSync(join(cases, 'compiler')))
   if (name.startsWith('recursive') && name.endsWith('.ts')) files.push(join(cases, 'compiler', name));
+// Declared members read while a type's base types are instantiated, through side-state holders.
+files.push(join(cases, 'compiler', 'circularDeclaredPropertyAccess.ts'));
 
 const out = compileSources('tsc-ts-side-state-', ['drivers/check.ts']);
 const list = join(tempDir('tsc-ts-side-state-list-'), 'files.txt');
