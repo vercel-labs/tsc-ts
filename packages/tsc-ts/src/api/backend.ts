@@ -1046,14 +1046,24 @@ export class SessionFiles {
     this.deleted.clear();
   }
 
-  /** Forgets every file's contents, the deleted and linked paths, and the real paths, keeping the parsed files. */
-  reset(): void {
+  /**
+   * Ends a client's visit: forgets every file's contents and the node ids the client was told, so the next
+   * client reads files again and numbers nodes as a new server does. The parsed files stay, so a project opened
+   * by the next client reuses the syntax trees of files whose text is unchanged.
+   *
+   * `keepLinks` keeps the paths read through a symbolic link in node_modules and the real paths seen, which
+   * invalidate a linked file when a change arrives by its real path. A snapshot kept for the next client keeps
+   * them; a client that opens a project afresh does not depend on them, and they are forgotten as a new server
+   * would.
+   */
+  resetForClient(keepLinks: boolean): void {
     this.invalidateAll();
-    this.linkedPaths.clear();
-    this.realPaths.clear();
+    if (!keepLinks) {
+      this.linkedPaths.clear();
+      this.realPaths.clear();
+    }
     this.nodeIds.clear();
     this.nextNodeId = 1;
-    this.retained.clear();
   }
 
   /** The node ID of a parsed file, which names it in API answers (SourceFileDescriptor, getSourceFile). */
@@ -1112,8 +1122,13 @@ export class SessionFiles {
     return undefined;
   }
 
-  /** Keeps only the parsed files of `projects`, the projects of live snapshots, and `files`. */
-  retain(projects: readonly Project[], files: readonly SourceFile[]): void {
+  /**
+   * Keeps only the parsed files of `projects`, the projects of live snapshots, and `files`. With `keepParsed`
+   * the parsed files and their versions stay as they are, for a cache the next client's project reuses; the
+   * caller has already disposed the projects whose files no live snapshot keeps.
+   */
+  retain(projects: readonly Project[], files: readonly SourceFile[], keepParsed = false): void {
+    if (keepParsed) return;
     const used = new Set<SourceFile>(files);
     for (const project of projects) for (const file of project.sourceFiles()) used.add(file);
     const unused: string[] = [];

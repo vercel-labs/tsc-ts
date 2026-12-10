@@ -76,12 +76,14 @@ export function runServer(args: string[], defaultLibraryPath: string): number {
 
 /**
  * `--listen`: serves one client at a time on the Unix socket `path`, each until it closes its end. Between clients the
- * session keeps only its parsed files, so a client gets the answers a new server would give (symbol ids, which number
- * the symbols of the whole process, continue from earlier clients) and reuses the parses of files whose text is
- * unchanged. Exits when no client connects for `idleExit` seconds, or after a client when the
- * resident memory is above the limit (TSC_TS_LISTEN_MEMORY megabytes, or 2.5 times the memory after the first
- * client), since syntax trees, symbols and types are never freed natively. To stop, it removes the socket file, so no
- * client can connect any more, serves the clients that connected before, and exits.
+ * session keeps the newest snapshot's project for the next client to resume (updateSnapshot names its snapshot id and
+ * sends the files it changed), frees older projects, and forgets the file contents the client read, so a client that
+ * does not resume gets the answers a new server would give (node ids restart, and every file is read again) while
+ * reusing the parses of files whose text is unchanged. Symbol ids number the symbols of the whole process and continue
+ * from earlier clients. Exits when no client connects for `idleExit` seconds, or after a client when the resident
+ * memory is above the limit (TSC_TS_LISTEN_MEMORY megabytes, or 2.5 times the memory after the first client), since
+ * syntax trees, symbols and types are never freed natively. To stop, it removes the socket file, so no client can
+ * connect any more, serves the clients that connected before, and exits.
  */
 function serveClients(path: string, idleExit: number, fs: ClientFileSystem, session: Session): number {
   const listener = tscTsListen(path);
@@ -104,13 +106,14 @@ function serveClients(path: string, idleExit: number, fs: ClientFileSystem, sess
     }
     const connection = new Connection(fd, fd);
     fs.connect(connection);
+    session.beginClient();
     try {
       connection.run(session);
     } catch {
       // The client closed its end during a request or a call to it.
     }
     tscTsClose(fd);
-    session.reset();
+    session.retainForNextClient();
     const memory = residentMemory();
     if (limit === 0) limit = memory * firstClientFactor;
     else if (memory > limit && !stopping) {

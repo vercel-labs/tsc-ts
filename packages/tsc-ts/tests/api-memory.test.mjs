@@ -1,6 +1,6 @@
-// Releasing a program gives its memory back: a snapshot released in a session, and a client that closes its end of
-// a `--listen` server, both let the server drop the program, so the memory of the clients that came before does not
-// accumulate. Resident memory is sampled from /proc, so this runs on Linux.
+// Releasing a program gives its memory back: a snapshot released in a session gives the program back at once, and a
+// `--listen` server keeps only the newest client's program for the next client to resume, so the programs of the
+// clients that came before do not accumulate. Resident memory is sampled from /proc, so this runs on Linux.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -110,7 +110,7 @@ test('a client that releases its snapshot gives the program back', { skip, timeo
   }
 });
 
-test('a listen server drops a client program when the client disconnects', { skip, timeout: 900_000 }, async () => {
+test('a listen server keeps one client program and does not accumulate them', { skip, timeout: 900_000 }, async () => {
   const dir = project();
   const server = listen(dir);
   await server.ready;
