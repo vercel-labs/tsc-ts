@@ -32,7 +32,7 @@ async function open() {
   const client = new Client(tscTs, dir, env);
   await client.json('initialize');
   const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   // The handles of the copy's nodes, relative to the copy's directory.
   const located = [];
   for (const file of await client.json('getSourceFileNames', base)) {

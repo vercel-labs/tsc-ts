@@ -83,6 +83,7 @@ import {
   SignatureKind as CheckerSignatureKind,
   type StringMappingType,
   type SubstitutionType,
+  type UniqueESSymbolType,
   type TemplateLiteralType,
   type TupleType,
   type Type as CheckerType,
@@ -1536,6 +1537,16 @@ export function conditionalCheckType(type: Type): Type | undefined {
 
 export function conditionalExtendsType(type: Type): Type | undefined {
   return (type as ConditionalType).extendsType;
+}
+
+/** The node that declared the conditional type, as tsc's ConditionalRootNode. */
+export function conditionalRootNode(type: Type): Node | undefined {
+  return (type as ConditionalType).root.node;
+}
+
+/** A unique symbol type's name before escaping. */
+export function uniqueSymbolName(type: Type): string {
+  return (type as UniqueESSymbolType).name;
 }
 
 export function substitutionBaseType(type: Type): Type | undefined {

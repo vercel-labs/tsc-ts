@@ -1,3 +1,17 @@
+// Replies name a node's source file by kind, node id and path; requests take `index.#fileId`. The
+// reference rejects the reply form, so requests built from replies are shortened for it.
+function shortNodeHandles(value) {
+  if (typeof value === 'string') {
+    const response = /^(\d+)\.\d+\.#(\d+)\.(.*)$/.exec(value);
+    return response === null ? value : `${response[1]}.#${response[2]}`;
+  }
+  if (Array.isArray(value)) return value.map(shortNodeHandles);
+  if (value === null || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) out[k] = shortNodeHandles(v);
+  return out;
+}
+
 // Drives the reference `tsc --api` and `tsc-ts --api` with the same requests
 // and checks that their responses agree.
 import { Client, snapshotRequest } from './client.mjs';
@@ -21,7 +35,7 @@ export class Differential {
   // for an error).
   async call(method, params) {
     const [a, b] = await Promise.all([
-      this.expected.request(method, params),
+      this.expected.request(method, shortNodeHandles(params)),
       this.actual.request(method, this.ids.translate(method, params)),
     ]);
     this.count++;
@@ -49,11 +63,9 @@ export class Differential {
           for (const project of reply.projects ?? []) project.parsedCommandLine?.fileNames?.sort();
         }
       }
-      if (returnsNodes(method)) {
-        this.ids.compare(method, this.canonicalNodes(expected), this.canonicalNodes(actual));
-      } else {
-        this.ids.compare(method, expected, actual);
-      }
+      // Node handles may name a JSDoc clone of a node, and carry the source file's node id; name them
+      // the same way on both sides before comparing.
+      this.ids.compare(method, this.canonicalNodes(expected), this.canonicalNodes(actual));
       return expected;
     } catch (e) {
       this.failures.push(`${where.slice(0, 300)}\n  ${e.message.slice(0, 1000)}`);
@@ -80,23 +92,25 @@ export class Differential {
     if (Array.isArray(value)) return value.map((v) => this.canonicalNodes(v));
     if (value !== null && typeof value === 'object') {
       const out = {};
-      for (const [k, v] of Object.entries(value)) out[k] = k === 'symbol' ? v : this.canonicalNodes(v);
+      for (const [k, v] of Object.entries(value)) out[k] = this.canonicalNodes(v);
       return out;
     }
     return value;
   }
 
   canonicalNode(handle) {
-    const match = /^(\d+)\.(\d+)\.(.*)$/.exec(handle);
+    // tsc's handles also name the source file's node id; the path identifies it, so drop that segment.
+    const match = /^(\d+)\.(\d+)\.(?:#\d+\.)?(.*)$/.exec(handle);
+    const normalized = match ? `${match[1]}.${match[2]}.${match[3]}` : handle;
     const encoded = match && this.files.get(match[3]);
-    if (!encoded) return handle;
+    if (!encoded) return normalized;
     const view = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
     const nodes = view.getUint32(40, true);
     const record = (i) => nodes + i * 28;
     const index = Number(match[1]);
-    if (record(index + 1) > encoded.length) return handle;
+    if (record(index + 1) > encoded.length) return normalized;
     const at = record(index);
-    if ((view.getUint32(at + 24, true) & NodeFlags.JSDoc) === 0) return handle;
+    if ((view.getUint32(at + 24, true) & NodeFlags.JSDoc) === 0) return normalized;
     const kind = view.getUint32(at, true);
     const pos = view.getUint32(at + 4, true);
     const end = view.getUint32(at + 8, true);
@@ -110,7 +124,7 @@ export class Differential {
       )
         return `${i}.${kind}.${match[3]}`;
     }
-    return handle;
+    return normalized;
   }
 }
 
@@ -155,13 +169,21 @@ const Kind = {
 };
 
 // The handles of the nodes in an encoded source file: `index.kind.path`.
+/** The request handle of the source file a getSourceFile reply encodes: index 1, its own node id. */
+export function sourceFileHandle(encoded) {
+  const view = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+  return `1.#${view.getBigUint64(44, true)}`;
+}
+
 export function nodeHandles(encoded, path) {
   const view = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
   const nodes = view.getUint32(40, true);
+  // tsc's handles name the source file's node id, which the encoding carries in its header.
+  const fileId = view.getBigUint64(44, true);
   const handles = [];
   for (let i = 1; nodes + (i + 1) * 28 <= encoded.length; i++) {
     const kind = view.getUint32(nodes + i * 28, true);
-    if (kind !== Kind.NodeList) handles.push(`${i}.${kind}.${path}`);
+    if (kind !== Kind.NodeList) handles.push(`${i}.#${fileId}`);
   }
   return handles;
 }
@@ -350,7 +372,7 @@ export async function exploreServices(d, snapshot, project, files) {
       await d.call('getReferencedSymbolsForNode', { ...base, node, position: 0 });
     }
     for (let position = 0; position < length; position += 7) {
-      await d.call('getReferencedSymbolsForNode', { ...base, node: `1.${Kind.SourceFile}.${file}`, position });
+      await d.call('getReferencedSymbolsForNode', { ...base, node: sourceFileHandle(encoded), position });
     }
   }
   return symbols.size;

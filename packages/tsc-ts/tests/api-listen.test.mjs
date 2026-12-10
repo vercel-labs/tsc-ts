@@ -57,7 +57,7 @@ async function session(client, dir) {
   const config = join(dir, 'tsconfig.json');
   await call('parseConfigFile', { file: config });
   const update = await call('createSnapshot', { openProjects: [config], ensurePrograms: true });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   const files = await call('getSourceFileNames', base);
   for (const file of files) if (file.startsWith(dir)) await call('getSourceFile', { ...base, file });
   for (const method of ['getProgramDiagnostics', 'getGlobalDiagnostics', 'getSemanticDiagnostics'])
@@ -126,7 +126,7 @@ test('clients in sequence get the responses of new servers, after edits too', { 
 async function encodingsAfterChecking(client, dir) {
   await client.json('initialize');
   const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   await client.json('getSemanticDiagnostics', base);
   const replies = [];
   for (const file of await client.json('getSourceFileNames', base)) {

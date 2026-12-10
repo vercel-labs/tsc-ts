@@ -134,7 +134,7 @@ export interface SymbolReference {
   kind?: number;
   file?: SourceFileDescriptor;
   snapshot?: number;
-  project?: string;
+  project?: string | number;
   id?: number;
 }
 
@@ -303,6 +303,8 @@ export interface ProjectFileChanges {
 
 export interface ProjectResponse {
   id: string;
+  // The project's lifetime, as requests name it; id is its logical name.
+  handle: number;
   // Absent for the inferred project.
   configFileName?: string;
   currentDirectory: string;
@@ -325,7 +327,7 @@ export interface SymbolResponse {
   reference: SymbolReference;
   name: string;
   flags: number;
-  checkFlags: number;
+  checkFlags?: number;
   declarations?: NodeHandle[];
   valueDeclaration?: NodeHandle;
   parent?: CompactSymbolReference;
@@ -335,9 +337,11 @@ export interface SymbolResponse {
 export interface TypeResponse {
   id: number;
   flags: number;
-  objectFlags: number;
-  isTupleType: boolean;
-  value: LiteralValueResponse;
+  // Unique symbol data.
+  escapedName?: string;
+  objectFlags?: number;
+  isTupleType?: boolean;
+  value?: LiteralValueResponse;
   target?: number;
   typeParameters?: number[];
   outerTypeParameters?: number[];
@@ -351,6 +355,8 @@ export interface TypeResponse {
   indexType?: number;
   checkType?: number;
   extendsType?: number;
+  // The node that declared the conditional type.
+  conditionalRootNode?: NodeHandle;
   baseType?: number;
   substConstraint?: number;
   typeParameter?: number;
@@ -360,7 +366,7 @@ export interface TypeResponse {
   texts?: string[];
   freshType?: number;
   regularType?: number;
-  isThisType: boolean;
+  isThisType?: boolean;
   thisType?: number;
   intrinsicName?: string;
   aliasTypeArguments?: number[];
@@ -379,7 +385,7 @@ export type LiteralValueResponse = string | number | boolean | null;
 
 export interface SignatureResponse {
   id: number;
-  flags: number;
+  flags?: number;
   declaration?: NodeHandle;
   typeParameters?: number[];
   parameters?: CompactSymbolReference[];

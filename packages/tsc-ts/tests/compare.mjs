@@ -132,8 +132,36 @@ export class IdMap {
   // Rewrites the ids in request params from expected-server ids.
   translate(method, params) {
     if (params === null || typeof params !== 'object') return params;
-    const out = { ...params };
+    // Node handles name the source file by a per-server node id: requests use `index.#id`, replies
+    // name it with kind and path too. Rewrite the id to the actual server's.
+    const translateHandle = (value) => {
+      if (typeof value !== 'string') return value;
+      const request = /^(\d+)\.#(\d+)$/.exec(value);
+      if (request !== null) {
+        const actual = this.maps.nodeId.get(request[2]);
+        return actual === undefined ? value : `${request[1]}.#${actual}`;
+      }
+      const response = /^(\d+)\.(\d+)\.#(\d+)\.(.*)$/.exec(value);
+      if (response !== null) {
+        const actual = this.maps.nodeId.get(response[3]);
+        // Requests use the short form, which both servers accept.
+        return `${response[1]}.#${actual ?? response[3]}`;
+      }
+      // A handle a reply gave back in the reply form is sent in the request form.
+      return value;
+    };
     const map = (kind, id) => this.maps[kind].get(id) ?? id;
+    const translateDeep = (value) => {
+      if (typeof value === 'string') return translateHandle(value);
+      if (Array.isArray(value)) return value.map(translateDeep);
+      if (value !== null && typeof value === 'object') {
+        const copy = {};
+        for (const [k, v] of Object.entries(value)) copy[k] = translateDeep(v);
+        return copy;
+      }
+      return value;
+    };
+    const out = translateDeep(params);
     for (const key of typeParams) if (typeof out[key] === 'number') out[key] = map('type', out[key]);
     if (Array.isArray(out.types)) out.types = out.types.map((id) => map('type', id));
     if (out.symbol !== undefined) out.symbol = this.reference(out.symbol);

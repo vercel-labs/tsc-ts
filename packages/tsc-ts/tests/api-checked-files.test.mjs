@@ -41,7 +41,7 @@ async function open(dir) {
   const client = new Client(tscTs, dir, env);
   await client.json('initialize');
   const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   return { client, base };
 }
 

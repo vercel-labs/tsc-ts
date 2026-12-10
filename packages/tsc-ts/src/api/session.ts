@@ -9,6 +9,7 @@ import { normalizeAbsolutePath, toPath, uriToFileName } from './paths.js';
 import { literalValueResponse } from './proto.js';
 import type * as proto from './proto.js';
 import { decodeText } from './protocol.js';
+import { escapeAllInternalSymbolNames } from '../compiler/symbol.js';
 
 export interface SessionOptions {
   fs: ClientFileSystem;
@@ -23,6 +24,8 @@ export interface SessionOptions {
 // A project as one snapshot has it. Snapshots share it until it changes, which makes a new one.
 interface LoadedProject {
   id: string;
+  // The project's lifetime across snapshots, which requests name it by.
+  handle: number;
   // The config file, or the inferred project's name.
   configFileName: string;
   inferred: boolean;
@@ -74,9 +77,14 @@ class SnapshotData {
     readonly openFiles: ReadonlyMap<string, OpenFile>,
   ) {}
 
-  project(id: string | undefined): LoadedProject {
-    for (const p of this.projects) if (p.id === id) return p;
+  project(id: string | number | undefined): LoadedProject {
+    for (const p of this.projects) if (typeof id === 'number' ? p.handle === id : p.id === id) return p;
     throw new ClientError(`project ${id ?? ''} not found`);
+  }
+
+  handle(projectId: string): number {
+    for (const p of this.projects) if (p.id === projectId) return p.handle;
+    throw new ClientError(`project ${projectId} not found`);
   }
 
   registry(projectId: string): Registry {
@@ -141,6 +149,7 @@ const enum TypeFlags {
   StringMapping = 8388608,
   TypeParameter = 524288,
   Intrinsic = 393983,
+  UniqueESSymbol = 1 << 14,
 }
 
 const enum ObjectFlags {
@@ -213,7 +222,7 @@ class Query {
   }
 
   node(handle: proto.NodeHandle | undefined): Node {
-    return resolveNode(this.project, handle ?? '');
+    return resolveNode(this.project, this.snapshot.files, handle ?? '');
   }
 
   typeResponse(type: Type | undefined): proto.TypeReply | null {
@@ -251,6 +260,9 @@ class Query {
 export class Session {
   private readonly snapshots = new Map<number, SnapshotData>();
   private nextSnapshotId = 1;
+  // A project's lifetime handle, which requests name it by; it stays with the project's id across snapshots.
+  private readonly projectHandles = new Map<string, number>();
+  private nextProjectHandle = 1;
   // Files the client retained (retainSourceFile), by lease.
   private readonly leases = new Map<number, SourceFile>();
   private nextLeaseId = 1;
@@ -281,12 +293,43 @@ export class Session {
     this.snapshots.clear();
     this.liveProjects.clear();
     this.nextSnapshotId = 1;
+    this.projectHandles.clear();
+    this.nextProjectHandle = 1;
     this.leases.clear();
     this.nextLeaseId = 1;
     this.objectReferences = false;
     this.files.reset();
     this.disposeProjects(projects);
     this.resetServerTiming();
+  }
+
+  // Requests name projects by their lifetime handle; handlers name them by the id of the snapshot's project.
+  private normalizeProjectHandles(params: unknown): void {
+    if (params === null || typeof params !== 'object') return;
+    const outer = params as {
+      snapshot?: unknown;
+      project?: unknown;
+      symbol?: { snapshot?: unknown; project?: unknown } | null;
+    };
+    const snapshot = this.normalizeProjectHandle(outer, outer.snapshot);
+    if (outer.symbol !== undefined && outer.symbol !== null)
+      this.normalizeProjectHandle(outer.symbol, outer.symbol.snapshot ?? snapshot);
+  }
+
+  private normalizeProjectHandle(owner: { project?: unknown }, snapshotId: unknown): unknown {
+    if (typeof owner.project !== 'number' || typeof snapshotId !== 'number') return snapshotId;
+    const data = this.snapshots.get(snapshotId);
+    if (data !== undefined) owner.project = data.project(owner.project).id;
+    return snapshotId;
+  }
+
+  private projectHandle(id: string): number {
+    let handle = this.projectHandles.get(id);
+    if (handle === undefined) {
+      handle = this.nextProjectHandle++;
+      this.projectHandles.set(id, handle);
+    }
+    return handle;
   }
 
   // Handles a request whose payload is its JSON params, or for `echo`, any bytes.
@@ -302,6 +345,7 @@ export class Session {
       if (method === 'echo') return { ok: true, reply: payload.slice() };
       sending = this.objectReferences ? new SentIds() : null;
       const params = parseParams(method, decodeText(payload));
+      this.normalizeProjectHandles(params);
       // What a request creates belongs to the region of the project it targets, which its snapshot's
       // release frees (requestProject).
       const project = this.requestProject(params);
@@ -640,7 +684,9 @@ export class Session {
         project: defaultProject(snapshot, this.toPath(fileName))!.id,
       }));
     }
-    const added = base === undefined ? projects : projects.filter((p) => !base.projects.includes(p));
+    // A project reported by its lifetime, not by the object that holds it: a dirty project is not replaced.
+    const added =
+      base === undefined ? projects : projects.filter((p) => !base.projects.some((old) => old.handle === p.handle));
     return {
       snapshot: snapshot.id,
       projects: added.map(projectResponse),
@@ -694,16 +740,17 @@ export class Session {
   private requestProject(params: unknown): Project | undefined { // scriptc-allow SC6107 the request value is read as a class property
     if (typeof params !== 'object' || params === null) return undefined;
     let { snapshot, project } = params as { snapshot?: unknown; project?: unknown };
-    if (typeof snapshot !== 'number' || typeof project !== 'string') {
+    if (typeof snapshot !== 'number' || (typeof project !== 'string' && typeof project !== 'number')) {
       const reference = (params as { symbol?: { snapshot?: unknown; project?: unknown } | null }).symbol;
       if (reference === undefined || reference === null) return undefined;
       snapshot = reference.snapshot;
       project = reference.project;
     }
-    if (typeof snapshot !== 'number' || typeof project !== 'string') return undefined;
+    if (typeof snapshot !== 'number' || (typeof project !== 'string' && typeof project !== 'number')) return undefined;
     const data = this.snapshots.get(snapshot);
     if (data === undefined) return undefined;
-    for (const loaded of data.projects) if (loaded.id === project) return loaded.project;
+    for (const loaded of data.projects)
+      if (typeof project === 'number' ? loaded.handle === project : loaded.id === project) return loaded.project;
     return undefined;
   }
 
@@ -714,6 +761,7 @@ export class Session {
     if (existing !== undefined) return existing;
     const loaded = newLoadedProject(
       id,
+      this.projectHandle(id),
       configFileName,
       false,
       backend.Project.open(this.projectHost(), configFileName),
@@ -780,6 +828,7 @@ export class Session {
     if (current === undefined || lastLooseFile !== undefined) {
       state.inferred = newLoadedProject(
         inferredProjectName,
+        this.projectHandle(inferredProjectName),
         inferredProjectName,
         true,
         backend.Project.openInferred(this.projectHost(), roots),
@@ -807,7 +856,7 @@ export class Session {
           ? loaded.project.update(host, paths[0])
           : loaded.project.reload(host);
     }
-    state.set(newLoadedProject(loaded.id, loaded.configFileName, loaded.inferred, project));
+    state.set(newLoadedProject(loaded.id, loaded.handle, loaded.configFileName, loaded.inferred, project));
   }
 
   // Forgets the reported files' contents, and leaves the projects they can affect dirty.
@@ -1131,7 +1180,11 @@ export class Session {
         throw new ClientError('invalid snapshot symbol reference');
       }
       const snapshot = this.snapshot(reference.snapshot);
-      return { symbol: resolveSnapshotSymbol(snapshot, reference.id), snapshot, projectId: reference.project! };
+      return {
+        symbol: resolveSnapshotSymbol(snapshot, reference.id),
+        snapshot,
+        projectId: reference.project as string,
+      };
     }
     throw new ClientError(`invalid symbol reference kind ${kind}`);
   }
@@ -1401,7 +1454,7 @@ export class Session {
       keyType: typeData(q.snapshot, q.projectId, info.keyType),
       valueType: typeData(q.snapshot, q.projectId, info.valueType),
       isReadonly: info.isReadonly,
-      declaration: info.declaration === undefined ? undefined : nodeHandle(info.declaration),
+      declaration: info.declaration === undefined ? undefined : nodeHandle(q.snapshot.files, info.declaration),
     }));
   }
 
@@ -1479,29 +1532,32 @@ export class Session {
   private referencesToSymbolInFile(params: proto.SymbolFileParams): proto.NodeHandle[] {
     const q = this.query(params.project, params.snapshot);
     const symbol = q.symbol(params.symbol);
-    return q.project.referencesToSymbolInFile(q.sourceFile(params.file), symbol).map(nodeHandle);
+    return q.project
+      .referencesToSymbolInFile(q.sourceFile(params.file), symbol)
+      .map((n) => nodeHandle(q.snapshot.files, n));
   }
 
   private referencedSymbolsForNode(params: proto.ReferencedSymbolsParams): proto.ReferencedSymbolEntry[] {
     const q = this.query(params.project, params.snapshot);
     const node = q.node(params.node);
     return q.project.referencedSymbolsForNode(node, params.position ?? 0).map((entry) => {
-      const response: proto.ReferencedSymbolEntry = { definition: nodeHandle(entry.definition) };
+      const response: proto.ReferencedSymbolEntry = { definition: nodeHandle(q.snapshot.files, entry.definition) };
       if (entry.symbol !== undefined) response.symbol = q.symbolData(entry.symbol);
-      response.references = entry.references.map(nodeHandle);
+      response.references = entry.references.map((n) => nodeHandle(q.snapshot.files, n));
       return response;
     });
   }
 
   private signatureUsages(params: proto.SignatureUsagesParams): proto.SignatureUsageResponse[] {
     const q = this.query(params.project, params.snapshot);
-    return q.project
-      .signatureUsages(q.node(params.signatureDecl))
-      .map((usage) =>
-        usage.call === undefined
-          ? { name: nodeHandle(usage.name) }
-          : { name: nodeHandle(usage.name), call: nodeHandle(usage.call) },
-      );
+    return q.project.signatureUsages(q.node(params.signatureDecl)).map((usage) =>
+      usage.call === undefined
+        ? { name: nodeHandle(q.snapshot.files, usage.name) }
+        : {
+            name: nodeHandle(q.snapshot.files, usage.name),
+            call: nodeHandle(q.snapshot.files, usage.call),
+          },
+    );
   }
 
   private intrinsicType(name: backend.IntrinsicTypeName, params: proto.ProjectParams): proto.TypeReply | null {
@@ -1583,7 +1639,7 @@ export class Session {
     return snapshot;
   }
 
-  private query(project: string | undefined, snapshot: number | undefined): Query {
+  private query(project: string | number | undefined, snapshot: number | undefined): Query {
     const state = this.snapshot(snapshot);
     return new Query(state, state.project(project));
   }
@@ -1705,21 +1761,39 @@ function resolveSignature(snapshot: SnapshotData, projectId: string, id: number 
 
 // Node handles are `index.kind.path`, with index into the file's node table.
 
-function nodeHandle(node: Node): proto.NodeHandle {
+// A node's handle: its index and kind in its file, the file's own node id, and the file's path, as tsc names it.
+function nodeHandle(files: backend.SessionFiles, node: Node): proto.NodeHandle {
   const file = backend.sourceFileOfNode(node);
-  return `${backend.nodeIndex(node)}.${backend.nodeKind(node)}.${backend.filePath(file)}`;
+  return `${backend.nodeIndex(node)}.${backend.nodeKind(node)}.#${files.nodeId(file)}.${backend.filePath(file)}`;
 }
 
-function resolveNode(project: Project, handle: proto.NodeHandle): Node {
+function resolveNode(project: Project, files: backend.SessionFiles, handle: proto.NodeHandle): Node {
   const first = handle.indexOf('.');
-  const second = first < 0 ? -1 : handle.indexOf('.', first + 1);
-  if (second < 0) throw new ClientError(`invalid node handle ${JSON.stringify(handle)}`);
+  if (first < 0) throw new ClientError(`invalid node handle ${JSON.stringify(handle)}`);
   const indexText = handle.slice(0, first);
   const index = Number(indexText);
   if (!/^[0-9]+$/.test(indexText) || index > 0xffffffff) {
     throw new ClientError(`invalid node handle ${JSON.stringify(handle)}: invalid syntax`);
   }
-  const file = project.sourceFileByPath(handle.slice(second + 1));
+  let rest = handle.slice(first + 1);
+  if (rest.startsWith('#')) {
+    const third = rest.indexOf('.');
+    if (third < 0) {
+      // The request form: `index.#sourceFileID`.
+      const idText = rest.slice(1);
+      const id = Number(idText);
+      if (!/^[0-9]+$/.test(idText) || id === 0) throw new ClientError(`invalid node handle ${JSON.stringify(handle)}`);
+      const sourceFile = project.sourceFiles().find((file) => files.nodeId(file) === id);
+      const node = sourceFile === undefined ? undefined : backend.nodeAtIndex(sourceFile, index);
+      if (node === undefined)
+        throw new ClientError(
+          `node handle ${JSON.stringify(handle)} could not be resolved (file may not be loaded or handle may be stale)`,
+        );
+      return node;
+    }
+    rest = rest.slice(third + 1);
+  }
+  const file = project.sourceFileByPath(rest);
   const node = file === undefined ? undefined : backend.nodeAtIndex(file, index);
   if (node === undefined) {
     throw new ClientError(
@@ -1787,7 +1861,12 @@ function symbolData(snapshot: SnapshotData, symbol: Symbol, projectId: string): 
   if (backend.symbolOwnerFile(symbol) !== undefined) return fileSymbolResponse(snapshot.files, symbol);
   const id = registerSymbol(snapshot, symbol, projectId);
   const project = snapshot.symbolProjects.get(id) ?? projectId;
-  const reference: proto.SymbolReference = { kind: SymbolOwnerKind.Snapshot, snapshot: snapshot.id, project, id };
+  const reference: proto.SymbolReference = {
+    kind: SymbolOwnerKind.Snapshot,
+    snapshot: snapshot.id,
+    project: snapshot.handle(project),
+    id,
+  };
   return buildSymbolResponse(snapshot.files, symbol, reference);
 }
 
@@ -1808,9 +1887,9 @@ function buildSymbolResponse(
     reference,
     name: backend.symbolName(symbol),
     flags: backend.symbolFlags(symbol),
-    checkFlags: backend.symbolCheckFlags(symbol),
-    declarations: declarations.length > 0 ? declarations.map(nodeHandle) : undefined,
-    valueDeclaration: valueDeclaration === undefined ? undefined : nodeHandle(valueDeclaration),
+    checkFlags: backend.symbolCheckFlags(symbol) || undefined,
+    declarations: declarations.length > 0 ? declarations.map((n) => nodeHandle(files, n)) : undefined,
+    valueDeclaration: valueDeclaration === undefined ? undefined : nodeHandle(files, valueDeclaration),
     parent: compactReference(files, backend.symbolParent(symbol)),
     exportSymbol: compactReference(files, backend.symbolExportSymbol(symbol)),
   };
@@ -1835,13 +1914,18 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
   const flags = backend.typeFlags(type);
   const symbol = backend.typeSymbol(type);
   const aliasSymbol = backend.aliasSymbol(type);
+  const escapedName =
+    (flags & TypeFlags.UniqueESSymbol) !== 0 ? escapeAllInternalSymbolNames(backend.uniqueSymbolName(type)) : undefined;
+  const conditionalRootNode = (flags & TypeFlags.Conditional) !== 0 ? backend.conditionalRootNode(type) : undefined;
   // Every field is listed so the JSON keeps tsc's field order.
   const r: proto.TypeResponse = {
     id,
     flags,
-    objectFlags: 0,
-    isTupleType: false,
-    value: null,
+    // Like tsc's omitzero fields, a zero is left out.
+    objectFlags: undefined,
+    isTupleType: undefined,
+    value: undefined,
+    escapedName,
     target: undefined,
     typeParameters: undefined,
     outerTypeParameters: undefined,
@@ -1854,6 +1938,8 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
     indexType: undefined,
     checkType: undefined,
     extendsType: undefined,
+    conditionalRootNode:
+      conditionalRootNode === undefined ? undefined : nodeHandle(snapshot.files, conditionalRootNode),
     baseType: undefined,
     substConstraint: undefined,
     typeParameter: undefined,
@@ -1863,7 +1949,7 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
     texts: undefined,
     freshType: undefined,
     regularType: undefined,
-    isThisType: false,
+    isThisType: undefined,
     thisType: undefined,
     intrinsicName: undefined,
     aliasTypeArguments: typeIds(backend.aliasTypeArguments(type)),
@@ -1871,13 +1957,13 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
     symbol: compactReference(snapshot.files, symbol),
   };
   if (flags & TypeFlags.Freshable) {
-    if (flags & TypeFlags.Literal) r.value = literalValueResponse(backend.literalTypeValue(type));
+    if (flags & TypeFlags.Literal) r.value = literalValueResponse(backend.literalTypeValue(type)) ?? undefined;
     r.freshType = optionalTypeId(backend.freshType(type));
     r.regularType = optionalTypeId(backend.regularType(type));
   } else if (flags & TypeFlags.Object) {
     const objectFlags = backend.objectFlags(type);
-    r.objectFlags = objectFlags;
-    r.isTupleType = backend.isTupleType(type);
+    r.objectFlags = objectFlags === 0 ? undefined : objectFlags;
+    if (backend.isTupleType(type)) r.isTupleType = true;
     if (objectFlags & ObjectFlags.Reference) {
       if (objectFlags & ObjectFlags.Tuple) {
         const tuple = backend.tupleInfo(type);
@@ -1912,7 +1998,7 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
   } else if (flags & TypeFlags.StringMapping) {
     r.target = optionalTypeId(backend.typeTarget(type));
   } else if (flags & TypeFlags.TypeParameter) {
-    r.isThisType = backend.isThisType(type);
+    if (backend.isThisType(type)) r.isThisType = true;
   } else if (flags & TypeFlags.Intrinsic) {
     const name = backend.intrinsicName(type);
     r.intrinsicName = name === '' ? undefined : name;
@@ -1928,7 +2014,7 @@ function typeData(snapshot: SnapshotData, projectId: string, type: Type): proto.
   if (backend.isTupleTypeTarget(type)) {
     const declarations = backend.tupleLabeledDeclarations(type);
     if (declarations.some((d) => d !== undefined)) {
-      r.labeledElementDeclarations = declarations.map((d) => (d === undefined ? '' : nodeHandle(d)));
+      r.labeledElementDeclarations = declarations.map((d) => (d === undefined ? '' : nodeHandle(snapshot.files, d)));
     }
   }
   return r;
@@ -1952,8 +2038,8 @@ function signatureData(snapshot: SnapshotData, projectId: string, signature: Sig
   const target = backend.signatureTarget(signature);
   return {
     id,
-    flags: backend.signatureFlags(signature),
-    declaration: declaration === undefined ? undefined : nodeHandle(declaration),
+    flags: backend.signatureFlags(signature) || undefined,
+    declaration: declaration === undefined ? undefined : nodeHandle(snapshot.files, declaration),
     typeParameters: typeIds(backend.signatureTypeParameters(signature)),
     parameters: parameters.length > 0 ? parameters.map((p) => compactReference(snapshot.files, p)!) : undefined,
     thisParameter: compactReference(snapshot.files, thisParameter),
@@ -2010,9 +2096,16 @@ function typeListProperty(method: string, type: Type): Type[] {
   return backend.aliasTypeArguments(type);
 }
 
-function newLoadedProject(id: string, configFileName: string, inferred: boolean, project: Project): LoadedProject {
+function newLoadedProject(
+  id: string,
+  handle: number,
+  configFileName: string,
+  inferred: boolean,
+  project: Project,
+): LoadedProject {
   return {
     id,
+    handle,
     configFileName,
     inferred,
     project,
@@ -2032,6 +2125,7 @@ function changedProject(
 ): LoadedProject {
   return {
     id: loaded.id,
+    handle: loaded.handle,
     configFileName: loaded.configFileName,
     inferred: loaded.inferred,
     project: loaded.project,
@@ -2064,6 +2158,7 @@ function sameStrings(a: readonly string[], b: readonly string[]): boolean {
 function projectResponse(p: LoadedProject): proto.ProjectResponse {
   return {
     id: p.id,
+    handle: p.handle,
     configFileName: p.inferred ? undefined : p.configFileName,
     currentDirectory: p.project.currentDirectory(),
     dirty: p.dirty,

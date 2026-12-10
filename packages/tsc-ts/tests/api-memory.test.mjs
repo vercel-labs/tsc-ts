@@ -79,7 +79,7 @@ async function compile(client, dir) {
   await client.json('initialize');
   const config = join(dir, 'tsconfig.json');
   const update = await client.json('createSnapshot', { openProjects: [config], ensurePrograms: true });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   await client.json('getSourceFileNames', base);
   await client.json('getSemanticDiagnostics', base);
   return update;

@@ -42,7 +42,7 @@ async function open(objectReferences) {
   const client = new Client(tscTs, dir, env);
   const initialized = await client.json('initialize', objectReferences ? { objectReferences: true } : undefined);
   const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   const located = [];
   for (const file of await client.json('getSourceFileNames', base)) {
     if (!file.startsWith(dir)) continue;
