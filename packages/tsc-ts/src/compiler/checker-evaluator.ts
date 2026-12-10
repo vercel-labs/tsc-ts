@@ -200,7 +200,9 @@ export function evaluate(c: Checker, expr: Node, location: Node): EvaluatorResul
       const rootSymbol = resolveEntityName(c, root, SymbolFlags.Value, true, false, undefined);
       if (rootSymbol === undefined || (rootSymbol.flags & SymbolFlags.Enum) === 0) return none();
       const member = rootSymbol.exports?.get(getText(argument));
-      return member !== undefined ? evaluateEnumMemberReference(c, expr, member.valueDeclaration, location) : none();
+      return member !== undefined && (member.flags & SymbolFlags.EnumMember) !== 0
+        ? evaluateEnumMemberReference(c, expr, member.valueDeclaration, location)
+        : none();
     }
   }
   return none();
