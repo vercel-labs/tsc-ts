@@ -1300,7 +1300,13 @@ export class ConfigParser {
     basePath = normalizeSlashes(basePath);
     const resolvedPath = toPath(configFileName, basePath, this.fs.useCaseSensitiveFileNames);
     if (resolutionStack.includes(resolvedPath)) {
-      errors.push(createCompilerDiagnostic(Diagnostics.Circularity_detected_while_resolving_configuration_Colon_0));
+      const cycle = [...resolutionStack.slice(resolutionStack.indexOf(resolvedPath)), resolvedPath];
+      errors.push(
+        createCompilerDiagnostic(
+          Diagnostics.Circularity_detected_while_resolving_configuration_Colon_0,
+          cycle.join(' -> '),
+        ),
+      );
       return new OwnConfig(null, undefined, undefined, undefined);
     }
 

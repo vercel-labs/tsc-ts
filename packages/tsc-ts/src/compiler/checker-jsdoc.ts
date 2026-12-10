@@ -12,7 +12,7 @@ import {
   type Node,
   NodeFlags,
   NodeVisitor,
-  type QualifiedName,
+  QualifiedName,
   type TypeReferenceNode,
   getBody,
   type VariableDeclarationList,
@@ -54,7 +54,8 @@ import { checkSourceElement } from './checker-source-file.js';
 
 /** The type a JSDoc type reference to a JavaScript-style name means, if it is one. */
 export function getIntendedTypeFromJSDocTypeReference(c: Checker, node: Node): Type | undefined {
-  if ((node.flags & NodeFlags.JSDoc) === 0 || node.kind !== SyntaxKind.TypeReference) return undefined;
+  if ((node.flags & NodeFlags.JSDoc) === 0 || node.kind !== SyntaxKind.TypeReference || isHeritageTypeReference(node))
+    return undefined;
   const reference = node as TypeReferenceNode;
   const typeName = reference.typeName;
   if (typeName.kind !== SyntaxKind.Identifier) return undefined;
@@ -326,6 +327,20 @@ function containsArgumentsReference(c: Checker, node: Node): boolean {
   return links.containsArgumentsReference === 2;
 }
 
+/**
+ * Whether `node` names the class or interface in a heritage clause or a JSDoc `@augments` or
+ * `@implements` tag.
+ */
+function isHeritageTypeReference(node: Node): boolean {
+  const parent = node.parent;
+  if (parent === undefined) return false;
+  return (
+    parent.kind === SyntaxKind.HeritageClause ||
+    parent.kind === SyntaxKind.JSDocAugmentsTag ||
+    parent.kind === SyntaxKind.JSDocImplementsTag
+  );
+}
+
 // ---- `@augments`
 
 /** The rightmost identifier of `a.b.c`, or `a` itself. */
@@ -333,6 +348,11 @@ function getIdentifierFromEntityNameExpression(node: Node): Node | undefined {
   if (node.kind === SyntaxKind.Identifier) return node;
   if (node.kind === SyntaxKind.PropertyAccessExpression) return getName(node);
   return undefined;
+}
+
+/** The rightmost identifier of an entity name `a.b.c`, or the name itself. */
+function getLastIdentifierOfEntityName(name: Node): Node {
+  return name instanceof QualifiedName ? (name as QualifiedName).right : name;
 }
 
 /**
@@ -356,7 +376,7 @@ export function checkJSDocAugmentsTagMatchesExtends(
       if (tag.kind !== SyntaxKind.JSDocAugmentsTag) continue;
       const augments = tag as JSDocAugmentsTag;
       const sourceType = getTypeFromTypeNode(c, augments.className);
-      const sourceName = getIdentifierFromEntityNameExpression(augments.className.expression);
+      const sourceName = getLastIdentifierOfEntityName(augments.className.typeName);
       if (isEntityNameExpression(baseTypeNode.expression, false)) {
         if (isTypeIdenticalTo(c, sourceType, baseType)) continue;
         const targetName = getIdentifierFromEntityNameExpression(baseTypeNode.expression);

@@ -21,7 +21,7 @@ import {
   CallExpression,
   CallSignatureDeclaration,
   CaseBlock,
-  CaseOrDefaultClause,
+  CaseClause,
   CatchClause,
   CheckJsDirective,
   ClassDeclaration,
@@ -36,6 +36,7 @@ import {
   ContinueStatement,
   DebuggerStatement,
   Decorator,
+  DefaultClause,
   DeleteExpression,
   DoStatement,
   ElementAccessExpression,
@@ -236,6 +237,7 @@ import {
   tokenIsIdentifierOrKeyword,
   tokenIsIdentifierOrKeywordOrGreaterThan,
 } from './ast-utilities.js';
+import { JSDeclarationKind, getAssignmentDeclarationKind } from './binder-utilities.js';
 import { CharacterCodes, isLineBreak } from './character-codes.js';
 import { Diagnostic, type DiagnosticMessage, Diagnostics, messageCode } from './diagnostics.js';
 import { JSDocParser } from './jsdoc.js';
@@ -368,6 +370,8 @@ export class ParserState extends ScannerState {
   reparsedClonesLength: number;
   statementHasAwaitIdentifier: boolean;
   hasParseError: boolean;
+  commonJSModuleIndicator: Node | undefined;
+  jsdocHasCommonJSConstruct: boolean;
 
   constructor(
     scanner: Scanner,
@@ -378,6 +382,8 @@ export class ParserState extends ScannerState {
     reparsedClonesLength: number,
     statementHasAwaitIdentifier: boolean,
     hasParseError: boolean,
+    commonJSModuleIndicator: Node | undefined,
+    jsdocHasCommonJSConstruct: boolean,
   ) {
     // One object for the scanner and parser state: speculation is frequent.
     super(
@@ -399,6 +405,8 @@ export class ParserState extends ScannerState {
     this.reparsedClonesLength = reparsedClonesLength;
     this.statementHasAwaitIdentifier = statementHasAwaitIdentifier;
     this.hasParseError = hasParseError;
+    this.commonJSModuleIndicator = commonJSModuleIndicator;
+    this.jsdocHasCommonJSConstruct = jsdocHasCommonJSConstruct;
   }
 
   /** Overwrites this state with the parser's current one, like `Parser.mark`. */
@@ -411,6 +419,8 @@ export class ParserState extends ScannerState {
     this.reparsedClonesLength = p.reparsedClones.length;
     this.statementHasAwaitIdentifier = p.statementHasAwaitIdentifier;
     this.hasParseError = p.hasParseError;
+    this.commonJSModuleIndicator = p.commonJSModuleIndicator;
+    this.jsdocHasCommonJSConstruct = p.jsdocHasCommonJSConstruct;
   }
 }
 
@@ -535,6 +545,10 @@ export class Parser extends ScannerErrorReporter {
   reparsedClones: Node[];
   /** Nodes with eagerly parsed JSDoc, for rewinding. */
   jsDocInfos: Node[];
+  /** The first CommonJS construct of a JavaScript file, found while parsing. */
+  commonJSModuleIndicator: Node | undefined;
+  /** Whether a JSDoc parse saw a CommonJS construct, which may reach the tree when reparsed. */
+  jsdocHasCommonJSConstruct: boolean;
   /** The eagerly parsed JSDoc of this file's nodes by node id; becomes `SourceFile.jsDocs`. */
   jsDocTable: Map<number, Node[]> | undefined;
 
@@ -600,6 +614,8 @@ export class Parser extends ScannerErrorReporter {
     this.signatureParameterInAwaitContext = false;
     this.signatureParameterAllowAmbiguity = false;
     this.signatureParameterFlags = ParseFlags.None;
+    this.commonJSModuleIndicator = undefined;
+    this.jsdocHasCommonJSConstruct = false;
     this.jsdoc = new JSDocParser(this);
     this.noElement = new Token(SyntaxKind.Unknown);
     this.speculation = [];
@@ -673,6 +689,8 @@ export class Parser extends ScannerErrorReporter {
       this.reparsedClones.length,
       this.statementHasAwaitIdentifier,
       this.hasParseError,
+      this.commonJSModuleIndicator,
+      this.jsdocHasCommonJSConstruct,
     );
   }
 
@@ -703,6 +721,8 @@ export class Parser extends ScannerErrorReporter {
       this.reparsedClones.length = state.reparsedClonesLength;
     this.statementHasAwaitIdentifier = state.statementHasAwaitIdentifier;
     this.hasParseError = state.hasParseError;
+    this.commonJSModuleIndicator = state.commonJSModuleIndicator;
+    this.jsdocHasCommonJSConstruct = state.jsdocHasCommonJSConstruct;
   }
 
   /** Like `mark`, but reuses a state object; balance every call with `endSpeculation`. */
@@ -860,6 +880,9 @@ export class Parser extends ScannerErrorReporter {
       const reparse = this.reparseTopLevelAwait(result);
       this.finishNode(reparse, pos);
       if (reparse !== result) {
+        // Reparsing can change which CommonJS constructs exist, so recompute from the final tree.
+        if ((this.contextFlags & NodeFlags.JavaScriptFile) !== 0)
+          this.commonJSModuleIndicator = findCommonJSModuleIndicator(reparse);
         result = reparse;
         this.finishSourceFile(result, isDeclarationFile);
       }
@@ -911,6 +934,31 @@ export class Parser extends ScannerErrorReporter {
       result.reparsedClones = clones;
     }
     setExternalModuleIndicator(result);
+    // CommonJS constructs only make a file a module when it has no ES module syntax.
+    if (result.externalModuleIndicator === undefined || result.externalModuleIndicator === result) {
+      // Only reparsed JSDoc clones that survive into the tree are bound.
+      if (this.commonJSModuleIndicator === undefined && this.jsdocHasCommonJSConstruct)
+        this.commonJSModuleIndicator = findCommonJSModuleIndicator(result);
+      result.commonJSModuleIndicator = this.commonJSModuleIndicator;
+    } else result.commonJSModuleIndicator = undefined;
+  }
+
+  /**
+   * Records the first CommonJS construct in a JavaScript file (a require call, or an assignment or
+   * Object.defineProperty on exports or module.exports). The binder binds the same constructs as
+   * CommonJS exports. Nodes parsed within JSDoc are only bound if reparsed, so for those we just note
+   * that the final tree needs checking.
+   */
+  checkCommonJSModuleIndicator(node: Node): Node {
+    if (
+      this.commonJSModuleIndicator === undefined &&
+      (node.flags & NodeFlags.JavaScriptFile) !== 0 &&
+      isCommonJSModuleIndicator(node)
+    ) {
+      if ((node.flags & NodeFlags.JSDoc) === 0) this.commonJSModuleIndicator = node;
+      else this.jsdocHasCommonJSConstruct = true;
+    }
+    return node;
   }
 
   parseToplevelStatement(index: number): Statement {
@@ -1910,7 +1958,7 @@ export class Parser extends ScannerErrorReporter {
     const expression = this.parseExpressionAllowIn();
     this.parseExpected(SyntaxKind.ColonToken);
     const statements = this.parseList(ParsingContext.SwitchClauseStatements, ListElement.Statement);
-    return this.finishWithJSDoc(new CaseOrDefaultClause(SyntaxKind.CaseClause, expression, statements), pos, jsdoc);
+    return this.finishWithJSDoc(new CaseClause(expression, statements), pos, jsdoc);
   }
 
   parseDefaultClause(): Node {
@@ -1919,7 +1967,7 @@ export class Parser extends ScannerErrorReporter {
     this.parseExpected(SyntaxKind.DefaultKeyword);
     this.parseExpected(SyntaxKind.ColonToken);
     const statements = this.parseList(ParsingContext.SwitchClauseStatements, ListElement.Statement);
-    return this.finishWithJSDoc(new CaseOrDefaultClause(SyntaxKind.DefaultClause, undefined, statements), pos, jsdoc);
+    return this.finishWithJSDoc(new DefaultClause(statements), pos, jsdoc);
   }
 
   parseCaseOrDefaultClause(): Node {
@@ -3254,6 +3302,15 @@ export class Parser extends ScannerErrorReporter {
   }
 
   parseTypeOperatorOrHigher(): TypeNode {
+    // A dot after a contextual type prefix starts a qualified name.
+    if (isContextualTypePrefixKeyword(this.token()) && this.lookAhead(nextTokenIsDot)) {
+      const saveContextFlags = this.contextFlags;
+      this.setContextFlags(NodeFlags.DisallowConditionalTypesContext, false);
+      const result = this.parsePostfixTypeOrHigher();
+      this.contextFlags = saveContextFlags;
+      return result;
+    }
+
     const operator = this.token();
     switch (operator) {
       case SyntaxKind.KeyOfKeyword:
@@ -3584,8 +3641,12 @@ export class Parser extends ScannerErrorReporter {
   }
 
   createMissingIdentifier(use: IdentifierUse = IdentifierUse.Reference): Identifier {
+    return this.createMissingIdentifierAt(this.nodePos(), use);
+  }
+
+  createMissingIdentifierAt(pos: number, use: IdentifierUse = IdentifierUse.Reference): Identifier {
     const result = this.newIdentifier(new IdentifierName(''), use);
-    this.finishNode(result, this.nodePos());
+    this.finishNodeWithEnd(result, pos, pos);
     return result;
   }
 
@@ -4265,8 +4326,8 @@ export class Parser extends ScannerErrorReporter {
     const parameters = this.parseParameters(ParseFlags.Type);
     const returnType = this.parseReturnType(SyntaxKind.EqualsGreaterThanToken, false);
     const result: Node = isConstructorType
-      ? new ConstructorTypeNode(modifiers, typeParameters, parameters, returnType)
-      : new FunctionTypeNode(typeParameters, parameters, returnType);
+      ? new ConstructorTypeNode(modifiers, typeParameters, parameters, returnType!)
+      : new FunctionTypeNode(typeParameters, parameters, returnType!);
     return this.finishWithJSDoc(result, pos, jsdoc);
   }
 
@@ -4842,6 +4903,12 @@ export class Parser extends ScannerErrorReporter {
       // `a - b - c` returns `b` as the right operand of the first `-`), and `**` (right
       // associative) when it is at least as high.
       if (!shouldConsumeBinaryOperator(operator, newPrecedence, precedence)) break;
+      if (
+        this.hasPrecedingLineBreak() &&
+        (this.scanner.hasUnicodeEscape() || this.scanner.hasExtendedUnicodeEscape()) &&
+        nodeIsPresent(leftOperand)
+      )
+        break;
       if (operator === SyntaxKind.InKeyword && this.inDisallowInContext()) break;
       if (operator === SyntaxKind.AsKeyword || operator === SyntaxKind.SatisfiesKeyword) {
         // ASI applies before `as`: `var x = foo \n as (Bar)` is a declaration and a call to `as`.
@@ -4849,15 +4916,41 @@ export class Parser extends ScannerErrorReporter {
         this.nextToken();
         // In `a ## b as T $$ c`, stop when `$$` would bind before `##` once the `as` is erased: the
         // `as` couldn't be erased without changing the meaning (TypeScript#63527).
-        const lastPrecedence =
-          lastOperand instanceof BinaryExpression
-            ? getBinaryOperatorPrecedence((lastOperand as BinaryExpression).operatorToken.kind)
-            : OperatorPrecedence.Highest;
+        let lastPrecedence = OperatorPrecedence.Highest;
+        let unaryOperator = SyntaxKind.Unknown;
+        // Unary expressions cannot be exposed on the left of '**', but update expressions can.
+        switch (lastOperand.kind) {
+          case SyntaxKind.BinaryExpression:
+            lastPrecedence = getBinaryOperatorPrecedence((lastOperand as BinaryExpression).operatorToken.kind);
+            break;
+          case SyntaxKind.PrefixUnaryExpression: {
+            const op = (lastOperand as PrefixUnaryExpression).operator;
+            if (op !== SyntaxKind.PlusPlusToken && op !== SyntaxKind.MinusMinusToken) unaryOperator = op;
+            break;
+          }
+          case SyntaxKind.DeleteExpression:
+            unaryOperator = SyntaxKind.DeleteKeyword;
+            break;
+          case SyntaxKind.TypeOfExpression:
+            unaryOperator = SyntaxKind.TypeOfKeyword;
+            break;
+          case SyntaxKind.VoidExpression:
+            unaryOperator = SyntaxKind.VoidKeyword;
+            break;
+          case SyntaxKind.AwaitExpression:
+            unaryOperator = SyntaxKind.AwaitKeyword;
+            break;
+          case SyntaxKind.TypeAssertionExpression:
+            unaryOperator = SyntaxKind.LessThanToken;
+            break;
+        }
         leftOperand =
           operator === SyntaxKind.SatisfiesKeyword
             ? this.makeSatisfiesExpression(leftOperand, this.parseType())
             : this.makeAsExpression(leftOperand, this.parseType());
         const nextOperator = this.reScanGreaterThanToken();
+        if (nextOperator === SyntaxKind.AsteriskAsteriskToken && unaryOperator !== SyntaxKind.Unknown)
+          this.reportInvalidExponentiationLeftOperand(lastOperand, unaryOperator);
         if (shouldConsumeBinaryOperator(nextOperator, getBinaryOperatorPrecedence(nextOperator), lastPrecedence)) break;
       } else {
         leftOperand = this.makeBinaryExpression(
@@ -4881,7 +4974,9 @@ export class Parser extends ScannerErrorReporter {
   }
 
   makeBinaryExpression(left: Expression, operatorToken: Token, right: Expression, pos: number): Expression {
-    return this.finishNode(new BinaryExpression(undefined, left, undefined, operatorToken, right), pos);
+    return this.checkCommonJSModuleIndicator(
+      this.finishNode(new BinaryExpression(undefined, left, undefined, operatorToken, right), pos),
+    );
   }
 
   parseUnaryExpressionOrHigher(): Expression {
@@ -4896,24 +4991,27 @@ export class Parser extends ScannerErrorReporter {
     // ES7 UnaryExpression: UpdateExpression, or delete/void/typeof/+/-/~/! UpdateExpression.
     const unaryOperator = this.token();
     const simpleUnaryExpression = this.parseSimpleUnaryExpression();
-    if (this.token() === SyntaxKind.AsteriskAsteriskToken) {
-      const pos = skipTrivia(this.sourceText, simpleUnaryExpression.pos);
-      const end = simpleUnaryExpression.end;
-      if (simpleUnaryExpression.kind === SyntaxKind.TypeAssertionExpression)
-        this.parseErrorAt(
-          pos,
-          end,
-          Diagnostics.A_type_assertion_expression_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
-        );
-      else
-        this.parseErrorAt(
-          pos,
-          end,
-          Diagnostics.An_unary_expression_with_the_0_operator_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
-          [tokenToString(unaryOperator)],
-        );
-    }
+    if (this.token() === SyntaxKind.AsteriskAsteriskToken)
+      this.reportInvalidExponentiationLeftOperand(simpleUnaryExpression, unaryOperator);
     return simpleUnaryExpression;
+  }
+
+  reportInvalidExponentiationLeftOperand(expression: Expression, unaryOperator: SyntaxKind): void {
+    const pos = skipTrivia(this.sourceText, expression.pos);
+    const end = expression.end;
+    if (expression.kind === SyntaxKind.TypeAssertionExpression)
+      this.parseErrorAt(
+        pos,
+        end,
+        Diagnostics.A_type_assertion_expression_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
+      );
+    else
+      this.parseErrorAt(
+        pos,
+        end,
+        Diagnostics.An_unary_expression_with_the_0_operator_is_not_allowed_in_the_left_hand_side_of_an_exponentiation_expression_Consider_enclosing_the_expression_in_parentheses,
+        [tokenToString(unaryOperator)],
+      );
   }
 
   isUpdateExpression(): boolean {
@@ -5221,16 +5319,24 @@ export class Parser extends ScannerErrorReporter {
     const pos = this.nodePos();
     this.scanJsxIdentifier();
     const isThis = this.token() === SyntaxKind.ThisKeyword;
-    const tagName = this.parseIdentifierNameErrorOnUnicodeEscapeSequence();
+    const tagName = this.parseJsxIdentifierName();
     if (this.parseOptional(SyntaxKind.ColonToken)) {
       this.scanJsxIdentifier();
-      return this.finishNode(
-        new JsxNamespacedName(tagName, this.parseIdentifierNameErrorOnUnicodeEscapeSequence()),
-        pos,
-      );
+      return this.finishNode(new JsxNamespacedName(tagName, this.parseJsxIdentifierName()), pos);
     }
     if (isThis) return this.finishNode(new KeywordExpression(SyntaxKind.ThisKeyword), pos);
     return tagName;
+  }
+
+  parseJsxIdentifierName(use: IdentifierUse = IdentifierUse.Reference): Identifier {
+    if (this.token() === SyntaxKind.PrivateIdentifier) {
+      // '#' is not a valid JSX identifier character. Consume the private identifier and produce a missing
+      // identifier, as parseRightSideOfDot does for `<a.#b />`.
+      this.parseErrorAtCurrentToken(Diagnostics.Identifier_expected);
+      this.nextToken();
+      return this.createMissingIdentifier(use === IdentifierUse.Name ? IdentifierUse.Name : IdentifierUse.Reference);
+    }
+    return this.parseIdentifierNameErrorOnUnicodeEscapeSequence(use);
   }
 
   parseJsxAttributes(): JsxAttributes {
@@ -5259,13 +5365,10 @@ export class Parser extends ScannerErrorReporter {
   parseJsxAttributeName(): Node {
     const pos = this.nodePos();
     this.scanJsxIdentifier();
-    const attrName = this.parseIdentifierNameErrorOnUnicodeEscapeSequence(IdentifierUse.Name);
+    const attrName = this.parseJsxIdentifierName(IdentifierUse.Name);
     if (this.parseOptional(SyntaxKind.ColonToken)) {
       this.scanJsxIdentifier();
-      return this.finishNode(
-        new JsxNamespacedName(attrName, this.parseIdentifierNameErrorOnUnicodeEscapeSequence(IdentifierUse.Name)),
-        pos,
-      );
+      return this.finishNode(new JsxNamespacedName(attrName, this.parseJsxIdentifierName(IdentifierUse.Name)), pos);
     }
     return attrName;
   }
@@ -5432,9 +5535,23 @@ export class Parser extends ScannerErrorReporter {
       const startPos = this.nodePos();
       const typeArguments = this.tryParseTypeArgumentsInExpression();
       if (typeArguments !== undefined) {
+        if (this.isTemplateStartOfTaggedTemplate()) {
+          // A template following `super<...>` parses as a tagged template whose tag is a recovered
+          // `super.` property access. End the property access at `super` with a missing identifier
+          // at `startPos`, and place the type arguments on the tagged template so they stay inside
+          // the AST with non-overlapping ranges. Only the missing member access is reported, as for
+          // `super` followed by a template without type arguments.
+          this.parseErrorAtCurrentToken(Diagnostics.X_super_must_be_followed_by_an_argument_list_or_member_access);
+          const name = this.createMissingIdentifierAt(startPos);
+          const access = this.finishNodeWithEnd(
+            new PropertyAccessExpression(expression, undefined, name, NodeFlags.None),
+            pos,
+            startPos,
+          );
+          return this.parseTaggedTemplateRest(pos, access, undefined, typeArguments);
+        }
         this.parseErrorAt(startPos, this.nodePos(), Diagnostics.X_super_may_not_use_type_arguments);
-        if (!this.isTemplateStartOfTaggedTemplate())
-          expression = this.finishNode(new ExpressionWithTypeArguments(expression, typeArguments), pos);
+        expression = this.finishNode(new ExpressionWithTypeArguments(expression, typeArguments), pos);
       }
     }
     const token = this.token();
@@ -5676,17 +5793,19 @@ export class Parser extends ScannerErrorReporter {
         const inner = expression;
         const argumentList = this.parseArgumentList();
         const isOptionalChain = questionDotToken !== undefined || this.tryReparseOptionalChain(expression);
-        expression = this.checkJSSyntax(
-          this.finishNode(
-            newCallExpression(
-              expression,
-              questionDotToken,
-              typeArguments,
-              argumentList,
-              isOptionalChain ? NodeFlags.OptionalChain : NodeFlags.None,
-              (this.contextFlags & NodeFlags.JavaScriptFile) !== 0,
+        expression = this.checkCommonJSModuleIndicator(
+          this.checkJSSyntax(
+            this.finishNode(
+              newCallExpression(
+                expression,
+                questionDotToken,
+                typeArguments,
+                argumentList,
+                isOptionalChain ? NodeFlags.OptionalChain : NodeFlags.None,
+                (this.contextFlags & NodeFlags.JavaScriptFile) !== 0,
+              ),
+              pos,
             ),
-            pos,
           ),
         );
         this.unparseExpressionWithTypeArguments(inner, typeArguments, expression);
@@ -5968,7 +6087,7 @@ export class Parser extends ScannerErrorReporter {
     if (this.token() === SyntaxKind.ClassKeyword)
       return this.parseClassDeclarationOrExpression(pos, jsdoc, modifiers, SyntaxKind.ClassExpression);
     this.parseErrorAt(this.nodePos(), this.nodePos(), Diagnostics.Expression_expected);
-    return this.finishNode(new MissingDeclaration(modifiers), pos);
+    return this.createMissingIdentifier();
   }
 
   /** Re-parents an expression and type arguments first parsed as an ExpressionWithTypeArguments. */
@@ -7484,6 +7603,44 @@ function nextIsValidHeritageClauseObjectLiteral(p: Parser): boolean {
 function nextIsStartOfExpression(p: Parser): boolean {
   p.nextToken();
   return p.isStartOfExpression();
+}
+
+/** Finds the first CommonJS construct in a tree, in visit order. */
+class CommonJSModuleFinder extends NodeVisitor {
+  found: Node | undefined;
+
+  visitNode(node: Node): boolean {
+    if (isCommonJSModuleIndicator(node)) {
+      this.found = node;
+      return true;
+    }
+    return node.forEachChild(this);
+  }
+}
+
+function findCommonJSModuleIndicator(node: Node): Node | undefined {
+  const finder = new CommonJSModuleFinder();
+  finder.visitNode(node);
+  return finder.found;
+}
+
+function isCommonJSModuleIndicator(node: Node): boolean {
+  switch (getAssignmentDeclarationKind(node)) {
+    case JSDeclarationKind.ModuleExports:
+    case JSDeclarationKind.ExportsProperty:
+    case JSDeclarationKind.ObjectDefinePropertyExports:
+      return true;
+  }
+  return isRequireCall(node, false);
+}
+
+function isContextualTypePrefixKeyword(token: SyntaxKind): boolean {
+  return (
+    token === SyntaxKind.KeyOfKeyword ||
+    token === SyntaxKind.UniqueKeyword ||
+    token === SyntaxKind.ReadonlyKeyword ||
+    token === SyntaxKind.InferKeyword
+  );
 }
 
 function nextTokenIsDot(p: Parser): boolean {

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { Differential, explore, exploreServices } from './differential.mjs';
 import { symbolKey } from './compare.mjs';
 import { Client } from './client.mjs';
-import { typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
+import { apiProtocolSkip, typescriptLib as bundledLib, tscTs, tscTsMissing } from './toolchain.mjs';
 import { tempDir } from './temp.mjs';
 
 // The reference: TypeScript's tsc at the pinned upstream (npm run build:oracle). It reads lib files from its real
@@ -14,7 +14,7 @@ import { tempDir } from './temp.mjs';
 const typescriptLib = bundledLib !== undefined && existsSync(bundledLib) ? realpathSync(bundledLib) : '';
 const realTsc = join(typescriptLib, 'tsc');
 const env = { TSC_TS_LIB_DIR: typescriptLib };
-const skip = !existsSync(realTsc) ? 'needs the scriptc toolchain' : tscTsMissing;
+const skip = apiProtocolSkip ?? (!existsSync(realTsc) ? 'needs the scriptc toolchain' : tscTsMissing);
 
 function copyProject() {
   const dir = tempDir('tsc-ts-api-');
