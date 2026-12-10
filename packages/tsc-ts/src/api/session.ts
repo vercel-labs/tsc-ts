@@ -287,8 +287,10 @@ export class Session {
     let newest = 0;
     for (const id of this.snapshots.keys()) if (id > newest) newest = id;
     for (const id of this.snapshots.keys()) if (id !== newest) this.snapshots.delete(id);
-    this.files.reset();
-    this.retainFiles();
+    // The kept project's linked paths stay, so a change reported by a real path invalidates its linked file. The
+    // parsed files stay for the next client whether it resumes the snapshot or not.
+    this.files.resetForClient(newest !== 0);
+    this.retainFiles(true);
     this.leases.clear();
     this.nextLeaseId = 1;
     this.nextSnapshotId = newest + 1;
@@ -309,8 +311,10 @@ export class Session {
     this.snapshots.delete(this.retainedSnapshot);
     this.retainedSnapshot = 0;
     this.nextSnapshotId = 1;
-    this.files.reset();
-    this.retainFiles();
+    // The client opens a project afresh: its linked paths are not the kept project's, but the parsed files stay
+    // for the project it opens.
+    this.files.resetForClient(false);
+    this.retainFiles(true);
   }
 
   // Handles a request whose payload is its JSON params, or for `echo`, any bytes.
@@ -697,10 +701,10 @@ export class Session {
    * no live snapshot keeps any more, after dropping the session's files, which would keep their programs
    * alive.
    */
-  private retainFiles(): void {
+  private retainFiles(keepParsed = false): void {
     const projects = new Set<Project>();
     for (const snapshot of this.snapshots.values()) for (const p of snapshot.projects) projects.add(p.project);
-    this.files.retain([...projects], [...this.leases.values()]);
+    this.files.retain([...projects], [...this.leases.values()], keepParsed);
     const released: Project[] = [];
     for (const project of this.liveProjects) if (!projects.has(project)) released.push(project);
     // Disposed after the session stops naming them: a reference here would keep the region alive.
