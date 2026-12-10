@@ -1,5 +1,6 @@
 // Removes TypeScript-only syntax: type annotations and declarations, `declare`d statements,
 // type-only imports and exports, and modifiers such as `public` and `readonly`.
+import { type EnumDeclaration } from '../ast.js';
 import {
   CallExpression,
   ClassDeclaration,
@@ -479,8 +480,16 @@ export class TypeEraser extends Transformer {
           );
         break;
       case SyntaxKind.EnumDeclaration:
-        if (hasSyntacticModifier(node, ModifierFlags.Const)) return node;
-        return this.visitEachChild(node);
+        if (!hasSyntacticModifier(node, ModifierFlags.Const)) return this.visitEachChild(node);
+        if (!shouldPreserveConstEnums(this.options)) return node;
+        // Preserve the const modifier for the runtime syntax transform, but erase types in its initializers.
+        const declaration = node as EnumDeclaration;
+        return factory.updateEnumDeclaration(
+          declaration,
+          declaration.modifiers,
+          declaration.name,
+          this.visitNodes(declaration.members)!,
+        );
     }
     return this.visitEachChild(node);
   }
