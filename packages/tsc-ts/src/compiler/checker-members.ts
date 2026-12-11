@@ -17,7 +17,7 @@ import {
   type InterfaceType,
   type IntersectionType,
   type MappedType,
-  DeclaredMemberPlan,
+  MemberLayout,
   MemberNames,
   NamedMemberOrder,
   ObjectFlags,
@@ -108,8 +108,6 @@ import {
   instantiateSignatures,
   instantiateSymbol,
   instantiateType,
-  isThisless,
-  keepsSymbolTypeUnderInstantiation,
   keepsSymbolUnderInstantiation,
   newInstantiatedSymbol,
   instantiateTypes,
@@ -208,23 +206,12 @@ export function memberResolutionFlags(c: Checker, t: Type): ObjectFlags {
 function resolveMembersOfType(c: Checker, t: Type): void {
   if ((t.flags & TypeFlags.Object) !== 0) {
     const objectFlags = t.objectFlags;
-    if ((objectFlags & ObjectFlags.Reference) !== 0) resolveTypeReferenceMembers(c, t as TypeReference);
-    else if ((objectFlags & ObjectFlags.ClassOrInterface) !== 0)
-      resolveObjectTypeMembers(c, membersHolder(c, t), t as InterfaceType, emptyTypes, emptyTypes, undefined);
+    if ((objectFlags & (ObjectFlags.Reference | ObjectFlags.ClassOrInterface)) !== 0) resolveObjectTypeMembers(c, t);
     else if ((objectFlags & ObjectFlags.ReverseMapped) !== 0) resolveReverseMappedTypeMembers(c, t);
     else if ((objectFlags & ObjectFlags.Anonymous) !== 0) resolveAnonymousTypeMembers(c, t as ObjectType);
     else if ((objectFlags & ObjectFlags.Mapped) !== 0) resolveMappedTypeMembers(c, t as MappedType);
   } else if ((t.flags & TypeFlags.Union) !== 0) resolveUnionTypeMembers(c, t as UnionType);
   else if ((t.flags & TypeFlags.Intersection) !== 0) resolveIntersectionTypeMembers(c, t as IntersectionType);
-}
-
-function resolveTypeReferenceMembers(c: Checker, t: TypeReference): void {
-  const source = t.target as InterfaceType;
-  const typeParameters = source.allTypeParameters;
-  const typeArguments = getTypeArguments(c, t);
-  // With one type argument fewer than parameters, the reference itself is the `this` type argument.
-  const thisArgument = typeArguments.length === typeParameters.length - 1 ? (t as Type) : undefined;
-  resolveObjectTypeMembers(c, membersHolder(c, t), source, typeParameters, typeArguments, thisArgument);
 }
 
 /** Whether `b`, followed by `last` where given, is the list `a`. */
@@ -236,84 +223,277 @@ function sameTypes(a: readonly Type[], b: readonly Type[], last: Type | undefine
 }
 
 /**
- * Resolves the members of an instantiation of `source` into `t`, the holder of its members: with
- * `typeArguments` for its type parameters, followed by `thisArgument` where given.
+ * The layout of the members of `t`, a class or interface or an instantiation of one: its own declared
+ * members in table order, then the members of `baseTypes` in their own layout order. Instantiated types
+ * with the same source and base types share a layout (`getMemberLayout`).
  */
-function resolveObjectTypeMembers(
+export function getMemberLayoutOfType(c: Checker, t: Type): MemberLayout | undefined {
+  if ((t.flags & TypeFlags.Object) === 0) return undefined;
+  if ((t.objectFlags & (ObjectFlags.Reference | ObjectFlags.ClassOrInterface)) === 0) return undefined;
+  const holder = resolveStructuredTypeMembers(c, t);
+  const pending = holder.pendingMembers;
+  return pending instanceof LazyLayoutMembers ? pending.layout : undefined;
+}
+
+function getMemberLayout(
   c: Checker,
-  t: StructuredType,
+  t: Type,
+  declared: InterfaceType,
   source: InterfaceType,
-  typeParameters: Type[],
-  typeArguments: Type[],
-  thisArgument: Type | undefined,
-): void {
+  baseTypes: Type[],
+): MemberLayout {
+  const declaredCount = declared.declaredMembers?.size ?? 0;
+  if (baseTypes.length === 0) {
+    if (declared.zeroBaseLayout === undefined || declared.zeroBaseLayoutCount !== declaredCount) {
+      declared.zeroBaseLayout = createMemberLayout(c, source, baseTypes, declared);
+      declared.zeroBaseLayoutCount = declaredCount;
+    }
+    return declared.zeroBaseLayout;
+  }
+  // Only a reference shares a layout: the declared type is resolved once.
+  if ((t.objectFlags & ObjectFlags.Reference) === 0) return createMemberLayout(c, source, baseTypes, declared);
+  const key = getMemberLayoutKey(c, source, declared, baseTypes);
+  let layout = c.memberLayoutCache.get(key);
+  if (layout === undefined) {
+    layout = createMemberLayout(c, source, baseTypes, declared);
+    c.memberLayoutCache.set(key, layout);
+  }
+  return layout;
+}
+
+/**
+ * The key of the layout shared by the instantiations of `source` with `baseTypes`: the source, how many
+ * declared members it has (late binding can add more), and each base's own layout or type.
+ */
+function getMemberLayoutKey(c: Checker, source: InterfaceType, declared: InterfaceType, baseTypes: Type[]): string {
+  let key = `${source.id}:${declared.declaredMembers?.size ?? 0}:${baseTypes.length}`;
+  for (const baseType of baseTypes) {
+    if ((baseType.objectFlags & ObjectFlags.Reference) !== 0) {
+      const layout = getMemberLayoutOfType(c, baseType);
+      key += `+${layout !== undefined ? layout.id : baseType.id}`;
+    } else {
+      key += `-${baseType.id}`;
+    }
+  }
+  return key;
+}
+
+/** Builds the layout of `source` with `baseTypes` (see `getMemberLayout`). */
+function createMemberLayout(
+  c: Checker,
+  source: InterfaceType,
+  baseTypes: Type[],
+  declared: InterfaceType,
+): MemberLayout {
+  const symbols: Symbol[] = [];
+  const baseIndices: number[] = [];
+  const seen = new Set<string>();
+  const add = (symbol: Symbol, baseIndex: number): void => {
+    const name = symbol.name;
+    if (seen.has(name)) return;
+    seen.add(name);
+    symbols.push(symbol);
+    baseIndices.push(baseIndex);
+  };
+  const declaredMembers = declared.declaredMembers;
+  if (declaredMembers !== undefined) {
+    for (const [id, symbol] of declaredMembers) if (isNamedMember(c, symbol, id)) add(symbol, -1);
+  }
+  for (let baseIndex = 0; baseIndex < baseTypes.length; baseIndex++) {
+    const baseType = baseTypes[baseIndex]!;
+    if ((baseType.objectFlags & (ObjectFlags.Reference | ObjectFlags.ClassOrInterface)) !== 0) {
+      const resolved = resolveStructuredTypeMembers(c, baseType);
+      const pending = resolved.pendingMembers;
+      const baseSymbols = pending instanceof LazyLayoutMembers ? pending.layout.symbols : resolved.properties;
+      for (const symbol of baseSymbols) if (!isStaticPrivateIdentifierProperty(symbol)) add(symbol, baseIndex);
+    } else {
+      for (const symbol of getPropertiesOfType(c, baseType))
+        if (!isStaticPrivateIdentifierProperty(symbol)) add(symbol, baseIndex);
+    }
+  }
+  let hasRequiredProperty = false;
+  for (const symbol of symbols)
+    if ((symbol.flags & SymbolFlags.Optional) === 0) {
+      hasRequiredProperty = true;
+      break;
+    }
+  const layout = new MemberLayout(c.memberLayoutCount++, symbols, Int32Array.from(baseIndices), hasRequiredProperty);
+  return layout;
+}
+
+/**
+ * Resolves the members of `t`, a class or interface or an instantiation of one, into its holder: the
+ * signatures and index infos of the declared type and its bases, and a `LazyLayoutMembers` over the
+ * layout of its members, which instantiates a member symbol only when it is read.
+ */
+function resolveObjectTypeMembers(c: Checker, t: Type): void {
+  const reference = (t.objectFlags & ObjectFlags.Reference) !== 0;
+  const source = reference ? ((t as TypeReference).target as InterfaceType) : (t as InterfaceType);
+  const typeParameters = reference ? source.allTypeParameters : emptyTypes;
+  const typeArguments = reference ? getTypeArguments(c, t as TypeReference) : emptyTypes;
+  // With one type argument fewer than parameters, the reference itself is the `this` type argument.
+  const selfThis = reference && typeArguments.length === typeParameters.length - 1 ? t : undefined;
   const declared = resolveDeclaredMembers(c, source);
   let mapper: TypeMapper | undefined;
-  let members: SymbolTable | undefined;
   let callSignatures: Signature[];
   let constructSignatures: Signature[];
   let indexInfos: IndexInfo[];
-  let instantiated = false;
-  // The member symbols of an instantiation are instantiated on demand (PendingInstantiatedMembers).
-  let pending: PendingInstantiatedMembers | undefined;
-  if (sameTypes(typeParameters, typeArguments, thisArgument)) {
-    members = declared.declaredMembers;
+  if (!reference || sameTypes(typeParameters, typeArguments, selfThis)) {
     callSignatures = declared.declaredCallSignatures;
     constructSignatures = declared.declaredConstructSignatures;
     indexInfos = declared.declaredIndexInfos;
   } else {
-    instantiated = true;
     mapper =
-      thisArgument !== undefined
-        ? newThisArgumentTypeMapper(typeParameters, typeArguments, thisArgument)
+      selfThis !== undefined
+        ? newThisArgumentTypeMapper(typeParameters, typeArguments, selfThis)
         : newTypeMapper(typeParameters, typeArguments);
-    pending = pendingInstantiatedTable(c, source, mapper);
-    members = pending === undefined ? instantiateSymbolTable(c, declared.declaredMembers, mapper) : undefined;
     callSignatures = instantiateSignatures(c, declared.declaredCallSignatures, mapper);
     constructSignatures = instantiateSignatures(c, declared.declaredConstructSignatures, mapper);
     indexInfos = instantiateIndexInfos(c, declared.declaredIndexInfos, mapper);
   }
   const baseTypes = getBaseTypes(c, source);
   // The last type argument, the `this` type argument where the reference has one.
-  const lastArgument =
-    thisArgument ?? (typeArguments.length !== 0 ? typeArguments[typeArguments.length - 1]! : undefined);
-  if (pending !== undefined) {
-    resolvePendingObjectTypeMembers(
-      c,
-      t,
-      pending,
-      baseTypes,
-      mapper!,
-      lastArgument,
-      callSignatures,
-      constructSignatures,
-      indexInfos,
-    );
-    return;
+  const lastArgument = selfThis ?? (typeArguments.length !== 0 ? typeArguments[typeArguments.length - 1]! : undefined);
+  let instantiatedBaseTypes = baseTypes;
+  if (baseTypes.length !== 0 && lastArgument !== undefined) {
+    instantiatedBaseTypes = [];
+    for (const baseType of baseTypes)
+      instantiatedBaseTypes.push(getTypeWithThisArgument(c, instantiateType(c, baseType, mapper), lastArgument, false));
   }
-  if (baseTypes.length !== 0) {
-    members = !instantiated || members === undefined ? new Map(members ?? []) : members;
-    // The members are set once the bases are added: a recursive request for them resolves them again.
-    for (const baseType of baseTypes) {
-      const instantiatedBaseType =
-        lastArgument !== undefined
-          ? getTypeWithThisArgument(c, instantiateType(c, baseType, mapper), lastArgument, false)
-          : baseType;
-      addInheritedMembers(members, getPropertiesOfType(c, instantiatedBaseType));
-      // A base without signatures adds none: no copy of the list then.
-      const baseCallSignatures = getSignaturesOfType(c, instantiatedBaseType, SignatureKind.Call);
-      if (baseCallSignatures.length !== 0) callSignatures = callSignatures.concat(baseCallSignatures);
-      const baseConstructSignatures = getSignaturesOfType(c, instantiatedBaseType, SignatureKind.Construct);
-      if (baseConstructSignatures.length !== 0)
-        constructSignatures = constructSignatures.concat(baseConstructSignatures);
-      const inherited =
-        instantiatedBaseType !== c.anyType ? getIndexInfosOfType(c, instantiatedBaseType) : [c.anyBaseTypeIndexInfo];
-      const added: IndexInfo[] = [];
-      for (const info of inherited) if (findIndexInfo(indexInfos, info.keyType) === undefined) added.push(info);
-      if (added.length !== 0) indexInfos = indexInfos.concat(added);
+  // The layout is computed before the inherited signatures, which can depend on it circularly.
+  const layout = getMemberLayout(c, t, declared, source, instantiatedBaseTypes);
+  for (const baseType of instantiatedBaseTypes) {
+    // A base without signatures adds none: no copy of the list then.
+    const baseCallSignatures = getSignaturesOfType(c, baseType, SignatureKind.Call);
+    if (baseCallSignatures.length !== 0) callSignatures = callSignatures.concat(baseCallSignatures);
+    const baseConstructSignatures = getSignaturesOfType(c, baseType, SignatureKind.Construct);
+    if (baseConstructSignatures.length !== 0) constructSignatures = constructSignatures.concat(baseConstructSignatures);
+    const inherited = baseType !== c.anyType ? getIndexInfosOfType(c, baseType) : [c.anyBaseTypeIndexInfo];
+    const added: IndexInfo[] = [];
+    for (const info of inherited) if (findIndexInfo(indexInfos, info.keyType) === undefined) added.push(info);
+    if (added.length !== 0) indexInfos = indexInfos.concat(added);
+  }
+  const holder = membersHolder(c, t);
+  holder.objectFlags |= ObjectFlags.MembersResolved;
+  holder.membersValue = undefined;
+  holder.propertiesValue = emptySymbols;
+  const lazy = new LazyLayoutMembers(c, layout, mapper, instantiatedBaseTypes);
+  holder.pendingMembers = lazy;
+  holder.callSignatures = callSignatures;
+  holder.constructSignatures = constructSignatures;
+  holder.indexInfos = indexInfos;
+}
+
+/**
+ * The members of a class or interface or an instantiation of one, read from its `MemberLayout`: the
+ * symbol at a position is its layout symbol instantiated with `mapper`, or looked up in the base type
+ * the position comes from. A member is instantiated when it is first read.
+ */
+export class LazyLayoutMembers extends PendingMembers {
+  readonly c: Checker;
+  readonly layout: MemberLayout;
+  readonly mapper: TypeMapper | undefined;
+  readonly baseTypes: Type[];
+  /** The instantiated member at each position, set as members are read. */
+  slots: (Symbol | undefined)[] | undefined;
+  /**
+   * The materialized properties, in layout order, once every member is in them: the slots are then
+   * dropped, since a position in `properties` is its position in the layout.
+   */
+  properties: Symbol[] | undefined;
+  /** Whether every member has been instantiated into `propertiesValue`. */
+  propertiesResolved: boolean;
+
+  constructor(c: Checker, layout: MemberLayout, mapper: TypeMapper | undefined, baseTypes: Type[]) {
+    super();
+    this.c = c;
+    this.layout = layout;
+    this.mapper = mapper;
+    this.baseTypes = baseTypes;
+    this.slots = undefined;
+    this.properties = undefined;
+    this.propertiesResolved = false;
+  }
+
+  get(name: string): Symbol | undefined {
+    const index = this.layout.find(name);
+    return index < 0 ? undefined : this.getPropertyAt(index);
+  }
+
+  /** An array of one slot per layout member, all empty. */
+  private allocateSlots(): (Symbol | undefined)[] {
+    const slots: (Symbol | undefined)[] = [];
+    slots.length = this.layout.symbols.length;
+    return (this.slots = slots);
+  }
+
+  getPropertyAt(index: number): Symbol | undefined {
+    const properties = this.properties;
+    if (properties !== undefined) return properties[index];
+    const slots = this.slots;
+    if (slots !== undefined) {
+      const known = slots[index];
+      if (known !== undefined) return known;
+    }
+    const symbol = this.layout.symbols[index]!;
+    const baseIndex = this.layout.baseIndices[index]!;
+    const member =
+      baseIndex < 0
+        ? this.mapper !== undefined
+          ? instantiateSymbol(this.c, symbol, this.mapper)
+          : symbol
+        : (getBaseLayoutMember(this.c, this.baseTypes[baseIndex]!, symbol.name) ??
+          getPropertyOfTypeEx(this.c, this.baseTypes[baseIndex]!, symbol.name, true, false));
+    if (member === undefined) return undefined;
+    const target = slots !== undefined ? slots : this.allocateSlots();
+    target[index] = member;
+    return member;
+  }
+
+  materialize(t: StructuredType): void {
+    if (this.propertiesResolved) return;
+    const count = this.layout.symbols.length;
+    let properties: Symbol[] | undefined;
+    let complete = true;
+    for (let i = 0; i < count; i++) {
+      const member = this.getPropertyAt(i);
+      if (member === undefined) {
+        complete = false;
+        continue;
+      }
+      if (properties === undefined) properties = [];
+      properties.push(member);
+    }
+    t.propertiesValue = properties ?? emptySymbols;
+    this.propertiesResolved = true;
+    if (complete) {
+      // The properties are the layout in order, so a position in them is its position in the layout.
+      this.properties = t.propertiesValue;
+      this.slots = undefined;
     }
   }
-  setStructuredTypeMembers(c, t, members, callSignatures, constructSignatures, indexInfos);
+
+  materializeTable(t: StructuredType): void {
+    // The layout stays attached: other instantiations of the source read it to build their own layouts.
+    this.materialize(t);
+    t.membersValue = new Map(t.propertiesValue.map((p) => [p.name, p]));
+  }
+}
+
+/**
+ * The property `name` of `base`, read from the base's own layout when it has one: the same symbol
+ * `getPropertyOfType` would return, without reducing the apparent type and looking the name up again.
+ */
+function getBaseLayoutMember(c: Checker, base: Type, name: string): Symbol | undefined {
+  if ((base.flags & TypeFlags.Object) === 0) return undefined;
+  const resolved =
+    (base.objectFlags & ObjectFlags.MembersResolved) !== 0
+      ? (base as StructuredType)
+      : resolveStructuredTypeMembers(c, base);
+  const pending = resolved.pendingMembers;
+  if (!(pending instanceof LazyLayoutMembers)) return undefined;
+  const index = pending.layout.find(name);
+  return index < 0 ? undefined : pending.getPropertyAt(index);
 }
 
 // ---- Lazily instantiated members
@@ -373,8 +553,6 @@ export class PendingInstantiatedMembers extends PendingMembers {
   resolving: boolean;
   /** Members instantiated by name lookups so far. */
   instantiated: Map<string, Symbol> | undefined;
-  /** References: the holder of the declared members of the class or interface. */
-  owner: InterfaceType | undefined;
   /** Whether the instantiated table has an own member, and one that isn't optional. */
   readonly hasOwnMembers: boolean;
   readonly hasRequiredOwnMembers: boolean;
@@ -409,7 +587,6 @@ export class PendingInstantiatedMembers extends PendingMembers {
     this.hasBases = false;
     this.resolving = false;
     this.instantiated = undefined;
-    this.owner = undefined;
   }
 
   /** Records the next base: `base` where its pending table is complete, else its `properties`. */
@@ -474,7 +651,7 @@ export class PendingInstantiatedMembers extends PendingMembers {
 
   get(name: string): Symbol | undefined {
     let existing = this.ownMember(name);
-    // Own members have value flags (pendingInstantiatedTable), so no base replaces them.
+    // Own members have value flags, so no base replaces them.
     const count = this.baseCount;
     if (existing !== undefined || count === 0) return existing;
     // addInheritedMembers: a base property replaces a missing or non-value member.
@@ -550,7 +727,6 @@ export class PendingInstantiatedMembers extends PendingMembers {
     for (let i = 0; i < this.baseCount; i++) addInheritedMembers(members, this.inheritedProperties(i));
     t.membersValue = members;
     t.propertiesValue = ownProperties ?? getNamedMembers(c, members, t.symbol);
-    // Resolving the bases goes on with the table (resolvePendingObjectTypeMembers).
     if (!resolving) this.keepTableOnDemand(t, members);
   }
 
@@ -563,13 +739,12 @@ export class PendingInstantiatedMembers extends PendingMembers {
   private keepTableOnDemand(t: StructuredType, members: SymbolTable): void {
     const properties = t.propertiesValue;
     if (properties.length !== members.size) return;
-    const owner = this.owner;
-    const last = owner !== undefined ? owner.lastMemberNames : this.c.memberNamesOfLists.get(this.sourceList!);
+    const list = this.sourceList!;
+    const last = this.c.memberNamesOfLists.get(list);
     let names = last !== undefined && hasMemberNames(last, properties, members) ? last : undefined;
     if (names === undefined) {
       names = memberNamesOf(properties, members);
-      if (owner !== undefined) owner.lastMemberNames = names;
-      else this.c.memberNamesOfLists.set(this.sourceList!, names);
+      this.c.memberNamesOfLists.set(list, names);
     }
     t.membersValue = undefined;
     t.pendingMembers = new PropertyMembers(properties, names);
@@ -587,12 +762,11 @@ export class PendingInstantiatedMembers extends PendingMembers {
    */
   private namedMemberOrder(container: Symbol | undefined): NamedMemberOrder | undefined {
     const c = this.c;
-    const owner = this.owner;
-    let order = owner !== undefined ? owner.namedMemberOrder : c.namedMemberOrdersOfLists.get(this.sourceList!);
+    const list = this.sourceList!;
+    let order = c.namedMemberOrdersOfLists.get(list);
     if (order === undefined) {
-      order = namedMemberOrderOf(c, this.sourceMembers, container, owner !== undefined);
-      if (owner !== undefined) owner.namedMemberOrder = order;
-      else c.namedMemberOrdersOfLists.set(this.sourceList!, order);
+      order = namedMemberOrderOf(c, this.sourceMembers, container, false);
+      c.namedMemberOrdersOfLists.set(list, order);
     }
     return order !== null && order.container === container ? order : undefined;
   }
@@ -715,111 +889,6 @@ function hasMemberNames(names: MemberNames, properties: Symbol[], members: Symbo
   return true;
 }
 
-/**
- * The pending table of `table` instantiated with `mapper`, or undefined where it isn't worth it or
- * tsgo's table wouldn't be keyed by symbol names. Records the decisions instantiateSymbolTable makes.
- */
-function pendingInstantiatedTable(
-  c: Checker,
-  source: InterfaceType,
-  mapper: TypeMapper,
-): PendingInstantiatedMembers | undefined {
-  const declared = sideOf(c, source);
-  const table = declared.declaredMembers;
-  if (table === undefined || table.size === 0) return undefined;
-  const plan = declaredMemberPlan(c, declared, table);
-  if (plan.eager) return undefined;
-  const members = plan.members;
-  const named = plan.named;
-  const keptByType = plan.keptByType;
-  const states: number[] = [];
-  let word = 0;
-  const count = members.length;
-  for (let i = 0; i < count; i++) {
-    let state = MemberState.Skipped;
-    if (named[i] !== 0) {
-      const bit = 1 << (i & 31);
-      if ((keptByType[i >> 5]! & bit) !== 0) state = MemberState.Kept;
-      else if (mapper.mapsThisOnly() && isThisless(members[i]!)) {
-        getSymbolId(members[i]!);
-        state = MemberState.Kept;
-      } else if (keepsSymbolTypeUnderInstantiation(c, members[i]!)) {
-        keptByType[i >> 5] = keptByType[i >> 5]! | bit;
-        state = MemberState.Kept;
-      } else state = MemberState.Instantiated;
-    }
-    word |= state << ((i & 15) * 2);
-    if ((i & 15) === 15) {
-      states.push(word);
-      word = 0;
-    }
-  }
-  if ((count & 15) !== 0) states.push(word);
-  const pending = new PendingInstantiatedMembers(
-    c,
-    table,
-    undefined,
-    members,
-    mapper,
-    sharedStates(declared, states),
-    declaredMemberPositions(declared, table),
-    plan.hasOwnMembers,
-    plan.hasRequiredOwnMembers,
-  );
-  pending.owner = declared;
-  return pending;
-}
-
-/** What the pending instantiations of `table`, the declared members of `declared`, share. */
-function declaredMemberPlan(c: Checker, declared: InterfaceType, table: SymbolTable): DeclaredMemberPlan {
-  const known = declared.declaredMemberPlan;
-  if (known !== undefined && known.table === table) return known;
-  const members: Symbol[] = [];
-  const named: number[] = [];
-  let hasOwnMembers = false;
-  let hasRequiredOwnMembers = false;
-  let eager = false;
-  for (const [id, symbol] of table) {
-    if (id !== symbol.name) {
-      eager = true;
-      break;
-    }
-    members.push(symbol);
-    if (!isNamedMember(c, symbol, id)) {
-      named.push(0);
-      continue;
-    }
-    // A named member without a value flag (an alias) could be replaced by an inherited one; keep
-    // such tables eager, so that an own member always stands.
-    if ((symbol.flags & SymbolFlags.Value) === 0) {
-      eager = true;
-      break;
-    }
-    named.push(1);
-    // Instantiated symbols have the flags of their source.
-    hasOwnMembers = true;
-    if ((symbol.flags & SymbolFlags.Optional) === 0) hasRequiredOwnMembers = true;
-  }
-  const plan = new DeclaredMemberPlan(table, eager, members, named, hasOwnMembers, hasRequiredOwnMembers);
-  declared.declaredMemberPlan = plan;
-  return plan;
-}
-
-/**
- * `states`, or the equal list the last instantiation of `source` used: most instantiations of a
- * source keep and instantiate the same members, and the lists are never changed.
- */
-function sharedStates(source: InterfaceType, states: number[]): number[] {
-  const last = source.lastMemberStates;
-  if (last !== undefined && last.length === states.length) {
-    let i = 0;
-    while (i < states.length && last[i] === states[i]) i++;
-    if (i === states.length) return last;
-  }
-  source.lastMemberStates = states;
-  return states;
-}
-
 /** The pending table of the properties `list` instantiated with `mapper` (createInstantiatedSymbolTable). */
 function pendingInstantiatedList(c: Checker, list: Symbol[], mapper: TypeMapper): PendingInstantiatedMembers {
   const states: number[] = [];
@@ -846,21 +915,6 @@ function pendingInstantiatedList(c: Checker, list: Symbol[], mapper: TypeMapper)
     true,
     hasRequiredOwnMembers,
   );
-}
-
-/**
- * Positions of the declared members of a class or interface by name, shared by all its
- * instantiations; `source` is the holder of its declared members (`resolveDeclaredMembers`).
- */
-function declaredMemberPositions(source: InterfaceType, table: SymbolTable): Map<string, number> {
-  let positions = source.declaredMemberPositions;
-  if (positions === undefined) {
-    positions = new Map<string, number>();
-    let i = 0;
-    for (const id of table.keys()) positions.set(id, i++);
-    source.declaredMemberPositions = positions;
-  }
-  return positions;
 }
 
 /** Positions by name in a target's properties, shared by its instantiations. The last of equal names wins. */
@@ -908,6 +962,7 @@ export function getResolvedMember(t: StructuredType, name: string): Symbol | und
 /** `t.properties.length !== 0` of a type whose members are resolved, without building a pending table. */
 export function hasResolvedProperties(t: StructuredType): boolean {
   const pending = t.pendingMembers;
+  if (pending instanceof LazyLayoutMembers) return pending.layout.symbols.length !== 0;
   // Own members are all properties; with none, what the bases add decides.
   if (pending !== undefined && pending.materializedProperties === undefined) {
     const instantiated = pending as PendingInstantiatedMembers;
@@ -930,6 +985,7 @@ export function hasPropertiesOfType(c: Checker, t: Type): boolean {
  */
 export function resolvedPropertiesAreOptional(t: StructuredType): boolean {
   const pending = t.pendingMembers;
+  if (pending instanceof LazyLayoutMembers) return !pending.layout.hasRequiredProperty;
   if (pending !== undefined && pending.materializedProperties === undefined) {
     const instantiated = pending as PendingInstantiatedMembers;
     if (!instantiated.resolving) {
@@ -940,64 +996,6 @@ export function resolvedPropertiesAreOptional(t: StructuredType): boolean {
   }
   for (const p of t.properties) if ((p.flags & SymbolFlags.Optional) === 0) return false;
   return true;
-}
-
-/** resolveObjectTypeMembers for an instantiation whose member symbols are instantiated on demand. */
-function resolvePendingObjectTypeMembers(
-  c: Checker,
-  t: StructuredType,
-  pending: PendingInstantiatedMembers,
-  baseTypes: Type[],
-  mapper: TypeMapper,
-  thisArgument: Type | undefined,
-  callSignatures: Signature[],
-  constructSignatures: Signature[],
-  indexInfos: IndexInfo[],
-): void {
-  if (baseTypes.length === 0) {
-    setPendingStructuredTypeMembers(c, t, pending, callSignatures, constructSignatures, indexInfos);
-    return;
-  }
-  // The members are set once the bases are added: a recursive request for them resolves them again.
-  pending.hasBases = true;
-  pending.resolving = true;
-  for (const baseType of baseTypes) {
-    const instantiatedBaseType =
-      thisArgument !== undefined
-        ? getTypeWithThisArgument(c, instantiateType(c, baseType, mapper), thisArgument, false)
-        : baseType;
-    // getPropertiesOfType, except that a base whose pending table is complete keeps it pending:
-    // resolving its members has created every type already, and its table won't change. The
-    // reduced apparent type of an object type is itself except for mapped types, whose apparent
-    // type getPropertiesOfType computes first.
-    let lazyBase: StructuredType | undefined;
-    if (
-      (instantiatedBaseType.flags & TypeFlags.Object) !== 0 &&
-      (instantiatedBaseType.objectFlags & ObjectFlags.Mapped) === 0
-    ) {
-      const resolved = resolveStructuredTypeMembers(c, instantiatedBaseType);
-      const basePending = resolved.pendingMembers;
-      if (
-        basePending !== undefined &&
-        basePending.materializedProperties === undefined &&
-        !(basePending as PendingInstantiatedMembers).resolving
-      )
-        lazyBase = resolved;
-    }
-    const baseProperties = lazyBase === undefined ? getPropertiesOfType(c, instantiatedBaseType) : undefined;
-    pending.addBase(lazyBase, baseProperties);
-    const baseCallSignatures = getSignaturesOfType(c, instantiatedBaseType, SignatureKind.Call);
-    if (baseCallSignatures.length !== 0) callSignatures = callSignatures.concat(baseCallSignatures);
-    const baseConstructSignatures = getSignaturesOfType(c, instantiatedBaseType, SignatureKind.Construct);
-    if (baseConstructSignatures.length !== 0) constructSignatures = constructSignatures.concat(baseConstructSignatures);
-    const inherited =
-      instantiatedBaseType !== c.anyType ? getIndexInfosOfType(c, instantiatedBaseType) : [c.anyBaseTypeIndexInfo];
-    const added: IndexInfo[] = [];
-    for (const info of inherited) if (findIndexInfo(indexInfos, info.keyType) === undefined) added.push(info);
-    if (added.length !== 0) indexInfos = indexInfos.concat(added);
-  }
-  pending.resolving = false;
-  setPendingStructuredTypeMembers(c, t, pending, callSignatures, constructSignatures, indexInfos);
 }
 
 function setPendingStructuredTypeMembers(
@@ -1836,6 +1834,7 @@ function resolvedPropertiesIfAny(c: Checker, t: Type): Symbol[] | undefined {
   const holder = (t.objectFlags & ObjectFlags.MembersResolved) !== 0 ? (t as StructuredType) : membersHolder(c, t);
   if ((holder.objectFlags & ObjectFlags.MembersResolved) === 0) return undefined;
   const pending = holder.pendingMembers;
+  if (pending instanceof LazyLayoutMembers) return pending.propertiesResolved ? holder.properties : undefined;
   return pending === undefined || pending.materializedProperties !== undefined ? holder.properties : undefined;
 }
 
@@ -2524,7 +2523,10 @@ function getCostliestConstituent(c: Checker, t: IntersectionType): Type | undefi
     const resolved = resolveStructuredTypeMembers(c, apparent);
     const pending = resolved.pendingMembers;
     if (pending !== undefined && pending.materializedProperties === undefined) {
-      const size = (pending as PendingInstantiatedMembers).positions.size;
+      const size =
+        pending instanceof LazyLayoutMembers
+          ? pending.layout.symbols.length
+          : (pending as PendingInstantiatedMembers).positions.size;
       if (size > costliestPending) {
         costliest = current;
         costliestPending = size;
