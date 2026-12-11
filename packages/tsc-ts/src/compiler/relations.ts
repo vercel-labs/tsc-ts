@@ -112,6 +112,7 @@ import {
   getIndexInfosOfType,
   getIndexTypeOfType,
   getPropertiesOfObjectType,
+  getLayoutPropertiesOfType,
   getPropertiesOfType,
   getPropertiesOfUnionOrIntersectionType,
   getPropertyOfObjectType,
@@ -3897,7 +3898,7 @@ export function isWeakType(c: Checker, t: Type): boolean {
 }
 
 function hasCommonProperties(c: Checker, source: Type, target: Type, isComparingJsxAttributes: boolean): boolean {
-  for (const prop of getPropertiesOfType(c, source))
+  for (const prop of getLayoutPropertiesOfType(c, source))
     if (isKnownProperty(c, target, prop.name, isComparingJsxAttributes)) return true;
   return false;
 }
@@ -4263,7 +4264,7 @@ export function getUnmatchedProperties(
   requireOptionalProperties: boolean,
 ): Symbol[] {
   const result: Symbol[] = [];
-  for (const targetProp of getPropertiesOfType(c, target)) {
+  for (const targetProp of getLayoutPropertiesOfType(c, target)) {
     if (isStaticPrivateIdentifierProperty(targetProp)) continue;
     if (
       requireOptionalProperties ||

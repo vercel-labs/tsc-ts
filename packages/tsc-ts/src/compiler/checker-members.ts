@@ -1658,6 +1658,23 @@ export function getPropertiesOfObjectType(c: Checker, t: Type): Symbol[] {
   return (t.flags & TypeFlags.Object) !== 0 ? resolveStructuredTypeMembers(c, t).properties : emptySymbols;
 }
 
+/**
+ * The properties of `t` for a read-only use that needs only their names and flags: the layout symbols
+ * of a class or interface, which are not instantiated, so reading them creates no member symbols.
+ * Other types give their properties. The symbols are the type's own, without a mapper; a caller must
+ * not read their types.
+ */
+export function getLayoutPropertiesOfType(c: Checker, t: Type): Symbol[] {
+  if (!isOwnReducedApparentType(t)) t = getReducedApparentTypeWorker(c, t);
+  if ((t.flags & TypeFlags.Object) !== 0) {
+    const holder = resolveStructuredTypeMembers(c, t);
+    const pending = holder.pendingMembers;
+    if (pending instanceof LazyLayoutMembers) return pending.layout.symbols;
+    return holder.properties;
+  }
+  return getPropertiesOfType(c, t);
+}
+
 export function getPropertiesOfUnionOrIntersectionType(c: Checker, t: UnionOrIntersectionType): Symbol[] {
   const known = sideOf(c, t).membersOf;
   if (known !== undefined && known.resolvedProperties !== undefined) return known.resolvedProperties;
