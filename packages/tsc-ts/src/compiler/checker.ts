@@ -67,6 +67,7 @@ import {
   MemberLayout,
   MemberNames,
   NamedMemberOrder,
+  ResolvingObjectType,
   NodeLinks,
   ObjectFlags,
   ObjectType,
@@ -414,6 +415,8 @@ export class Checker implements TypeChecking {
   signatureCount = 0;
   /** Transient symbols the checker created (statistics), as tsgo's `Checker.SymbolCount`. */
   symbolCount = 0;
+  /** The class or interface types whose members are being resolved (`resolveObjectTypeMembers`). */
+  readonly resolvingObjectTypeStack: ResolvingObjectType[] = [];
   /** The member layouts of instantiations, by source and base types (`getMemberLayout`). */
   readonly memberLayoutCache = new Map<string, MemberLayout>();
   /** The id of the next `MemberLayout`. */

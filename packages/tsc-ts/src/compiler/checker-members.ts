@@ -47,6 +47,7 @@ import {
   LiteralType,
   PendingMembers,
   getMappedType,
+  ResolvingObjectType,
 } from './checker-types.js';
 import {
   UnionReduction,
@@ -354,12 +355,17 @@ function resolveObjectTypeMembers(c: Checker, t: Type): void {
   const baseTypes = getBaseTypes(c, source);
   // The last type argument, the `this` type argument where the reference has one.
   const lastArgument = selfThis ?? (typeArguments.length !== 0 ? typeArguments[typeArguments.length - 1]! : undefined);
+  // Declared members are available while the base types are instantiated, whose type arguments can
+  // refer back to this type (#65479).
+  const frame = new ResolvingObjectType(t, source, mapper);
+  c.resolvingObjectTypeStack.push(frame);
   let instantiatedBaseTypes = baseTypes;
   if (baseTypes.length !== 0 && lastArgument !== undefined) {
     instantiatedBaseTypes = [];
     for (const baseType of baseTypes)
       instantiatedBaseTypes.push(getTypeWithThisArgument(c, instantiateType(c, baseType, mapper), lastArgument, false));
   }
+  frame.baseTypes = instantiatedBaseTypes;
   // The layout is computed before the inherited signatures, which can depend on it circularly.
   const layout = getMemberLayout(c, t, declared, source, instantiatedBaseTypes);
   for (const baseType of instantiatedBaseTypes) {
@@ -382,6 +388,52 @@ function resolveObjectTypeMembers(c: Checker, t: Type): void {
   holder.callSignatures = callSignatures;
   holder.constructSignatures = constructSignatures;
   holder.indexInfos = indexInfos;
+  // Members read while the base types were instantiated go into the slots they belong to, so that
+  // the symbol a property lookup returned is the one the property has from now on.
+  const resolvedMembers = frame.resolvedMembers;
+  if (resolvedMembers !== undefined) {
+    for (const symbol of resolvedMembers.values()) {
+      const index = layout.find(symbol.name);
+      if (index >= 0) lazy.setSlot(index, symbol);
+    }
+    frame.resolvedMembers = undefined;
+  }
+  c.resolvingObjectTypeStack.pop();
+}
+
+/**
+ * A member of `t` read while `t` is being resolved, from the frame of `t` on the resolving stack:
+ * its declared member, or the property one of its base types has for the name. The symbol is cached
+ * in the frame and handed back by `getPropertyOfTypeEx`, so every lookup sees the same symbol.
+ */
+function getDeclaredPropertyOfResolvingType(c: Checker, t: Type, name: string): Symbol | undefined {
+  const stack = c.resolvingObjectTypeStack;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i]!;
+    if (entry.type.id !== t.id) continue;
+    let resolved = entry.resolvedMembers?.get(name);
+    if (resolved === undefined) {
+      const declared = resolveDeclaredMembers(c, entry.source);
+      const symbol = declared.declaredMembers?.get(name);
+      if (symbol !== undefined && isNamedMember(c, symbol, name))
+        resolved = entry.mapper !== undefined ? instantiateSymbol(c, symbol, entry.mapper) : symbol;
+      else {
+        for (const baseType of entry.baseTypes) {
+          const baseProperty = getPropertyOfTypeEx(c, baseType, name, true, false);
+          if (baseProperty !== undefined && !isStaticPrivateIdentifierProperty(baseProperty)) {
+            resolved = baseProperty;
+            break;
+          }
+        }
+      }
+      if (resolved !== undefined) {
+        const members = entry.resolvedMembers ?? (entry.resolvedMembers = new Map<string, Symbol>());
+        members.set(name, resolved);
+      }
+    }
+    return resolved;
+  }
+  return undefined;
 }
 
 /**
@@ -412,6 +464,12 @@ export class LazyLayoutMembers extends PendingMembers {
   get(name: string): Symbol | undefined {
     const index = this.layout.find(name);
     return index < 0 ? undefined : this.getPropertyAt(index);
+  }
+
+  /** Puts `symbol` in the slot at `index`, as read while the type's base types were instantiated. */
+  setSlot(index: number, symbol: Symbol): void {
+    const slots = this.slots ?? this.allocateSlots();
+    slots[index] = symbol;
   }
 
   /** An array of one slot per layout member, all empty. */
@@ -1645,6 +1703,15 @@ export function getPropertyOfTypeEx(
 ): Symbol | undefined {
   if (!isOwnReducedApparentType(t)) t = getReducedApparentTypeWorker(c, t);
   if ((t.flags & TypeFlags.Object) !== 0) {
+    // Declared members of a type being resolved are readable before its members settle (#65059).
+    if (
+      (t.objectFlags & ObjectFlags.MembersResolved) === 0 &&
+      c.resolvingObjectTypeStack.length !== 0 &&
+      (lazyObjectFlags(c, t) & ObjectFlags.MembersResolved) === 0
+    ) {
+      const declared = getDeclaredPropertyOfResolvingType(c, t, name);
+      if (declared !== undefined) return declared;
+    }
     // The first test of resolveStructuredTypeMembers, here where most lookups find the members resolved.
     const resolved =
       (t.objectFlags & ObjectFlags.MembersResolved) !== 0 ? (t as StructuredType) : resolveStructuredTypeMembers(c, t);

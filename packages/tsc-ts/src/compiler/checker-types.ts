@@ -1022,6 +1022,32 @@ export class MemberLayout {
 /** The most members of a layout that `find` scans instead of using a positions table. */
 const layoutScanLimit = 8;
 
+/**
+ * A class or interface, or an instantiation of one, whose members are being resolved. Its declared
+ * members can be read while its base types are instantiated, which can need them back through a type
+ * argument; `resolvedMembers` holds the members found that way until resolution propagates them into
+ * the type's own member slots.
+ */
+export class ResolvingObjectType {
+  /** The type being resolved (its canonical identity, not a side-state holder). */
+  readonly type: Type;
+  /** The declared class or interface the members come from. */
+  readonly source: InterfaceType;
+  readonly mapper: TypeMapper | undefined;
+  /** The instantiated base types, empty until they are instantiated. */
+  baseTypes: Type[];
+  /** The declared member `name` found while resolving, and the base property that stands for it. */
+  resolvedMembers: Map<string, Symbol> | undefined;
+
+  constructor(type: Type, source: InterfaceType, mapper: TypeMapper | undefined) {
+    this.type = type;
+    this.source = source;
+    this.mapper = mapper;
+    this.baseTypes = emptyTypes;
+    this.resolvedMembers = undefined;
+  }
+}
+
 /** A type with members: object types, unions and intersections. */
 export class StructuredType extends Type {
   membersValue: SymbolTable | undefined;
