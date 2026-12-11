@@ -990,8 +990,8 @@ export class MemberLayout {
   readonly symbols: Symbol[];
   /** Parallel to `symbols`: -1 for a locally declared member, else the index of the base type it comes from. */
   readonly baseIndices: Int32Array;
-  /** Name to position in `symbols`; undefined when there are few members, where a scan is faster. */
-  readonly positions: Map<string, number> | undefined;
+  /** The name positions, built on the first lookup of a layout with many members (`positions`). */
+  private positionsValue: Map<string, number> | undefined;
   /** Whether any member of the layout is required, for `isWeakType` without instantiating a symbol. */
   readonly hasRequiredProperty: boolean;
 
@@ -1000,13 +1000,23 @@ export class MemberLayout {
     this.symbols = symbols;
     this.baseIndices = baseIndices;
     this.hasRequiredProperty = hasRequiredProperty;
-    if (symbols.length > layoutScanLimit) {
-      const positions = new Map<string, number>();
+    this.positionsValue = undefined;
+  }
+
+  /**
+   * Name to position in `symbols`, or undefined when there are few members, where a scan is faster. Many
+   * layouts are resolved but never looked up by name; the map is built only when one is.
+   */
+  get positions(): Map<string, number> | undefined {
+    if (this.symbols.length <= layoutScanLimit) return undefined;
+    let positions = this.positionsValue;
+    if (positions === undefined) {
+      const symbols = this.symbols;
+      positions = new Map<string, number>();
       for (let i = 0; i < symbols.length; i++) positions.set(symbols[i]!.name, i);
-      this.positions = positions;
-    } else {
-      this.positions = undefined;
+      this.positionsValue = positions;
     }
+    return positions;
   }
 
   /** The position in `symbols` of the member named `name`, or -1. */
