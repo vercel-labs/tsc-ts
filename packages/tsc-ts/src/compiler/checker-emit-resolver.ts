@@ -36,6 +36,7 @@ import {
   getQuestionToken,
   getText,
   getSymbol,
+  NodeList,
 } from './ast.js';
 import { nodeIsPresent } from './ast-utilities.js';
 import {
@@ -213,7 +214,7 @@ export class CheckerDeclarationEmitResolver extends DeclarationEmitResolver {
     // export construct anywhere else (the binder records it) means the scan cannot prove the file's
     // shape, and the whole tree is walked.
     if (file.aliasMarkerNeedsFullWalk) file.forEachChild(new AliasMarker(this));
-    else markExportAliases(this, file.statements.nodes);
+    else markExportAliases(this, file.statements);
     return true;
   }
 
@@ -716,8 +717,9 @@ class AliasMarker extends NodeVisitor {
  * `module.exports =` alias is the expression of a file-level expression statement. The binder sets
  * `aliasMarkerNeedsFullWalk` when an export construct is somewhere else.
  */
-function markExportAliases(resolver: CheckerDeclarationEmitResolver, statements: readonly Node[]): void {
-  for (const statement of statements) {
+function markExportAliases(resolver: CheckerDeclarationEmitResolver, statements: NodeList): void {
+  for (let i = 0, n = statements.length | 0; i < n; i++) {
+    const statement = statements.slots[statements.start + i]!;
     switch (statement.kind) {
       case SyntaxKind.ExportAssignment: {
         const expression = (statement as ExportAssignment).expression;
@@ -727,7 +729,12 @@ function markExportAliases(resolver: CheckerDeclarationEmitResolver, statements:
       case SyntaxKind.ExportDeclaration: {
         const clause = (statement as ExportDeclaration).exportClause;
         if (clause !== undefined && clause.kind === SyntaxKind.NamedExports) {
-          for (const specifier of (clause as NamedExports).elements.nodes) {
+          for (
+            let childIndex = 0, childList = (clause as NamedExports).elements;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const specifier = childList.slots[childList.start + childIndex]!;
             const exported = specifier as ExportSpecifier;
             resolver.markLinkedAliases(exported.propertyName ?? exported.name);
           }
@@ -747,7 +754,7 @@ function markExportAliases(resolver: CheckerDeclarationEmitResolver, statements:
       case SyntaxKind.ModuleDeclaration: {
         const body = (statement as ModuleDeclaration).body;
         if (body !== undefined && body.kind === SyntaxKind.ModuleBlock)
-          markExportAliases(resolver, (body as ModuleBlock).statements.nodes);
+          markExportAliases(resolver, (body as ModuleBlock).statements);
         break;
       }
     }
@@ -826,7 +833,15 @@ function addStaticModifier(context: EmitContext, node: Node): Node {
   if (!(node instanceof IndexSignatureDeclaration)) return node;
   const factory = context.factory;
   const modifiers: Node[] = [factory.createToken(SyntaxKind.StaticKeyword)];
-  if (node.modifiers !== undefined) for (const m of node.modifiers.nodes) modifiers.push(m);
+  if (node.modifiers !== undefined)
+    for (
+      let childIndex = 0, childList = node.modifiers, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const m = childList.slots[childList.start + childIndex]!;
+      modifiers.push(m);
+    }
   return factory.created(
     new IndexSignatureDeclaration(factory.createModifierList(modifiers), node.parameters, node.type),
   );

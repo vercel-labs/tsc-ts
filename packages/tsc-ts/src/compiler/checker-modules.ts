@@ -555,7 +555,7 @@ function getContextSpecifier(location: Node): Node | undefined {
   const requireSpecifier = getModuleSpecifierOfBareOrAccessedRequire(location);
   if (requireSpecifier !== undefined) return requireSpecifier;
   for (let current: Node | undefined = location; current !== undefined; current = current.parent)
-    if (isImportCall(current)) return (current as CallExpression).arguments.nodes[0];
+    if (isImportCall(current)) return (current as CallExpression).arguments.at(0);
   for (let current: Node | undefined = location; current !== undefined; current = current.parent)
     if (current.kind === SyntaxKind.ImportDeclaration || current.kind === SyntaxKind.JSImportDeclaration)
       return getModuleSpecifier(current);
@@ -577,7 +577,7 @@ function getModuleSpecifierOfBareOrAccessedRequire(node: Node): Node | undefined
   if (initializer === undefined || declaration.type !== undefined) return undefined;
   if ((getModifierFlags(declaration.parent!.parent!) & ModifierFlags.Export) !== 0) return undefined;
   while (isAccessExpression(initializer)) initializer = getExpression(initializer)!;
-  return isRequireCall(initializer, true) ? (initializer as CallExpression).arguments.nodes[0] : undefined;
+  return isRequireCall(initializer, true) ? (initializer as CallExpression).arguments.at(0) : undefined;
 }
 
 function resolutionExtensionIsTSOrJson(extension: string): boolean {
@@ -921,7 +921,7 @@ export function resolveESModuleSymbol(
     referenceParent.kind === SyntaxKind.ImportDeclaration ? getNamespaceImport(referenceParent) : undefined;
   if (namespaceImport === undefined && !isImportCall(referenceParent)) return symbol;
   const reference = isImportCall(referenceParent)
-    ? (referenceParent as CallExpression).arguments.nodes[0]!
+    ? (referenceParent as CallExpression).arguments.at(0)!
     : getModuleSpecifier(referenceParent)!;
   const type = getTypeOfSymbol(c, symbol);
   const defaultOnlyType = getTypeWithSyntheticDefaultOnly(
@@ -1209,7 +1209,7 @@ function withTypeOnlyMark(c: Checker, node: Node, resolved: Symbol | undefined):
 function getTargetOfImportEqualsDeclaration(c: Checker, node: Node): Symbol | undefined {
   if (node.kind === SyntaxKind.VariableDeclaration || isExternalModuleImportEquals(node)) {
     const moduleReference = isVariableDeclarationInitializedToRequire(node)
-      ? (getInitializer(node) as CallExpression).arguments.nodes[0]!
+      ? (getInitializer(node) as CallExpression).arguments.at(0)!
       : getExpression((node as ImportEqualsDeclaration).moduleReference);
     const immediate = resolveExternalModuleName(c, node, moduleReference, false, undefined);
     const resolved = resolveExternalModuleSymbol(c, immediate, true);
@@ -1479,7 +1479,7 @@ export function getExternalModuleMember(
   dontResolveAlias: boolean,
 ): Symbol | undefined {
   const moduleSpecifier = isVariableDeclarationInitializedToRequire(node)
-    ? (getInitializer(node) as CallExpression).arguments.nodes[0]!
+    ? (getInitializer(node) as CallExpression).arguments.at(0)!
     : getExternalModuleName(node);
   const importAttributesType = getTypeFromImportAttributes(c, getImportAttributes(node));
   const moduleSymbol = resolveExternalModuleName(c, node, moduleSpecifier, false, importAttributesType);
@@ -2396,13 +2396,13 @@ function resolveImportSymbolType(c: Checker, node: Node, symbol: Symbol, meaning
 
 /** `import(specifier, options)`: a promise of the module namespace. */
 export function checkImportCallExpression(c: Checker, node: Node): Type {
-  const args = (node as CallExpression).arguments.nodes;
+  const args = (node as CallExpression).arguments;
   if (args.length === 0) return createPromiseReturnType(c, node, c.anyType);
-  const specifier = args[0]!;
+  const specifier = args.slots[args.start + 0]!;
   const specifierType = checkExpressionCached(c, specifier);
-  const optionsType = args.length > 1 ? checkExpressionCached(c, args[1]!) : undefined;
+  const optionsType = args.length > 1 ? checkExpressionCached(c, args.slots[args.start + 1]!) : undefined;
   // Extra arguments are a grammar error; check them for completions.
-  for (let i = 2; i < args.length; i++) checkExpressionCached(c, args[i]!);
+  for (let i = 2; i < args.length; i++) checkExpressionCached(c, args.slots[args.start + i]!);
   if ((specifierType.flags & TypeFlags.Nullable) !== 0 || !isTypeAssignableTo(c, specifierType, c.stringType))
     c.error(
       specifier,
@@ -2417,11 +2417,16 @@ export function checkImportCallExpression(c: Checker, node: Node): Type {
         c,
         optionsType,
         getNullableType(c, importCallOptionsType, TypeFlags.Undefined),
-        args[1]!,
+        args.slots[args.start + 1]!,
         undefined,
       );
-    if (args[1]!.kind === SyntaxKind.ObjectLiteralExpression)
-      for (const property of (args[1]! as ObjectLiteralExpression).properties.nodes) {
+    if (args.slots[args.start + 1]!.kind === SyntaxKind.ObjectLiteralExpression)
+      for (
+        let childIndex = 0, childList = (args.slots[args.start + 1]! as ObjectLiteralExpression).properties;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const property = childList.slots[childList.start + childIndex]!;
         const name = getName(property);
         if (
           property.kind === SyntaxKind.PropertyAssignment &&
@@ -2571,8 +2576,14 @@ function isValidExternalImportOrExportDeclaration(node: Node): boolean {
   if (node.kind === SyntaxKind.ImportEqualsDeclaration) return true;
   const attributes = getImportAttributes(node);
   if (attributes === undefined) return true;
-  for (const attribute of attributes.attributes.nodes)
+  for (
+    let childIndex = 0, childList = attributes.attributes, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const attribute = childList.slots[childList.start + childIndex]!;
     if ((attribute as ImportAttribute).value.kind !== SyntaxKind.StringLiteral) return false;
+  }
   return true;
 }
 
@@ -2617,8 +2628,14 @@ function hasImportClauseGrammarError(c: Checker, node: ImportClause): boolean {
     if ((node.flags & NodeFlags.JSDoc) === 0 && node.name !== undefined && namedBindings !== undefined)
       return !hasParseErrors(node);
     if (namedBindings !== undefined && namedBindings.kind === SyntaxKind.NamedImports)
-      for (const specifier of (namedBindings as NamedImports).elements.nodes)
+      for (
+        let childIndex = 0, childList = (namedBindings as NamedImports).elements;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const specifier = childList.slots[childList.start + childIndex]!;
         if (getIsTypeOnly(specifier)) return !hasParseErrors(node);
+      }
   } else if (node.phaseModifier === SyntaxKind.DeferKeyword) {
     if (node.name !== undefined) return !hasParseErrors(node);
     if (namedBindings !== undefined && namedBindings.kind === SyntaxKind.NamedImports) return !hasParseErrors(node);
@@ -2662,7 +2679,14 @@ export function checkImportDeclaration(c: Checker, node: Node): void {
           getTypeFromImportAttributes(c, declaration.attributes),
         );
         if (resolvedModule !== undefined)
-          for (const binding of (namedBindings as NamedImports).elements.nodes) checkImportBinding(c, binding);
+          for (
+            let childIndex = 0, childList = (namedBindings as NamedImports).elements;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const binding = childList.slots[childList.start + childIndex]!;
+            checkImportBinding(c, binding);
+          }
       }
     }
     if (clause.name !== undefined && !needsImportStar && emittedAsCommonJS)
@@ -2701,7 +2725,12 @@ export function checkImportDeclaration(c: Checker, node: Node): void {
 function hasTypeJsonImportAttribute(node: ImportDeclaration): boolean {
   const attributes = getImportAttributes(node) as ImportAttributes | undefined;
   if (attributes === undefined) return false;
-  for (const attribute of attributes.attributes.nodes) {
+  for (
+    let childIndex = 0, childList = attributes.attributes, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const attribute = childList.slots[childList.start + childIndex]!;
     const value = (attribute as ImportAttribute).value;
     if (getText(getName(attribute)!) === 'type' && isStringLiteralLike(value) && getText(value) === 'json') return true;
   }
@@ -2754,9 +2783,9 @@ export function getImportAttributesTypeForModuleSpecifier(c: Checker, moduleSpec
         return getTypeFromImportAttributes(c, (parent.parent as ImportTypeNode).attributes);
       return undefined;
     case SyntaxKind.CallExpression: {
-      const args = (parent as CallExpression).arguments.nodes;
+      const args = (parent as CallExpression).arguments;
       if (isImportCall(parent) && args.length > 1)
-        return getTypeOfPropertyOfType(c, checkExpressionCached(c, args[1]!), 'with');
+        return getTypeOfPropertyOfType(c, checkExpressionCached(c, args.slots[args.start + 1]!), 'with');
       return undefined;
     }
   }
@@ -2767,7 +2796,12 @@ export function checkImportAttributesExpression(c: Checker, node: ImportAttribut
   if (c.resolvedTypes.get(node.id) === undefined) {
     const symbol = c.newSymbol(SymbolFlags.ObjectLiteral, InternalSymbolName.ImportAttributes);
     const members: SymbolTable = new Map<string, Symbol>();
-    for (const attribute of node.attributes.nodes) {
+    for (
+      let childIndex = 0, childList = node.attributes, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const attribute = childList.slots[childList.start + childIndex]!;
       const name = getText((attribute as ImportAttribute).name!);
       const member = c.newSymbol(SymbolFlags.Property, name);
       c.symbolTypes.set(
@@ -2853,7 +2887,14 @@ export function checkExportDeclaration(c: Checker, node: Node): void {
   if (declaration.moduleSpecifier === undefined || isValidExternalImportOrExportDeclaration(node)) {
     const clause = declaration.exportClause;
     if (clause !== undefined && clause.kind === SyntaxKind.NamedExports) {
-      for (const specifier of (clause as NamedExports).elements.nodes) checkExportSpecifier(c, specifier);
+      for (
+        let childIndex = 0, childList = (clause as NamedExports).elements;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const specifier = childList.slots[childList.start + childIndex]!;
+        checkExportSpecifier(c, specifier);
+      }
     } else {
       const moduleSymbol = resolveExternalModuleName(
         c,
@@ -3109,7 +3150,7 @@ function reportJSTypeAlias(c: Checker, node: Node, symbol: Symbol): void {
     const specifier =
       declaration.kind === SyntaxKind.VariableDeclaration
         ? isVariableDeclarationInitializedToRequire(declaration)
-          ? (getInitializer(declaration) as CallExpression).arguments.nodes[0]!
+          ? (getInitializer(declaration) as CallExpression).arguments.at(0)!
           : undefined
         : getExternalModuleName(declaration);
     if (specifier !== undefined && isStringLiteralLike(specifier)) specifierText = getText(specifier);

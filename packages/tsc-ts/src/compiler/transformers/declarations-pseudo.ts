@@ -506,7 +506,12 @@ export class PseudoChecker {
     const errorNodes = objectLiteralErrorNodes(node);
     if (errorNodes.length > 0) return new InferredType(node, false, errorNodes);
     const members: PseudoMember[] = [];
-    for (const property of node.properties.nodes) {
+    for (
+      let childIndex = 0, childList = node.properties, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const property = childList.slots[childList.start + childIndex]!;
       switch (property.kind) {
         case SyntaxKind.MethodDeclaration: {
           const postfix = getPostfixToken(property);
@@ -579,8 +584,8 @@ export class PseudoChecker {
       getter instanceof GetAccessorDeclaration &&
       getter.type !== undefined &&
       setter instanceof SetAccessorDeclaration &&
-      setter.parameters.nodes.length > 0 &&
-      getType(setter.parameters.nodes[0]!) !== undefined
+      setter.parameters.length > 0 &&
+      getType(setter.parameters.at(0)!) !== undefined
     ) {
       if (accessor.kind === SyntaxKind.GetAccessor)
         return new PseudoMember(
@@ -613,12 +618,25 @@ export class PseudoChecker {
 
   private typeFromArrayLiteral(node: ArrayLiteralExpression): PseudoType {
     if (!isInConstContext(node)) return new InferredType(node, false, [node]);
-    for (const element of node.elements.nodes)
+    for (
+      let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (element.kind === SyntaxKind.SpreadElement) return new InferredType(node, false, [element]);
+    }
     // An `as const` array with a contextual type may or may not be readonly.
     if (isContextuallyTyped(node)) return inferred(node, false);
     const elements: PseudoType[] = [];
-    for (const element of node.elements.nodes) elements.push(this.typeFromExpression(element));
+    for (
+      let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
+      elements.push(this.typeFromExpression(element));
+    }
     return new TupleType(elements);
   }
 
@@ -771,7 +789,7 @@ function typeFromSignedLiteral(node: PrefixUnaryExpression): PseudoType {
 export function isConstTypeReference(node: Node): boolean {
   return (
     node instanceof TypeReferenceNode &&
-    (node.typeArguments === undefined || node.typeArguments.nodes.length === 0) &&
+    (node.typeArguments === undefined || node.typeArguments.length === 0) &&
     isIdentifierNamed(node.typeName, 'const')
   );
 }
@@ -831,7 +849,12 @@ function isContextuallyTyped(node: Node): boolean {
 
 function objectLiteralErrorNodes(node: ObjectLiteralExpression): Node[] {
   const errorNodes: Node[] = [];
-  for (const property of node.properties.nodes) {
+  for (
+    let childIndex = 0, childList = node.properties, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const property = childList.slots[childList.start + childIndex]!;
     if ((property.flags & NodeFlags.ThisNodeHasError) !== 0) {
       errorNodes.push(property);
       continue;
@@ -942,7 +965,14 @@ function typeNodeHasUndefined(node: Node): boolean {
     return true;
   if (node.kind === SyntaxKind.ParenthesizedType) return typeNodeHasUndefined(getType(node)!);
   if (node instanceof UnionTypeNode) {
-    for (const member of node.types.nodes) if (typeNodeHasUndefined(member)) return true;
+    for (
+      let childIndex = 0, childList = node.types, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
+      if (typeNodeHasUndefined(member)) return true;
+    }
   }
   return false;
 }

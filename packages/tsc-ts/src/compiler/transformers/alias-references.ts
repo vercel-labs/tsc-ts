@@ -217,8 +217,8 @@ export class AliasReferences extends NodeVisitor {
   private markParameterTypes(node: Node): boolean {
     const parameters = getParameters(node);
     if (parameters === undefined) return false;
-    for (let i = 0; i < parameters.nodes.length; i++)
-      this.markMetadataTypeNode(getParameterTypeNodeForDecoratorCheck(parameters.nodes[i]!));
+    for (let i = 0; i < parameters.length; i++)
+      this.markMetadataTypeNode(getParameterTypeNodeForDecoratorCheck(parameters.at(i)!));
     return true;
   }
 
@@ -517,7 +517,7 @@ function isUnresolvedIdentifier(node: Identifier, legacyDecorators: boolean): bo
     const statement = forNode as ForInOrOfStatement;
     if (
       statement.initializer instanceof VariableDeclarationList &&
-      statement.initializer.declarations.nodes.length === 0 &&
+      statement.initializer.declarations.length === 0 &&
       (node === statement.expression || isNodeDescendantOf(node, statement.expression))
     )
       return true;
@@ -552,12 +552,14 @@ function isUnresolvedIdentifier(node: Identifier, legacyDecorators: boolean): bo
 function getClassExtendsHeritageElement(node: Node): Node | undefined {
   const clauses = getHeritageClauses(node);
   if (clauses === undefined) return undefined;
-  for (const clause of clauses.nodes)
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if ((clause as HeritageClause).token === SyntaxKind.ExtendsKeyword) {
       const types = (clause as HeritageClause).types.nodes;
       return types.length > 0 ? types[0] : undefined;
     }
-  return undefined;
+    return undefined;
+  }
 }
 
 /** Whether `node` is inside `ancestor`. */

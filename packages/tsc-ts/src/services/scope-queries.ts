@@ -186,8 +186,8 @@ export function tryGetThisTypeAtEx(
 
 function getThisParameter(signature: Node): Node | undefined {
   const parameters = getParameters(signature);
-  if (parameters === undefined || parameters.nodes.length === 0) return undefined;
-  const first = parameters.nodes[0]!;
+  if (parameters === undefined || parameters.length === 0) return undefined;
+  const first = parameters.at(0)!;
   const name = getName(first);
   return name instanceof Identifier && name.text === 'this' ? first : undefined;
 }

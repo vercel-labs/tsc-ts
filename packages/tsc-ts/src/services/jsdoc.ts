@@ -125,8 +125,8 @@ export function getNextJSDocCommentLocation(node: Node): Node | undefined {
     case SyntaxKind.VariableDeclarationList:
       if (
         parent instanceof VariableDeclarationList &&
-        parent.declarations.nodes.length > 0 &&
-        parent.declarations.nodes[0] === node
+        parent.declarations.length > 0 &&
+        parent.declarations.at(0) === node
       )
         return parent;
       return undefined;
@@ -150,7 +150,8 @@ function textOfNode(node: Node): string {
 export function getTextOfJSDocComment(comment: NodeList | undefined): string {
   if (comment === undefined) return '';
   let text = '';
-  for (const node of comment.nodes) {
+  for (let childIndex = 0, childList = comment, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const node = childList.slots[childList.start + childIndex]!;
     if (node instanceof JSDocText) text += node.text;
     else if (isJSDocLinkLike(node)) text += textOfNode(node);
   }
@@ -199,8 +200,14 @@ function getDocumentationFromDeclaration(c: Checker, declaration: Node): string 
 
 function containsTypedefTag(jsDoc: Node): boolean {
   if (!(jsDoc instanceof JSDoc) || jsDoc.tags === undefined) return false;
-  for (const tag of jsDoc.tags.nodes)
+  for (
+    let childIndex = 0, childList = jsDoc.tags, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const tag = childList.slots[childList.start + childIndex]!;
     if (tag.kind === SyntaxKind.JSDocTypedefTag || tag.kind === SyntaxKind.JSDocCallbackTag) return true;
+  }
   return false;
 }
 
@@ -226,8 +233,8 @@ function getJSDocOrTag(c: Checker, node: Node): Node | undefined {
     case SyntaxKind.VariableDeclaration:
       if (
         parent instanceof VariableDeclarationList &&
-        parent.declarations.nodes.length > 0 &&
-        parent.declarations.nodes[0] === node
+        parent.declarations.length > 0 &&
+        parent.declarations.at(0) === node
       )
         return getJSDocOrTag(c, parent.parent!);
       break;
@@ -300,7 +307,14 @@ function getMatchingJSDocTag(
 ): Node | undefined {
   const jsDoc = getJSDocOrTag(c, node);
   if (jsDoc instanceof JSDoc && jsDoc.tags !== undefined)
-    for (const tag of jsDoc.tags.nodes) if (match(tag, name)) return tag;
+    for (
+      let childIndex = 0, childList = jsDoc.tags, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const tag = childList.slots[childList.start + childIndex]!;
+      if (match(tag, name)) return tag;
+    }
   return undefined;
 }
 
@@ -315,7 +329,12 @@ function getJSDocParameterTagByPosition(c: Checker, param: Node): Node | undefin
   const jsDoc = getJSDocOrTag(c, parent);
   if (!(jsDoc instanceof JSDoc) || jsDoc.tags === undefined) return undefined;
   let tagIndex = 0;
-  for (const tag of jsDoc.tags.nodes) {
+  for (
+    let childIndex = 0, childList = jsDoc.tags, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const tag = childList.slots[childList.start + childIndex]!;
     if (tag.kind !== SyntaxKind.JSDocParameterTag) continue;
     if (tagIndex === index) return tag;
     tagIndex++;
@@ -340,7 +359,8 @@ function isNodeWithName(node: Node, name: string): boolean {
 
 function writeComments(c: Checker, comments: NodeList): string {
   let text = '';
-  for (const comment of comments.nodes) {
+  for (let childIndex = 0, childList = comments, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const comment = childList.slots[childList.start + childIndex]!;
     if (comment instanceof JSDocText) text += comment.text;
     else if (comment instanceof JSDocLink) text += linkText(c, comment.name, comment.text);
     else if (comment instanceof JSDocLinkPlain) text += linkText(c, comment.name, comment.text);

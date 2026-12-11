@@ -292,7 +292,7 @@ export class AsyncIteration extends Transformer {
   private createForOfBindingStatement(node: Node, boundValue: Node): Node {
     const factory = this.factory;
     if (node instanceof VariableDeclarationList) {
-      const first = node.declarations.nodes[0];
+      const first = node.declarations.at(0);
       const declaration = factory.createVariableDeclaration(getName(first)!, undefined, undefined, boundValue);
       factory.cloneNode(first, declaration);
       const statement = factory.createVariableStatement(
@@ -617,8 +617,8 @@ export class AsyncIteration extends Transformer {
     if (isSimpleParameterList(list.nodes)) return this.visitParameters(list)!;
     const factory = this.factory;
     const parameters: Node[] = [];
-    for (let i = 0; i < list.nodes.length; i++) {
-      const parameter = list.nodes[i] as ParameterDeclaration;
+    for (let i = 0; i < list.length; i++) {
+      const parameter = list.at(i) as ParameterDeclaration;
       if (parameter.initializer !== undefined || parameter.dotDotDotToken !== undefined) break;
       parameters.push(
         factory.createParameter(

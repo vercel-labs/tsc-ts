@@ -422,9 +422,9 @@ export class TypeEraser extends Transformer {
           if (
             node.name !== undefined &&
             bindings instanceof NamedImports &&
-            bindings.elements.nodes.length === 0 &&
+            bindings.elements.length === 0 &&
             node.namedBindings instanceof NamedImports &&
-            node.namedBindings.elements.nodes.length !== 0
+            node.namedBindings.elements.length !== 0
           )
             bindings = undefined;
           if (node.name === undefined && bindings === undefined) return undefined;
@@ -433,9 +433,9 @@ export class TypeEraser extends Transformer {
         break;
       case SyntaxKind.NamedImports:
         if (node instanceof NamedImports) {
-          if (node.elements.nodes.length === 0) return node;
+          if (node.elements.length === 0) return node;
           const elements = this.visitNodes(node.elements)!;
-          if (this.options.verbatimModuleSyntax !== true && elements.nodes.length === 0) return undefined;
+          if (this.options.verbatimModuleSyntax !== true && elements.length === 0) return undefined;
           return factory.updateNamedImports(node, elements);
         }
         break;
@@ -461,9 +461,9 @@ export class TypeEraser extends Transformer {
         break;
       case SyntaxKind.NamedExports:
         if (node instanceof NamedExports) {
-          if (node.elements.nodes.length === 0) return node;
+          if (node.elements.length === 0) return node;
           const elements = this.visitNodes(node.elements)!;
-          if (this.options.verbatimModuleSyntax !== true && elements.nodes.length === 0) return undefined;
+          if (this.options.verbatimModuleSyntax !== true && elements.length === 0) return undefined;
           return factory.updateNamedExports(node, elements);
         }
         break;

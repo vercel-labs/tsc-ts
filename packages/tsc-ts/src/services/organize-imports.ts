@@ -53,9 +53,9 @@ function getModuleSpecifierExpression(statement: Node): Node | undefined {
   }
   if (statement instanceof ImportDeclaration) return getModuleSpecifier(statement);
   if (statement instanceof VariableStatement) {
-    const declaration = statement.declarationList.declarations.nodes[0] as VariableDeclaration | undefined;
+    const declaration = statement.declarationList.declarations.at(0) as VariableDeclaration | undefined;
     const initializer = declaration?.initializer;
-    if (initializer instanceof CallExpression) return initializer.arguments.nodes[0];
+    if (initializer instanceof CallExpression) return initializer.arguments.at(0);
   }
   return undefined;
 }

@@ -173,7 +173,7 @@ function getCommentOwnerWorker(commentOwner: Node | undefined): CommentOwner | u
 
 function isNonEmptyJSDoc(jsDoc: Node | undefined): boolean {
   if (!(jsDoc instanceof JSDoc)) return false;
-  return jsDoc.comment.nodes.length > 0 || (jsDoc.tags !== undefined && jsDoc.tags.nodes.length > 0);
+  return jsDoc.comment.length > 0 || (jsDoc.tags !== undefined && jsDoc.tags.length > 0);
 }
 
 function isJSDocSnippetPrefix(prefix: string): boolean {

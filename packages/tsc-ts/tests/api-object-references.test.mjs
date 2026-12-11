@@ -42,13 +42,13 @@ async function open(objectReferences) {
   const client = new Client(tscTs, dir, env);
   const initialized = await client.json('initialize', objectReferences ? { objectReferences: true } : undefined);
   const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   const located = [];
   for (const file of await client.json('getSourceFileNames', base)) {
     if (!file.startsWith(dir)) continue;
     const reply = await client.request('getSourceFile', { ...base, file });
     assert.equal(reply.type, 'response');
-    for (const handle of nodeHandles(reply.payload, file)) located.push(handle.replace(dir, ''));
+    for (const handle of nodeHandles(reply.payload)) located.push(handle.replace(dir, ''));
   }
   const held = { type: new Map(), symbol: new Map(), signature: new Map() };
   return { client, base, dir, located, initialized, held, references: 0 };

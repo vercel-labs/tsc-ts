@@ -595,9 +595,9 @@ export function getAdjustedLocation(node: Node, forRename: boolean, file: Source
       node.kind === SyntaxKind.ConstKeyword ||
       node.kind === SyntaxKind.LetKeyword) &&
     parent instanceof VariableDeclarationList &&
-    parent.declarations.nodes.length === 1
+    parent.declarations.length === 1
   ) {
-    const name = getName(parent.declarations.nodes[0]);
+    const name = getName(parent.declarations.at(0));
     if (name instanceof Identifier) return name;
   }
   if (node.kind === SyntaxKind.TypeKeyword) {
@@ -643,9 +643,9 @@ export function getAdjustedLocation(node: Node, forRename: boolean, file: Source
     (node.kind === SyntaxKind.ExtendsKeyword || node.kind === SyntaxKind.ImplementsKeyword) &&
     parent instanceof HeritageClause &&
     parent.token === node.kind &&
-    parent.types.nodes.length === 1
+    parent.types.length === 1
   )
-    return getHeritageClauseElementName(parent.types.nodes[0]!);
+    return getHeritageClauseElementName(parent.types.at(0)!);
   if (node.kind === SyntaxKind.ExtendsKeyword) {
     if (parent instanceof TypeParameterDeclaration) {
       const constraint = parent.constraint;
@@ -967,7 +967,14 @@ export function getAllSuperTypeNodes(node: Node): Node[] {
   if (node.kind === SyntaxKind.InterfaceDeclaration) {
     for (const clause of getHeritageClauses(node)?.nodes ?? [])
       if ((clause as HeritageClause).token === SyntaxKind.ExtendsKeyword)
-        for (const t of (clause as HeritageClause).types.nodes) result.push(t);
+        for (
+          let childIndex = 0, childList = (clause as HeritageClause).types;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const t = childList.slots[childList.start + childIndex]!;
+          result.push(t);
+        }
     return result;
   }
   if (isClassLike(node)) {
@@ -980,7 +987,14 @@ export function getAllSuperTypeNodes(node: Node): Node[] {
       }
     for (const clause of clauses)
       if ((clause as HeritageClause).token === SyntaxKind.ImplementsKeyword)
-        for (const t of (clause as HeritageClause).types.nodes) result.push(t);
+        for (
+          let childIndex = 0, childList = (clause as HeritageClause).types;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const t = childList.slots[childList.start + childIndex]!;
+          result.push(t);
+        }
   }
   return result;
 }

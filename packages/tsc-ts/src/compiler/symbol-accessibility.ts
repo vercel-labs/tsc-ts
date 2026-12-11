@@ -1047,7 +1047,7 @@ function determineIfDeclarationIsVisible(c: Checker, node: Node): boolean {
     case SyntaxKind.ImportEqualsDeclaration: {
       if (node instanceof VariableDeclaration) {
         const name = node.name;
-        if (name instanceof BindingPattern && name.elements.nodes.length === 0) return false;
+        if (name instanceof BindingPattern && name.elements.length === 0) return false;
       }
       if (isExternalModuleAugmentation(node) || isImplicitlyExportedJSDocDeclaration(node)) return true;
       const parent = getDeclarationContainer(node);

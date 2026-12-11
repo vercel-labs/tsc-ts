@@ -172,13 +172,15 @@ export function checkObjectLiteral(c: Checker, node: Node, checkMode: CheckMode)
     (contextualPattern.kind === SyntaxKind.ObjectBindingPattern ||
       contextualPattern.kind === SyntaxKind.ObjectLiteralExpression);
   let spread: Type = c.emptyObjectType;
-  const elements = getProperties(node)!.nodes;
+  const elements = getProperties(node)!;
   // Computed names are checked up front: a spread may bail out before the member is reached.
-  for (const e of elements) {
+  for (let i = 0; i < elements.length; i++) {
+    const e = elements.slots[elements.start + i];
     const name = getName(e);
     if (name !== undefined && name.kind === SyntaxKind.ComputedPropertyName) checkComputedPropertyName(c, name);
   }
-  for (const memberDecl of elements) {
+  for (let i = 0; i < elements.length; i++) {
+    const memberDecl = elements.slots[elements.start + i];
     let member = getSymbolOfDeclaration(c, memberDecl);
     const name = getName(memberDecl);
     const computedNameType =

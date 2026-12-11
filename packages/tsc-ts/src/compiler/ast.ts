@@ -2,7 +2,7 @@
 //
 // Every node extends `Node`. Child fields are typed by category (`Expression`, `TypeNode`, …),
 // which are aliases of `Node`; narrow with the `is*` guards in ast-utilities.ts or `instanceof`.
-import type { ProgramLifetime } from '@scriptc/types';
+import type { Int32, ProgramLifetime } from '@scriptc/types';
 import { IdentifierName } from './identifier-name.js';
 import { SyntaxKind } from './syntax-kind.js';
 import { type CommentDirective, type CommentRange, type LanguageVariant, TokenFlags } from './types.js';
@@ -199,8 +199,9 @@ export abstract class NodeVisitor {
   abstract visitNode(node: Node): boolean;
 
   visitList(list: NodeList): boolean {
-    const nodes = list.nodes;
-    for (let i = 0; i < nodes.length; i++) if (this.visitNode(nodes[i]!)) return true;
+    const slots = list.slots;
+    const start = list.start;
+    for (let i = 0, n = list.length; i < n; i++) if (this.visitNode(slots[start + i]!)) return true;
     return false;
   }
 
@@ -271,16 +272,39 @@ export function getNodeId(node: Node): number {
   return node.id;
 }
 
-/** A list of child nodes with its own text range. */
+const noNodes: Node[] = [];
+
+/**
+ * A list of child nodes with its own text range. The children are a range of the source file's
+ * children array, one allocation the file's lists share instead of one array object each; a list
+ * built from an array (a synthesized or decoded one) is that array's range.
+ */
 export class NodeList implements ProgramLifetime {
   pos: number;
   end: number;
-  readonly nodes: readonly Node[];
+  /** The children array; code outside this file reads it only through `at`. */
+  slots: Node[];
+  /** The index of the first child in `slots`. */
+  start: Int32;
+  /** The number of children; `length` for the lists that expose one. */
+  length: number;
 
-  constructor(pos: number, end: number, nodes: readonly Node[]) {
+  /**
+   * A list from its children array, or, when `slots` is given, the `length` children of `slots`
+   * at `start` (`length` -1 means the length of `nodes`).
+   */
+  constructor(pos: number, end: number, nodes: readonly Node[], slots: Node[] = noNodes, start = 0, length = -1) {
     this.pos = pos | 0;
     this.end = end | 0;
-    this.nodes = nodes;
+    this.slots = slots === noNodes ? (nodes.length === 0 ? noNodes : (nodes as Node[])) : slots;
+    this.start = start | 0;
+    const count = length < 0 ? nodes.length : length;
+    this.length = count | 0;
+  }
+
+  /** A list of the `length` children of `slots` at `start`. */
+  static fromSlots(slots: Node[], start: number, length: number, pos: number, end: number): NodeList {
+    return new NodeList(pos, end, noNodes, slots, start, length);
   }
 
   /** Created where the list's opening token was missing (a `MissingNodeList`, not a stored flag: natively that keeps a list at 48 bytes). */
@@ -288,11 +312,41 @@ export class NodeList implements ProgramLifetime {
     return this instanceof MissingNodeList;
   }
 
+  /** The child at `index`; `index` must be below `length`. */
+  at(index: number): Node {
+    return this.slots[this.start + (index | 0)]!;
+  }
+
+  /** The children as an array. A parsed list materializes a new one on each call. */
+  get nodes(): readonly Node[] {
+    return this.length === 0 ? this.slots : this.slots.slice(this.start, this.start + this.length);
+  }
+
+  /** Makes `parent` the parent of each child. */
+  setParents(parent: Node): void {
+    for (let i = this.start, end = this.start + this.length; i < end; i++) this.slots[i]!.parent = parent;
+  }
+
+  /** The index of `node` among the children, or -1. */
+  indexOfNode(node: Node): number {
+    for (let i = 0, n = this.length; i < n; i++) if (this.at(i) === node) return i | 0;
+    return -1;
+  }
+
+  /** Whether `node` is a child, by identity. */
+  includes(node: Node): boolean {
+    for (let i = 0, n = this.length; i < n; i++) if (this.at(i) === node) return true;
+    return false;
+  }
+
   hasTrailingComma(): boolean {
-    const nodes = this.nodes;
-    return nodes.length > 0 && nodes[nodes.length - 1]!.end < this.end;
+    const length = this.length;
+    return length > 0 && this.at(length - 1).end < this.end;
   }
 }
+
+/** An empty list, shared where code has no children to pass. */
+export const emptyNodeList = new NodeList(-1, -1, noNodes);
 
 /** An empty list created where the list's opening token was missing. */
 export class MissingNodeList extends NodeList {}
@@ -300,9 +354,28 @@ export class MissingNodeList extends NodeList {}
 export class ModifierList extends NodeList {
   modifierFlags: ModifierFlags;
 
-  constructor(pos: number, end: number, nodes: readonly Node[], modifierFlags: ModifierFlags) {
-    super(pos, end, nodes);
+  constructor(
+    pos: number,
+    end: number,
+    nodes: readonly Node[],
+    modifierFlags: ModifierFlags,
+    slots: Node[] = noNodes,
+    start = 0,
+    length = -1,
+  ) {
+    super(pos, end, nodes, slots, start, length);
     this.modifierFlags = modifierFlags;
+  }
+
+  static fromSlotsWithFlags(
+    slots: Node[],
+    start: number,
+    length: number,
+    pos: number,
+    end: number,
+    modifierFlags: ModifierFlags,
+  ): ModifierList {
+    return new ModifierList(pos, end, noNodes, modifierFlags, slots, start, length);
   }
 }
 
@@ -1087,7 +1160,7 @@ export class CaseBlock extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.clauses.nodes, this);
+    this.clauses.setParents(this);
   }
 
   deepClone(): Node {
@@ -1123,7 +1196,7 @@ export class CaseClause extends Node {
 
   setParentOfChildren(): void {
     this.expression.parent = this;
-    setParents(this.statements.nodes, this);
+    this.statements.setParents(this);
   }
 
   deepClone(): Node {
@@ -1155,7 +1228,7 @@ export class DefaultClause extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.statements.nodes, this);
+    this.statements.setParents(this);
   }
 
   deepClone(): Node {
@@ -1406,7 +1479,7 @@ export class Block extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.statements.nodes, this);
+    this.statements.setParents(this);
   }
 
   deepClone(): Node {
@@ -1441,7 +1514,7 @@ export class VariableStatement extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.declarationList.parent = this;
   }
 
@@ -1531,7 +1604,7 @@ export class VariableDeclarationList extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.declarations.nodes, this);
+    this.declarations.setParents(this);
   }
 
   deepClone(): Node {
@@ -1560,7 +1633,7 @@ export class BindingPattern extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.elements.nodes, this);
+    this.elements.setParents(this);
   }
 
   deepClone(): Node {
@@ -1614,7 +1687,7 @@ export class ParameterDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.dotDotDotToken !== undefined) this.dotDotDotToken.parent = this;
     this.name.parent = this;
     if (this.questionToken !== undefined) this.questionToken.parent = this;
@@ -1718,7 +1791,7 @@ export class MissingDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
   }
 
   deepClone(): Node {
@@ -1792,11 +1865,11 @@ export class FunctionDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.asteriskToken !== undefined) this.asteriskToken.parent = this;
     if (this.name !== undefined) this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -1866,11 +1939,11 @@ export class ClassDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.name !== undefined) this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    if (this.heritageClauses !== undefined) setParents(this.heritageClauses.nodes, this);
-    setParents(this.members.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    if (this.heritageClauses !== undefined) this.heritageClauses.setParents(this);
+    this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -1932,11 +2005,11 @@ export class ClassExpression extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.name !== undefined) this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    if (this.heritageClauses !== undefined) setParents(this.heritageClauses.nodes, this);
-    setParents(this.members.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    if (this.heritageClauses !== undefined) this.heritageClauses.setParents(this);
+    this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -1973,7 +2046,7 @@ export class HeritageClause extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.types.nodes, this);
+    this.types.setParents(this);
   }
 
   deepClone(): Node {
@@ -2027,11 +2100,11 @@ export class InterfaceDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    if (this.heritageClauses !== undefined) setParents(this.heritageClauses.nodes, this);
-    setParents(this.members.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    if (this.heritageClauses !== undefined) this.heritageClauses.setParents(this);
+    this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -2092,9 +2165,9 @@ export class TypeAliasDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
     this.type.parent = this;
   }
 
@@ -2182,9 +2255,9 @@ export class EnumDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
-    setParents(this.members.nodes, this);
+    this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -2220,7 +2293,7 @@ export class ModuleBlock extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.statements.nodes, this);
+    this.statements.setParents(this);
   }
 
   deepClone(): Node {
@@ -2325,7 +2398,7 @@ export class ImportDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.importClause !== undefined) this.importClause.parent = this;
     this.moduleSpecifier.parent = this;
     if (this.attributes !== undefined) this.attributes.parent = this;
@@ -2426,7 +2499,7 @@ export class NamedImports extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.elements.nodes, this);
+    this.elements.setParents(this);
   }
 
   deepClone(): Node {
@@ -2473,7 +2546,7 @@ export class ExportAssignment extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     this.expression.parent = this;
   }
@@ -2517,7 +2590,7 @@ export class NamespaceExportDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
   }
 
@@ -2582,7 +2655,7 @@ export class NamedExports extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.elements.nodes, this);
+    this.elements.setParents(this);
   }
 
   deepClone(): Node {
@@ -2668,8 +2741,8 @@ export class CallSignatureDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
   }
 
@@ -2716,8 +2789,8 @@ export class ConstructSignatureDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
   }
 
@@ -2784,9 +2857,9 @@ export class ConstructorDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -2862,10 +2935,10 @@ export class GetAccessorDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -2942,10 +3015,10 @@ export class SetAccessorDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -2998,8 +3071,8 @@ export class IndexSignatureDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
   }
 
@@ -3062,11 +3135,11 @@ export class MethodSignatureDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
   }
 
@@ -3148,12 +3221,12 @@ export class MethodDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.asteriskToken !== undefined) this.asteriskToken.parent = this;
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -3216,7 +3289,7 @@ export class PropertySignatureDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
     if (this.type !== undefined) this.type.parent = this;
@@ -3276,7 +3349,7 @@ export class PropertyDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
     if (this.type !== undefined) this.type.parent = this;
@@ -3355,7 +3428,7 @@ export class ClassStaticBlockDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.body.parent = this;
   }
 
@@ -3613,7 +3686,7 @@ export class BinaryExpression extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.left.parent = this;
     if (this.type !== undefined) this.type.parent = this;
     this.operatorToken.parent = this;
@@ -3787,9 +3860,9 @@ export class ArrowFunction extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     if (this.equalsGreaterThanToken !== undefined) this.equalsGreaterThanToken.parent = this;
@@ -3873,11 +3946,11 @@ export class FunctionExpression extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.asteriskToken !== undefined) this.asteriskToken.parent = this;
     if (this.name !== undefined) this.name.parent = this;
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
     if (this.fullSignature !== undefined) this.fullSignature.parent = this;
     this.body.parent = this;
@@ -4143,7 +4216,7 @@ export class CallExpression extends Node {
 
   setParentOfChildren(): void {
     this.expression.parent = this;
-    setParents(this.arguments.nodes, this);
+    this.arguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -4192,8 +4265,8 @@ export class FullCallExpression extends CallExpression {
   setParentOfChildren(): void {
     this.expression.parent = this;
     if (this.questionDotToken !== undefined) this.questionDotToken.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
-    setParents(this.arguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
+    this.arguments.setParents(this);
   }
 
   copy(): CallExpression {
@@ -4253,8 +4326,8 @@ export class NewExpression extends Node {
 
   setParentOfChildren(): void {
     this.expression.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
-    if (this.arguments !== undefined) setParents(this.arguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
+    if (this.arguments !== undefined) this.arguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -4384,7 +4457,7 @@ export class TemplateExpression extends Node {
 
   setParentOfChildren(): void {
     this.head.parent = this;
-    setParents(this.templateSpans.nodes, this);
+    this.templateSpans.setParents(this);
   }
 
   deepClone(): Node {
@@ -4464,7 +4537,7 @@ export class TaggedTemplateExpression extends Node {
   setParentOfChildren(): void {
     this.tag.parent = this;
     if (this.questionDotToken !== undefined) this.questionDotToken.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
     this.template.parent = this;
   }
 
@@ -4531,7 +4604,7 @@ export class ArrayLiteralExpression extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.elements.nodes, this);
+    this.elements.setParents(this);
   }
 
   deepClone(): Node {
@@ -4565,7 +4638,7 @@ export class ObjectLiteralExpression extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.properties.nodes, this);
+    this.properties.setParents(this);
   }
 
   deepClone(): Node {
@@ -4681,7 +4754,7 @@ export class FullPropertyAssignment extends PropertyAssignment {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
     if (this.type !== undefined) this.type.parent = this;
@@ -4767,7 +4840,7 @@ export class ShorthandPropertyAssignment extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.postfixToken !== undefined) this.postfixToken.parent = this;
     if (this.type !== undefined) this.type.parent = this;
@@ -4981,7 +5054,7 @@ export class UnionTypeNode extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.types.nodes, this);
+    this.types.setParents(this);
   }
 
   deepClone(): Node {
@@ -5010,7 +5083,7 @@ export class IntersectionTypeNode extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.types.nodes, this);
+    this.types.setParents(this);
   }
 
   deepClone(): Node {
@@ -5216,7 +5289,7 @@ export class TypeReferenceNode extends Node {
 
   setParentOfChildren(): void {
     this.typeName.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -5252,7 +5325,7 @@ export class ExpressionWithTypeArguments extends Node {
 
   setParentOfChildren(): void {
     this.expression.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -5422,7 +5495,7 @@ export class ImportAttributes extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.attributes.nodes, this);
+    this.attributes.setParents(this);
   }
 
   deepClone(): Node {
@@ -5455,7 +5528,7 @@ export class TypeQueryNode extends Node {
 
   setParentOfChildren(): void {
     this.exprName.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -5521,7 +5594,7 @@ export class MappedTypeNode extends Node {
     if (this.nameType !== undefined) this.nameType.parent = this;
     if (this.questionToken !== undefined) this.questionToken.parent = this;
     if (this.type !== undefined) this.type.parent = this;
-    if (this.members !== undefined) setParents(this.members.nodes, this);
+    if (this.members !== undefined) this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -5560,7 +5633,7 @@ export class TypeLiteralNode extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.members.nodes, this);
+    this.members.setParents(this);
   }
 
   deepClone(): Node {
@@ -5589,7 +5662,7 @@ export class TupleTypeNode extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.elements.nodes, this);
+    this.elements.setParents(this);
   }
 
   deepClone(): Node {
@@ -5767,8 +5840,8 @@ export class FunctionTypeNode extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     this.type.parent = this;
   }
 
@@ -5823,9 +5896,9 @@ export class ConstructorTypeNode extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     this.type.parent = this;
   }
 
@@ -5969,7 +6042,7 @@ export class TemplateLiteralTypeNode extends Node {
 
   setParentOfChildren(): void {
     this.head.parent = this;
-    setParents(this.templateSpans.nodes, this);
+    this.templateSpans.setParents(this);
   }
 
   deepClone(): Node {
@@ -6067,7 +6140,7 @@ export class JsxElement extends Node {
 
   setParentOfChildren(): void {
     this.openingElement.parent = this;
-    setParents(this.children.nodes, this);
+    this.children.setParents(this);
     this.closingElement.parent = this;
   }
 
@@ -6100,7 +6173,7 @@ export class JsxAttributes extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.properties.nodes, this);
+    this.properties.setParents(this);
   }
 
   deepClone(): Node {
@@ -6169,7 +6242,7 @@ export class JsxOpeningElement extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
     this.attributes.parent = this;
   }
 
@@ -6210,7 +6283,7 @@ export class JsxSelfClosingElement extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
     this.attributes.parent = this;
   }
 
@@ -6251,7 +6324,7 @@ export class JsxFragment extends Node {
 
   setParentOfChildren(): void {
     this.openingFragment.parent = this;
-    setParents(this.children.nodes, this);
+    this.children.setParents(this);
     this.closingFragment.parent = this;
   }
 
@@ -6531,8 +6604,8 @@ export class JSDoc extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.comment.nodes, this);
-    if (this.tags !== undefined) setParents(this.tags.nodes, this);
+    this.comment.setParents(this);
+    if (this.tags !== undefined) this.tags.setParents(this);
   }
 
   deepClone(): Node {
@@ -6738,7 +6811,7 @@ export class JSDocTypeTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6775,7 +6848,7 @@ export class JSDocUnknownTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6823,8 +6896,8 @@ export class JSDocTemplateTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     if (this.constraint !== undefined) this.constraint.parent = this;
-    setParents(this.typeParameters.nodes, this);
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    this.typeParameters.setParents(this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6866,7 +6939,7 @@ export class JSDocReturnTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     if (this.typeExpression !== undefined) this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6903,7 +6976,7 @@ export class JSDocPublicTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6939,7 +7012,7 @@ export class JSDocPrivateTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -6975,7 +7048,7 @@ export class JSDocProtectedTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7011,7 +7084,7 @@ export class JSDocReadonlyTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7047,7 +7120,7 @@ export class JSDocOverrideTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7083,7 +7156,7 @@ export class JSDocDeprecatedTag extends Node {
 
   setParentOfChildren(): void {
     this.tagName.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7123,7 +7196,7 @@ export class JSDocSeeTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     if (this.nameExpression !== undefined) this.nameExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7164,7 +7237,7 @@ export class JSDocImplementsTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.className.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7205,7 +7278,7 @@ export class JSDocAugmentsTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.className.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7246,7 +7319,7 @@ export class JSDocSatisfiesTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7287,7 +7360,7 @@ export class JSDocThrowsTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     if (this.typeExpression !== undefined) this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7328,7 +7401,7 @@ export class JSDocThisTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7383,7 +7456,7 @@ export class JSDocImportTag extends Node {
     if (this.importClause !== undefined) this.importClause.parent = this;
     this.moduleSpecifier.parent = this;
     if (this.attributes !== undefined) this.attributes.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7435,7 +7508,7 @@ export class JSDocCallbackTag extends Node {
     this.tagName.parent = this;
     this.typeExpression.parent = this;
     if (this.name !== undefined) this.name.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7477,7 +7550,7 @@ export class JSDocOverloadTag extends Node {
   setParentOfChildren(): void {
     this.tagName.parent = this;
     this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7527,7 +7600,7 @@ export class JSDocTypedefTag extends Node {
     this.tagName.parent = this;
     if (this.typeExpression !== undefined) this.typeExpression.parent = this;
     if (this.name !== undefined) this.name.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -7572,8 +7645,8 @@ export class JSDocSignature extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.typeParameters !== undefined) setParents(this.typeParameters.nodes, this);
-    setParents(this.parameters.nodes, this);
+    if (this.typeParameters !== undefined) this.typeParameters.setParents(this);
+    this.parameters.setParents(this);
     if (this.type !== undefined) this.type.parent = this;
   }
 
@@ -7666,7 +7739,7 @@ export class ModuleDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.attributes !== undefined) this.attributes.parent = this;
     if (this.body !== undefined) this.body.parent = this;
@@ -7724,7 +7797,7 @@ export class ImportEqualsDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     this.moduleReference.parent = this;
   }
@@ -7782,7 +7855,7 @@ export class ExportDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     if (this.exportClause !== undefined) this.exportClause.parent = this;
     if (this.moduleSpecifier !== undefined) this.moduleSpecifier.parent = this;
     if (this.attributes !== undefined) this.attributes.parent = this;
@@ -7840,7 +7913,7 @@ export class ImportTypeNode extends Node {
     this.argument.parent = this;
     if (this.attributes !== undefined) this.attributes.parent = this;
     if (this.qualifier !== undefined) this.qualifier.parent = this;
-    if (this.typeArguments !== undefined) setParents(this.typeArguments.nodes, this);
+    if (this.typeArguments !== undefined) this.typeArguments.setParents(this);
   }
 
   deepClone(): Node {
@@ -8108,7 +8181,7 @@ export class TypeParameterDeclaration extends Node {
   }
 
   setParentOfChildren(): void {
-    if (this.modifiers !== undefined) setParents(this.modifiers.nodes, this);
+    if (this.modifiers !== undefined) this.modifiers.setParents(this);
     this.name.parent = this;
     if (this.constraint !== undefined) this.constraint.parent = this;
     if (this.expression !== undefined) this.expression.parent = this;
@@ -8251,7 +8324,7 @@ export class JSDocParameterOrPropertyTag extends Node {
     this.tagName.parent = this;
     this.name.parent = this;
     if (this.typeExpression !== undefined) this.typeExpression.parent = this;
-    if (this.comment !== undefined) setParents(this.comment.nodes, this);
+    if (this.comment !== undefined) this.comment.setParents(this);
   }
 
   deepClone(): Node {
@@ -8446,7 +8519,7 @@ export class SourceFile extends Node {
   }
 
   setParentOfChildren(): void {
-    setParents(this.statements.nodes, this);
+    this.statements.setParents(this);
     this.endOfFileToken.parent = this;
   }
 

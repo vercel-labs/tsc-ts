@@ -719,8 +719,8 @@ function getEnclosingClassFromThisParameter(c: Checker, node: Node): Type | unde
 /** The explicit `this` parameter of a function, if any. */
 function getThisParameterDeclaration(func: Node): Node | undefined {
   const parameters = getParameters(func);
-  if (parameters === undefined || parameters.nodes.length === 0) return undefined;
-  const first = parameters.nodes[0]!;
+  if (parameters === undefined || parameters.length === 0) return undefined;
+  const first = parameters.slots[parameters.start + 0]!;
   const name = getName(first);
   return name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === 'this' ? first : undefined;
 }

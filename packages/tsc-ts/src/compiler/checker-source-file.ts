@@ -154,7 +154,14 @@ export function checkSourceFile(c: Checker, file: SourceFile, checkUnused = fals
 
 function checkSourceFileWorker(c: Checker, file: SourceFile): void {
   c.fileBeingChecked = file;
-  for (const statement of getStatements(file)!.nodes) checkSourceElement(c, statement);
+  for (
+    let childIndex = 0, childList = getStatements(file)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
+    checkSourceElement(c, statement);
+  }
   checkDeferredNodes(c, file);
   if (isExternalOrCommonJSModule(file)) checkExternalModuleExports(c, file);
   if (!file.isDeclarationFile) checkUnusedRenamedBindingElements(c);
@@ -184,13 +191,13 @@ function checkSourceFileWorker(c: Checker, file: SourceFile): void {
  * and a check that a symbol's first declaration runs reports on all its declarations.
  */
 export function checkSourceFileRange(c: Checker, file: SourceFile, start: number, end: number): boolean {
-  const statements = getStatements(file)!.nodes;
+  const statements = getStatements(file)!;
   // A range of a file's statements is part of its module body: narrowing stopped by a body too large for
   // control flow analysis (flowAnalysisDisabled, checker-narrowing.ts) starts over in the next range.
   c.flowAnalysisDisabled = false;
   c.flowAnalysisDisabledBody = undefined;
   c.fileBeingChecked = file;
-  for (let i = start; i < end; i++) checkSourceElement(c, statements[i]!);
+  for (let i = start; i < end; i++) checkSourceElement(c, statements.slots[statements.start + i]!);
   checkDeferredNodes(c, file);
   const whole = end === statements.length;
   if (whole && isExternalOrCommonJSModule(file)) checkExternalModuleExports(c, file);
@@ -401,18 +408,24 @@ function checkSourceElementWorker(c: Checker, node: Node): void {
 function checkJSDocLinks(c: Checker, jsDoc: Node): void {
   checkJSDocCommentLinks(c, getComment(jsDoc));
   const tags = jsDoc.kind === SyntaxKind.JSDoc ? (jsDoc as JSDoc).tags : undefined;
-  if (tags !== undefined) for (const tag of tags.nodes) checkJSDocCommentLinks(c, getComment(tag));
+  if (tags !== undefined)
+    for (let childIndex = 0, childList = tags, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const tag = childList.slots[childList.start + childIndex]!;
+      checkJSDocCommentLinks(c, getComment(tag));
+    }
 }
 
 function checkJSDocCommentLinks(c: Checker, comments: NodeList | undefined): void {
   if (comments === undefined) return;
-  for (const comment of comments.nodes)
+  for (let childIndex = 0, childList = comments, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const comment = childList.slots[childList.start + childIndex]!;
     if (
       comment.kind === SyntaxKind.JSDocLink ||
       comment.kind === SyntaxKind.JSDocLinkCode ||
       comment.kind === SyntaxKind.JSDocLinkPlain
     )
       resolveJSDocMemberName(c, getName(comment));
+  }
 }
 
 // ---- Type nodes
@@ -454,8 +467,14 @@ function isTypeReferenceHeritageElement(node: Node): boolean {
   if ((token === SyntaxKind.ImplementsKeyword) === (clause.parent!.kind === SyntaxKind.InterfaceDeclaration))
     return false;
   // Only the first clause of each kind counts.
-  for (const other of getHeritageClauses(clause.parent!)!.nodes)
+  for (
+    let childIndex = 0, childList = getHeritageClauses(clause.parent!)!;
+    childIndex < childList.length;
+    childIndex++
+  ) {
+    const other = childList.slots[childList.start + childIndex]!;
     if ((other as HeritageClause).token === token) return other === clause;
+  }
   return false;
 }
 
@@ -537,7 +556,12 @@ function checkTypeNodeWorker(c: Checker, node: Node): void {
 
 /** Checks that each span of a template literal type can be written in a template, then its type. */
 function checkTemplateLiteralType(c: Checker, node: TemplateLiteralTypeNode): void {
-  for (const span of node.templateSpans.nodes) {
+  for (
+    let childIndex = 0, childList = node.templateSpans, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const span = childList.slots[childList.start + childIndex]!;
     const spanType = (span as TemplateLiteralTypeSpan).type;
     checkTypeNode(c, spanType);
     checkTypeAssignableTo(c, getTypeFromTypeNode(c, spanType), c.templateConstraintType, spanType, undefined);
@@ -602,7 +626,12 @@ function checkTypePredicate(c: Checker, node: TypePredicateNode): void {
     }
     return;
   }
-  for (const param of getParameters(parent)!.nodes) {
+  for (
+    let childIndex = 0, childList = getParameters(parent)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const param = childList.slots[childList.start + childIndex]!;
     const name = getName(param)!;
     if (
       (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern) &&
@@ -635,7 +664,12 @@ function checkIfTypePredicateVariableIsDeclaredInBindingPattern(
   predicateVariableNode: Node,
   predicateVariableName: string,
 ): boolean {
-  for (const element of getElements(pattern)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     const name = getName(element);
     if (name === undefined) continue;
     if (name.kind === SyntaxKind.Identifier && getText(name) === predicateVariableName) {
@@ -667,7 +701,12 @@ function checkTypeMemberAccessor(c: Checker, node: Node): void {
 
 /** Variadic tuple elements must be array-like. */
 function checkTupleRestElements(c: Checker, node: TupleTypeNode): void {
-  for (const e of node.elements.nodes) {
+  for (
+    let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
     if ((getTupleElementFlags(e) & ElementFlags.Variadic) === 0) continue;
     if (!isArrayLikeType(c, getTypeFromTypeNode(c, getType(e)!))) {
       c.error(e, Diagnostics.A_rest_element_type_must_be_an_array_type);

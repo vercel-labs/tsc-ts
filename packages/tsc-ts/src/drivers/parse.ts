@@ -103,7 +103,7 @@ class TreePrinter extends NodeVisitor {
   }
 
   visitList(list: NodeList): boolean {
-    out.push(`${this.depth} L ${this.byte(list.pos)} ${this.byte(list.end)} ${list.nodes.length}`);
+    out.push(`${this.depth} L ${this.byte(list.pos)} ${this.byte(list.end)} ${list.length}`);
     this.depth++;
     const nodes = list.nodes;
     for (let i = 0; i < nodes.length; i++) this.visitNode(nodes[i]!);
@@ -112,7 +112,7 @@ class TreePrinter extends NodeVisitor {
   }
 
   visitModifiers(list: ModifierList): boolean {
-    if (list.nodes.length > 0) this.visitList(list);
+    if (list.length > 0) this.visitList(list);
     return false;
   }
 

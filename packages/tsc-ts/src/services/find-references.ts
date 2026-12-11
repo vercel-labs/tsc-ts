@@ -1066,7 +1066,12 @@ class SearchState {
     const addRef = this.referenceAdder(search.symbol);
     const members = getMembers(classLike);
     if (members === undefined) return;
-    for (const member of members.nodes) {
+    for (
+      let childIndex = 0, childList = members, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       if (!(isMethodOrAccessor(member) && hasStaticModifier(member))) continue;
       const body = getBody(member);
       if (body !== undefined) forEachThisInBody(body, addRef);
@@ -1339,7 +1344,7 @@ function isValidReferencePosition(node: Node, searchSymbolName: string): boolean
           isExpressionOfExternalModuleImportEqualsDeclaration(node) ||
           (parent.kind === SyntaxKind.CallExpression &&
             isBindableObjectDefinePropertyCall(parent) &&
-            getArguments(parent)!.nodes[1] === node) ||
+            getArguments(parent)!.at(1) === node) ||
           parent.kind === SyntaxKind.ImportSpecifier ||
           parent.kind === SyntaxKind.ExportSpecifier)
       );

@@ -18,6 +18,7 @@ import {
   getTypeParameters,
   getTypeArguments,
   type ExpressionWithTypeArguments,
+  emptyNodeList,
 } from './ast.js';
 import {
   findConstructorDeclaration,
@@ -191,8 +192,15 @@ function checkBaseClass(
   const staticBaseType = getApparentType(c, baseConstructorType);
   checkBaseTypeAccessibility(c, staticBaseType, baseTypeNode);
   const typeArgumentNodes = getTypeArguments(baseTypeNode);
-  if (typeArgumentNodes !== undefined && typeArgumentNodes.nodes.length !== 0) {
-    for (const n of typeArgumentNodes.nodes) checkSourceElement(c, n);
+  if (typeArgumentNodes !== undefined && typeArgumentNodes.length !== 0) {
+    for (
+      let childIndex = 0, childList = typeArgumentNodes, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const n = childList.slots[childList.start + childIndex]!;
+      checkSourceElement(c, n);
+    }
     for (const constructor of getConstructorsForTypeArguments(c, staticBaseType, typeArgumentNodes.nodes))
       if (!checkTypeArgumentConstraints(c, baseTypeNode, constructor.typeParameters)) break;
   }
@@ -263,14 +271,15 @@ function getConstructorsForTypeArguments(c: Checker, t: Type, typeArgumentNodes:
 export function checkTypeArgumentConstraints(c: Checker, node: Node, typeParameters: readonly Type[]): boolean {
   let typeArguments: Type[] | undefined = undefined;
   let mapper: TypeMapper | undefined = undefined;
-  const typeArgumentNodes = getTypeArguments(node)?.nodes ?? [];
+  const typeArgumentNodes = getTypeArguments(node) ?? emptyNodeList;
   let result = true;
   for (let i = 0; i < typeParameters.length; i++) {
     const constraint = getConstraintOfTypeParameter(c, typeParameters[i]!);
     if (constraint === undefined) continue;
     if (typeArguments === undefined) {
       const explicit: Type[] = [];
-      for (const n of typeArgumentNodes) explicit.push(getTypeFromTypeNode(c, n));
+      for (let i = 0, n = typeArgumentNodes.length | 0; i < n; i++)
+        explicit.push(getTypeFromTypeNode(c, typeArgumentNodes.slots[typeArgumentNodes.start + i]!));
       typeArguments = fillMissingTypeArguments(
         c,
         explicit,
@@ -286,7 +295,7 @@ export function checkTypeArgumentConstraints(c: Checker, node: Node, typeParamet
         c,
         typeArguments![i]!,
         instantiateType(c, constraint, mapper),
-        i < typeArgumentNodes.length ? typeArgumentNodes[i]! : undefined,
+        i < typeArgumentNodes.length ? typeArgumentNodes.slots[typeArgumentNodes.start + i]! : undefined,
         Diagnostics.Type_0_does_not_satisfy_the_constraint_1,
       );
   }
@@ -298,10 +307,18 @@ function getImplementsHeritageClauseElements(node: Node): Node[] {
   const clauses = getHeritageClauses(node);
   if (clauses === undefined) return result;
   // Only the first `implements` clause counts; others are syntax errors.
-  for (const clause of clauses.nodes) {
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     const heritage = clause as HeritageClause;
     if (heritage.token === SyntaxKind.ImplementsKeyword) {
-      for (const t of heritage.types.nodes) result.push(t);
+      for (
+        let childIndex = 0, childList = heritage.types, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const t = childList.slots[childList.start + childIndex]!;
+        result.push(t);
+      }
       break;
     }
   }
@@ -328,7 +345,12 @@ function issueMemberSpecificError(
   broadMessage: DiagnosticMessage,
 ): void {
   let issuedMemberError = false;
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (isStatic(member)) continue;
     const declaredProp = getSymbolOfDeclaration(c, member);
     if (declaredProp === undefined || declaredProp.name === InternalSymbolName.Computed) continue;
@@ -377,7 +399,12 @@ function getTypeWithoutSignatures(c: Checker, t: Type): Type {
 
 function checkClassForStaticPropertyNameConflicts(c: Checker, node: Node): void {
   if (getUseDefineForClassFields(c.compilerOptions)) return;
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     const name = getName(member);
     if (name === undefined || !isStatic(member)) continue;
     const memberName = getEffectivePropertyName(c, name);
@@ -653,12 +680,23 @@ function checkMembersForOverrideModifier(
     if (baseTypes.length > 0) baseWithThis = getTypeWithThisArgument(c, baseTypes[0]!, t.thisType, false);
   }
   const baseStaticType = getBaseConstructorTypeOfClass(c, t);
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (hasSyntacticModifier(member, ModifierFlags.Ambient)) continue;
     if (member.kind === SyntaxKind.Constructor) {
-      for (const param of getParameters(member)!.nodes)
+      for (
+        let childIndex = 0, childList = getParameters(member)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const param = childList.slots[childList.start + childIndex]!;
         if (isParameterPropertyDeclaration(param, member))
           checkMemberForOverrideModifier(c, node, staticType, baseStaticType, baseWithThis, t, typeWithThis, param);
+      }
     } else checkMemberForOverrideModifier(c, node, staticType, baseStaticType, baseWithThis, t, typeWithThis, member);
   }
 }
@@ -975,9 +1013,19 @@ export function checkObjectTypeForDuplicateDeclarations(c: Checker, node: Node, 
   let staticNames: Map<string, MemberKind> | undefined;
   let privateNames: Map<string, number> | undefined;
   const nodeInAmbientContext = (node.flags & NodeFlags.Ambient) !== 0;
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (member.kind === SyntaxKind.Constructor) {
-      for (const param of getParameters(member)!.nodes)
+      for (
+        let childIndex = 0, childList = getParameters(member)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const param = childList.slots[childList.start + childIndex]!;
         if (isParameterPropertyDeclaration(param, member) && !isBindingPattern(getName(param))) {
           const symbol = getSymbolOfDeclaration(c, param);
           if (symbol !== undefined && declarationCount(symbol) > 1)
@@ -990,7 +1038,8 @@ export function checkObjectTypeForDuplicateDeclarations(c: Checker, node: Node, 
               false,
             );
         }
-      continue;
+        continue;
+      }
     }
     const symbol = getSymbolOfDeclaration(c, member);
     if (symbol === undefined) continue;
@@ -1065,9 +1114,19 @@ function reportDuplicateMemberErrors(
   isStaticMember: boolean,
   message: DiagnosticMessage,
 ): void {
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (member.kind === SyntaxKind.Constructor) {
-      for (const param of getParameters(member)!.nodes) {
+      for (
+        let childIndex = 0, childList = getParameters(member)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const param = childList.slots[childList.start + childIndex]!;
         if (!isParameterPropertyDeclaration(param, member) || isBindingPattern(getName(param))) continue;
         const symbol = getSymbolOfDeclaration(c, param);
         if (symbol !== undefined && symbol.name === name) c.error(getName(param), message, symbolToString(c, symbol));
@@ -1099,7 +1158,12 @@ export function checkIndexConstraints(c: Checker, t: Type, symbol: Symbol, isSta
   const typeDeclaration = symbol.valueDeclaration;
   if (typeDeclaration !== undefined && isClassLike(typeDeclaration)) {
     // Members with dynamic names aren't properties of the type.
-    for (const member of getMembers(typeDeclaration)!.nodes) {
+    for (
+      let childIndex = 0, childList = getMembers(typeDeclaration)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       if (isStatic(member) !== isStaticIndex || !hasDynamicName(member) || hasLateBindableName(c, member)) continue;
       const memberSymbol = getSymbolOfDeclaration(c, member);
       if (memberSymbol === undefined) continue;
@@ -1236,9 +1300,9 @@ function checkTypeForDuplicateIndexSignatures(c: Checker, node: Node): void {
   const declarationsByKey: Node[][] = [];
   for (const declaration of getDeclarations(indexSymbol)) {
     if (declaration.kind !== SyntaxKind.IndexSignature) continue;
-    const parameters = getParameters(declaration)!.nodes;
+    const parameters = getParameters(declaration)!;
     if (parameters.length !== 1) continue;
-    const typeNode = getType(parameters[0]!);
+    const typeNode = getType(parameters.slots[parameters.start + 0]!);
     if (typeNode === undefined) continue;
     const keyType = getTypeFromTypeNode(c, typeNode);
     // `never` distributes to no types, so index signatures over it never duplicate each other.

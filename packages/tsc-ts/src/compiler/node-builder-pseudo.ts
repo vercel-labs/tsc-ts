@@ -255,7 +255,14 @@ export function pseudoTypeToNode(b: NodeBuilder, t: PseudoType): Node | undefine
       const append = (node: Node | undefined): void => {
         if (node === undefined) return;
         if (node instanceof UnionTypeNode) {
-          for (const member of node.types.nodes) append(member);
+          for (
+            let childIndex = 0, childList = node.types, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const member = childList.slots[childList.start + childIndex]!;
+            append(member);
+          }
           return;
         }
         if (node.kind === SyntaxKind.UndefinedKeyword) {

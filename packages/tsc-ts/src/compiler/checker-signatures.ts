@@ -19,6 +19,8 @@ import {
   getDotDotDotToken,
   getText,
   ExpressionWithTypeArguments,
+  NodeList,
+  emptyNodeList,
 } from './ast.js';
 import { isFunctionLikeDeclarationKind, isInJSFile, nodeIsMissing } from './ast-utilities.js';
 import {
@@ -168,11 +170,11 @@ export function isOptionalDeclaration(node: Node): boolean {
 }
 
 function getAnnotatedAccessorThisParameter(accessor: Node): Symbol | undefined {
-  const params = getParameters(accessor)!.nodes;
+  const params = getParameters(accessor)!;
   if (params.length !== (accessor.kind === SyntaxKind.GetAccessor ? 1 : 2)) return undefined;
-  const name = getName(params[0]!);
+  const name = getName(params.slots[params.start + 0]!);
   return name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === 'this'
-    ? getSymbol(params[0]!)
+    ? getSymbol(params.slots[params.start + 0]!)
     : undefined;
 }
 
@@ -184,11 +186,11 @@ export function getSignatureFromDeclaration(c: Checker, declaration: Node): Sign
   let thisParameter: Symbol | undefined;
   let minArgumentCount = 0;
   const iife = getImmediatelyInvokedFunctionExpression(declaration);
-  const params = getParameters(declaration)?.nodes ?? [];
+  const params = getParameters(declaration) ?? emptyNodeList;
   if (iife === undefined && isUntypedSignatureInJSFile(c, declaration, params))
     flags |= SignatureFlags.IsUntypedSignatureInJSFile;
   for (let i = 0; i < params.length; i++) {
-    const param = params[i]!;
+    const param = params.slots[params.start + i]!;
     let paramSymbol = getSymbol(param)!;
     const typeNode = getType(param);
     // Parameter properties use the parameter, not the property.
@@ -203,7 +205,7 @@ export function getSignatureFromDeclaration(c: Checker, declaration: Node): Sign
     if (i === 0 && paramSymbol !== undefined && paramSymbol.name === 'this') thisParameter = getSymbol(param);
     else parameters.push(paramSymbol);
     if (typeNode !== undefined && typeNode.kind === SyntaxKind.LiteralType) flags |= SignatureFlags.HasLiteralTypes;
-    const iifeArgs = iife !== undefined ? getArguments(iife)!.nodes.length : 0;
+    const iifeArgs = iife !== undefined ? getArguments(iife)!.length : 0;
     const isOptionalParameter =
       isOptionalDeclaration(param) ||
       getInitializer(param) !== undefined ||
@@ -233,7 +235,8 @@ export function getSignatureFromDeclaration(c: Checker, declaration: Node): Sign
       : undefined;
   const typeParameters =
     classType !== undefined ? classType.localTypeParameters() : getTypeParametersFromDeclaration(c, declaration);
-  if (params.length !== 0 && isRestParameter(params[params.length - 1]!)) flags |= SignatureFlags.HasRestParameter;
+  if (params.length !== 0 && isRestParameter(params.slots[params.start + params.length - 1]!))
+    flags |= SignatureFlags.HasRestParameter;
   if (
     declaration.kind === SyntaxKind.ConstructorType ||
     declaration.kind === SyntaxKind.Constructor ||
@@ -262,9 +265,10 @@ export function getTypeParametersFromDeclaration(c: Checker, declaration: Node):
   const fullSignature = getSignatureOfFullSignatureType(c, declaration);
   if (fullSignature !== undefined) return fullSignature.typeParameters ?? emptyTypes;
   const nodes = getTypeParameterNodes(declaration);
-  if (nodes === undefined || nodes.nodes.length === 0) return emptyTypes;
+  if (nodes === undefined || nodes.length === 0) return emptyTypes;
   const result: Type[] = [];
-  for (const node of nodes.nodes) {
+  for (let childIndex = 0, childList = nodes, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const node = childList.slots[childList.start + childIndex]!;
     const t = getDeclaredTypeOfTypeParameter(c, getSymbol(node)!);
     if (!result.includes(t)) result.push(t);
   }
@@ -380,7 +384,12 @@ export function getReturnTypeFromAnnotation(c: Checker, declaration: Node): Type
       if (setter !== undefined) {
         const parameters = getParameters(setter);
         if (parameters !== undefined) {
-          for (const param of parameters.nodes) {
+          for (
+            let childIndex = 0, childList = parameters, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const param = childList.slots[childList.start + childIndex]!;
             if (isThisParameterDeclaration(param)) continue;
             const typeNode = getType(param);
             if (typeNode !== undefined) return getTypeFromTypeNode(c, typeNode);
@@ -874,9 +883,12 @@ export function getDefaultConstructSignatures(c: Checker, classType: InterfaceTy
   const baseTypeNode = declaration !== undefined ? getExtendsHeritageClauseElement(declaration) : undefined;
   const isJavaScript = declaration !== undefined && (declaration.flags & NodeFlags.JavaScriptFile) !== 0;
   const typeArgumentNodes =
-    baseTypeNode !== undefined ? ((baseTypeNode as ExpressionWithTypeArguments).typeArguments?.nodes ?? []) : [];
+    baseTypeNode !== undefined
+      ? ((baseTypeNode as ExpressionWithTypeArguments).typeArguments ?? emptyNodeList)
+      : emptyNodeList;
   const typeArguments: Type[] = [];
-  for (const n of typeArgumentNodes) typeArguments.push(getTypeFromTypeNode(c, n));
+  for (let i = 0, n = typeArgumentNodes.length | 0; i < n; i++)
+    typeArguments.push(getTypeFromTypeNode(c, typeArgumentNodes.slots[typeArgumentNodes.start + i]!));
   const typeArgCount = typeArguments.length;
   const result: Signature[] = [];
   for (const baseSig of baseSignatures) {
@@ -914,10 +926,10 @@ export function getIndexInfosOfIndexSymbol(c: Checker, indexSymbol: Symbol, sibl
   const propertySymbols: Symbol[] = [];
   for (const declaration of getDeclarations(indexSymbol)) {
     if (declaration.kind === SyntaxKind.IndexSignature) {
-      const parameters = getParameters(declaration)?.nodes ?? [];
+      const parameters = getParameters(declaration) ?? emptyNodeList;
       const returnTypeNode = getType(declaration);
       if (parameters.length !== 1) continue;
-      const typeNode = getType(parameters[0]!);
+      const typeNode = getType(parameters.slots[parameters.start]!);
       if (typeNode === undefined) continue;
       const valueType = returnTypeNode !== undefined ? getTypeFromTypeNode(c, returnTypeNode) : c.anyType;
       const keyTypes = getTypeFromTypeNode(c, typeNode);
@@ -1027,7 +1039,7 @@ export {
 export type { TypeReference };
 
 /** A JavaScript function without parameter types or a contextual signature: all its parameters are optional. */
-function isUntypedSignatureInJSFile(c: Checker, declaration: Node, params: readonly Node[]): boolean {
+function isUntypedSignatureInJSFile(c: Checker, declaration: Node, params: NodeList): boolean {
   if (!isInJSFile(declaration)) return false;
   switch (declaration.kind) {
     case SyntaxKind.FunctionExpression:
@@ -1041,6 +1053,7 @@ function isUntypedSignatureInJSFile(c: Checker, declaration: Node, params: reado
     default:
       return false;
   }
-  for (const param of params) if (getType(param) !== undefined) return false;
+  for (let i = 0, n = params.length | 0; i < n; i++)
+    if (getType(params.slots[params.start + i]!) !== undefined) return false;
   return getContextualTypeEx(c, declaration, ContextFlags.Signature) === undefined;
 }

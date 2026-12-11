@@ -900,7 +900,7 @@ function hasDecoratedParameter(member: Node): boolean {
     return false;
   const parameters = getParameters(member);
   if (parameters === undefined || getBody(member) === undefined) return false;
-  for (let j = 0; j < parameters.nodes.length; j++) if (hasDecorators(parameters.nodes[j])) return true;
+  for (let j = 0; j < parameters.length; j++) if (hasDecorators(parameters.at(j))) return true;
   return false;
 }
 

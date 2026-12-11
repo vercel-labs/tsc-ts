@@ -272,7 +272,12 @@ export function getContextualTypeForArrayLiteralAtPosition(
 export function isTypeInvalidDueToUnionDiscriminant(c: Checker, contextualType: Type, obj: Node): boolean {
   const properties = getProperties(obj);
   if (properties === undefined) return false;
-  for (const property of properties.nodes) {
+  for (
+    let childIndex = 0, childList = properties, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const property = childList.slots[childList.start + childIndex]!;
     const propertyName = getName(property);
     let nameType: Type | undefined;
     if (propertyName !== undefined) {
