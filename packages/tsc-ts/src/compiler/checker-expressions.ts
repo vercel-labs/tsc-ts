@@ -1064,7 +1064,12 @@ function getContainingObjectLiteral(func: Node): Node | undefined {
 function checkTemplateExpression(c: Checker, node: TemplateExpression): Type {
   const texts = [getText(node.head)];
   const types: Type[] = [];
-  for (const span of node.templateSpans.nodes) {
+  for (
+    let childIndex = 0, childList = node.templateSpans, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const span = childList.slots[childList.start + childIndex]!;
     const expression = getExpression(span)!;
     const t = checkExpression(c, expression);
     if (
@@ -1115,7 +1120,7 @@ function checkSpreadExpression(c: Checker, node: SpreadElement, checkMode: Check
 }
 
 function checkArrayLiteral(c: Checker, node: ArrayLiteralExpression, checkMode: CheckMode): Type {
-  const elements = node.elements.nodes;
+  const elements = node.elements;
   const elementTypes: Type[] = [];
   const elementInfos: TupleElementInfo[] = [];
   // The elements' contextual types come from the literal's, computed once.
@@ -1127,7 +1132,8 @@ function checkArrayLiteral(c: Checker, node: ArrayLiteralExpression, checkMode: 
     isSpreadIntoCallOrNew(node) ||
     (contextualType !== undefined && someType(contextualType, (t) => isTupleLikeContext(c, t)));
   let hasOmittedExpression = false;
-  for (const e of elements) {
+  for (let i = 0; i < elements.length; i++) {
+    const e = elements.slots[elements.start + i];
     if (e.kind === SyntaxKind.SpreadElement) {
       const spreadType = checkExpressionEx(c, (e as SpreadElement).expression, checkMode);
       if (isArrayLikeType(c, spreadType)) {
@@ -1294,8 +1300,8 @@ function isInlineImportAttributes(node: Node): boolean {
   let importCall: Node | undefined = options;
   while (importCall !== undefined && !isImportCall(importCall)) importCall = importCall.parent;
   if (importCall === undefined) return false;
-  const args = (importCall as CallExpression).arguments.nodes;
-  return args.length > 1 && skipParentheses(args[1]!) === options;
+  const args = (importCall as CallExpression).arguments;
+  return args.length > 1 && skipParentheses(args.slots[args.start + 1]!) === options;
 }
 
 /** Whether `node` is in an `as const` context, where literals keep their types. */
@@ -1763,8 +1769,8 @@ function isForInVariableForNumericPropertyNames(c: Checker, expr: Node): boolean
 function getForInVariableSymbol(c: Checker, node: ForInOrOfStatement): Symbol | undefined {
   const initializer = node.initializer;
   if (initializer.kind === SyntaxKind.VariableDeclarationList) {
-    const declarations = (initializer as VariableDeclarationList).declarations.nodes;
-    return declarations.length > 0 ? getSymbolOfDeclaration(c, declarations[0]!) : undefined;
+    const declarations = (initializer as VariableDeclarationList).declarations;
+    return declarations.length > 0 ? getSymbolOfDeclaration(c, declarations.slots[declarations.start + 0]!) : undefined;
   }
   return initializer.kind === SyntaxKind.Identifier ? getResolvedSymbol(c, initializer) : undefined;
 }

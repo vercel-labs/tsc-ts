@@ -18,6 +18,7 @@ import {
   HeritageClause,
   MappedTypeNode,
   getHeritageClauses,
+  NodeList,
 } from './ast.js';
 import { getSourceFileOfNode, hasDynamicName, isEnumConst, isObjectLiteralMethod } from './binder-utilities.js';
 import { getHeritageClauseElementName } from './ast-utilities.js';
@@ -186,8 +187,10 @@ export function isEntityNameExpression(node: Node): boolean {
 export function getHeritageClauseElements(node: Node, token: SyntaxKind): readonly Node[] {
   const clauses = getHeritageClauses(node);
   if (clauses === undefined) return emptyNodes;
-  for (const clause of clauses.nodes)
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if ((clause as HeritageClause).token === token) return (clause as HeritageClause).types.nodes;
+  }
   return emptyNodes;
 }
 
@@ -281,7 +284,7 @@ export function getOuterTypeParameters(c: Checker, node: Node, includeThisTypes:
           for (const t of getInferTypeParameters(c, current)) outer.push(t);
           return outer;
         }
-        appendTypeParameters(c, outer, getTypeParameterNodes(current)?.nodes);
+        appendTypeParameters(c, outer, getTypeParameterNodes(current));
         if (
           includeThisTypes &&
           (kind === SyntaxKind.ClassDeclaration ||
@@ -320,14 +323,15 @@ function appendLocalTypeParameters(c: Checker, types: Type[], symbol: Symbol): T
       node.kind === SyntaxKind.ClassExpression ||
       isTypeAlias(node)
     )
-      appendTypeParameters(c, types, getTypeParameterNodes(node)?.nodes);
+      appendTypeParameters(c, types, getTypeParameterNodes(node));
   }
   return types;
 }
 
-function appendTypeParameters(c: Checker, types: Type[], declarations: readonly Node[] | undefined): void {
+function appendTypeParameters(c: Checker, types: Type[], declarations: NodeList | undefined): void {
   if (declarations === undefined) return;
-  for (const declaration of declarations) {
+  for (let i = 0, n = declarations.length | 0; i < n; i++) {
+    const declaration = declarations.slots[declarations.start + i]!;
     const t = getDeclaredTypeOfTypeParameter(c, getSymbolOfDeclaration(c, declaration)!);
     if (!types.includes(t)) types.push(t);
   }
@@ -379,7 +383,12 @@ export function getDeclaredTypeOfEnum(c: Checker, symbol: Symbol): Type {
   const memberTypes: Type[] = [];
   for (const declaration of getDeclarations(symbol)) {
     if (declaration.kind !== SyntaxKind.EnumDeclaration) continue;
-    for (const member of (declaration as EnumDeclaration).members.nodes) {
+    for (
+      let childIndex = 0, childList = (declaration as EnumDeclaration).members;
+      childIndex < childList.length;
+      childIndex++
+    ) {
+      const member = childList.slots[childList.start + childIndex]!;
       if (hasDynamicName(member)) continue;
       const memberSymbol = getSymbolOfDeclaration(c, member)!;
       computeEnumMemberValues(c, declaration);
@@ -446,7 +455,12 @@ export function computeEnumMemberValues(c: Checker, node: Node): void {
   let hasAuto = true;
   let autoValue = 0;
   let previous: Node | undefined;
-  for (const member of (node as EnumDeclaration).members.nodes) {
+  for (
+    let childIndex = 0, childList = (node as EnumDeclaration).members, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     const links = c.nodeLinks(member);
     computeEnumMemberValue(c, member, hasAuto, autoValue, previous);
     if (links.enumValueKind === EvaluatedKind.Number) {

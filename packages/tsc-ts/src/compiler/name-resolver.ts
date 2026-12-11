@@ -514,8 +514,14 @@ export class NameResolver {
     let requiresScopeChange = this.getRequiresScopeChangeCache(location);
     if (requiresScopeChange === Tristate.Unknown) {
       requiresScopeChange = Tristate.False;
-      for (const parameter of getParameters(location)!.nodes)
+      for (
+        let childIndex = 0, childList = getParameters(location)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const parameter = childList.slots[childList.start + childIndex]!;
         if (this.requiresScopeChange(parameter as ParameterDeclaration)) requiresScopeChange = Tristate.True;
+      }
       this.setRequiresScopeChangeCache(location, requiresScopeChange);
     }
     return requiresScopeChange !== Tristate.True;

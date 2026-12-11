@@ -34,6 +34,7 @@ import {
   getInitializer,
   getParameters,
   getModifiers,
+  NodeList,
 } from './ast.js';
 import {
   declarationNameToString,
@@ -129,10 +130,14 @@ function checkClassExpressionExternalHelpers(c: Checker, node: Node): void {
   let location: Node | undefined;
   if (willTransformESDecorators && classOrConstructorParameterIsDecorated(false, node)) {
     location = node;
-    for (const modifier of getModifiers(node)?.nodes ?? [])
-      if (modifier.kind === SyntaxKind.Decorator) {
-        location = modifier;
-        break;
+    const modifiers = getModifiers(node);
+    if (modifiers !== undefined)
+      for (let i = 0, n = modifiers.length | 0; i < n; i++) {
+        const modifier = modifiers.slots[modifiers.start + i]!;
+        if (modifier.kind === SyntaxKind.Decorator) {
+          location = modifier;
+          break;
+        }
       }
   } else location = getFirstTransformableStaticClassElement(c, node);
   if (location === undefined) return;
@@ -151,7 +156,14 @@ export function checkClassLikeDeferred(c: Checker, node: Node): void {
 }
 
 function checkClassMembers(c: Checker, node: Node): void {
-  for (const member of getMembers(node)!.nodes) checkClassMember(c, member);
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
+    checkClassMember(c, member);
+  }
   checkConstructorDeclaredProperties(c, node);
 }
 
@@ -189,7 +201,7 @@ function checkClassLikeDeclaration(c: Checker, node: Node): void {
   const name = getName(node);
   if (name !== undefined) checkTypeNameIsReserved(c, name, Diagnostics.Class_name_cannot_be_0);
   const heritageClauses = getHeritageClauses(node);
-  if (heritageClauses !== undefined) checkHeritageClauses(c, heritageClauses.nodes, true);
+  if (heritageClauses !== undefined) checkHeritageClauses(c, heritageClauses, true);
   checkClassHeritage(c, node);
   checkPropertyInitialization(c, node);
 }
@@ -212,11 +224,12 @@ export function checkTypeNameIsReserved(c: Checker, name: Node, message: Diagnos
   }
 }
 
-function checkHeritageClauses(c: Checker, clauses: readonly Node[], isClass: boolean): void {
+function checkHeritageClauses(c: Checker, clauses: NodeList, isClass: boolean): void {
   // Only the first clause of each kind counts; others are syntax errors.
   let seenExtends = false;
   let seenImplements = false;
-  for (const clause of clauses) {
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if ((clause as HeritageClause).token === SyntaxKind.ImplementsKeyword) {
       if (seenImplements) continue;
       seenImplements = true;
@@ -224,9 +237,22 @@ function checkHeritageClauses(c: Checker, clauses: readonly Node[], isClass: boo
       if (seenExtends) continue;
       seenExtends = true;
     }
-    for (const t of (clause as HeritageClause).types.nodes) {
+    for (
+      let childIndex = 0, childList = (clause as HeritageClause).types;
+      childIndex < childList.length;
+      childIndex++
+    ) {
+      const t = childList.slots[childList.start + childIndex]!;
       const args = getTypeArguments(t);
-      if (args !== undefined) for (const a of args.nodes) checkSourceElement(c, a);
+      if (args !== undefined)
+        for (
+          let childIndex = 0, childList = args, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const a = childList.slots[childList.start + childIndex]!;
+          checkSourceElement(c, a);
+        }
       if (!isClass || (clause as HeritageClause).token === SyntaxKind.ImplementsKeyword) checkSourceElement(c, t);
     }
   }
@@ -284,7 +310,15 @@ function checkClassMember(c: Checker, member: Node): void {
       return;
     case SyntaxKind.ClassStaticBlockDeclaration: {
       const body = getBody(member);
-      if (body !== undefined) for (const s of getStatements(body)!.nodes) checkSourceElement(c, s);
+      if (body !== undefined)
+        for (
+          let childIndex = 0, childList = getStatements(body)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const s = childList.slots[childList.start + childIndex]!;
+          checkSourceElement(c, s);
+        }
       return;
     }
   }
@@ -364,7 +398,12 @@ function checkConstructorSuperCall(c: Checker, node: Node): void {
     );
     return;
   }
-  for (const statement of getStatements(body!)!.nodes) {
+  for (
+    let childIndex = 0, childList = getStatements(body!)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
     if (
       statement.kind === SyntaxKind.ExpressionStatement &&
       isSuperCall(skipOuterExpressions(getExpression(statement)!))
@@ -396,10 +435,22 @@ function skipOuterExpressions(node: Node): Node {
 }
 
 function needsRootLevelSuperCall(classDecl: Node, constructor: Node): boolean {
-  for (const m of getMembers(classDecl)!.nodes)
+  for (
+    let childIndex = 0, childList = getMembers(classDecl)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const m = childList.slots[childList.start + childIndex]!;
     if (isInstancePropertyWithInitializerOrPrivateIdentifierProperty(m)) return true;
-  for (const p of getParameters(constructor)!.nodes)
+  }
+  for (
+    let childIndex = 0, childList = getParameters(constructor)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const p = childList.slots[childList.start + childIndex]!;
     if (hasSyntacticModifier(p, ModifierFlags.ParameterPropertyModifier)) return true;
+  }
   return false;
 }
 
@@ -462,7 +513,12 @@ function checkSignatureDeclarationTypes(c: Checker, node: Node): void {
 function checkPropertyInitialization(c: Checker, node: Node): void {
   if (!c.strictNullChecks || !c.strictPropertyInitialization || (node.flags & NodeFlags.Ambient) !== 0) return;
   const constructor = findConstructorDeclaration(node);
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (member.kind !== SyntaxKind.PropertyDeclaration) continue;
     if (
       hasSyntacticModifier(member, ModifierFlags.Ambient) ||
@@ -743,8 +799,13 @@ export function checkInterfaceDeclaration(c: Checker, node: Node): void {
   checkTypeNameIsReserved(c, decl.name, Diagnostics.Interface_name_cannot_be_0);
   checkExportsOnMergedDeclarations(c, node);
   checkInterfaceHeritage(c, node);
-  if (decl.heritageClauses !== undefined) checkHeritageClauses(c, decl.heritageClauses.nodes, false);
-  for (const member of decl.members.nodes) {
+  if (decl.heritageClauses !== undefined) checkHeritageClauses(c, decl.heritageClauses, false);
+  for (
+    let childIndex = 0, childList = decl.members, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     checkJSDocLinksOfNode(c, member);
     if (member.kind === SyntaxKind.PropertySignature) checkVariableLikeDeclaration(c, member);
     else checkTypeNodeIfPresent(c, member);

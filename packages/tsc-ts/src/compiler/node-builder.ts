@@ -750,7 +750,12 @@ export class NodeBuilder {
 
   private addBindingPattern(pattern: BindingPattern, table: SymbolTable): void {
     // Only the first element is visited, as tsgo does.
-    for (const e of pattern.elements.nodes) {
+    for (
+      let childIndex = 0, childList = pattern.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const e = childList.slots[childList.start + childIndex]!;
       if (!(e instanceof BindingElement)) return;
       const name = asBindingPattern(e.name);
       if (name !== undefined) {
@@ -1060,12 +1065,8 @@ export class NodeBuilder {
       const typeArgumentNodes = this.mapToTypeNodes(t.alias.typeArguments, false);
       if (isReservedMemberName(symbol.name) && (symbol.flags & SymbolFlags.Class) === 0)
         return this.typeReference(this.identifier(''), typeArgumentNodes);
-      if (
-        typeArgumentNodes !== undefined &&
-        typeArgumentNodes.nodes.length === 1 &&
-        symbol === c.globalArrayType.symbol
-      )
-        return this.created(new ArrayTypeNode(typeArgumentNodes.nodes[0]!));
+      if (typeArgumentNodes !== undefined && typeArgumentNodes.length === 1 && symbol === c.globalArrayType.symbol)
+        return this.created(new ArrayTypeNode(typeArgumentNodes.at(0)!));
       return symbolToTypeNode(this, symbol, SymbolFlags.Type, typeArgumentNodes);
     }
     const objectFlags = t.objectFlags;
@@ -1122,7 +1123,7 @@ export class NodeBuilder {
       if (this.declarationOrder && (u.flags & TypeFlags.Union) !== 0) types = inDeclarationOrder(c, types);
       if (types.length === 1) return this.typeToTypeNode(types[0]!);
       const typeNodes = this.mapToTypeNodes(types, true);
-      if (typeNodes !== undefined && typeNodes.nodes.length > 0)
+      if (typeNodes !== undefined && typeNodes.length > 0)
         return (u.flags & TypeFlags.Union) !== 0
           ? this.created(new UnionTypeNode(typeNodes))
           : this.created(new IntersectionTypeNode(typeNodes));
@@ -1487,7 +1488,7 @@ export class NodeBuilder {
       ) {
         const node = t.node;
         const written =
-          node instanceof TypeReferenceNode && node.typeArguments !== undefined ? node.typeArguments.nodes.length : -1;
+          node instanceof TypeReferenceNode && node.typeArguments !== undefined ? node.typeArguments.length : -1;
         if (written < typeParameterCount)
           while (typeParameterCount > 0) {
             const typeArgument = typeArguments[typeParameterCount - 1]!;
@@ -2264,7 +2265,7 @@ export class NodeBuilder {
     this.flags = savedFlags;
     return this.created(
       new TypeParameterDeclaration(
-        modifiers.nodes.length > 0 ? modifiers : undefined,
+        modifiers.length > 0 ? modifiers : undefined,
         name,
         constraintNode,
         undefined,
@@ -2501,7 +2502,12 @@ export class NodeBuilder {
         // Copies keep the source positions and flags, as tsgo does; its positions are UTF-8 offsets.
         const text = getSourceFileOfNode(parameterDeclaration).text;
         const clones: Node[] = [];
-        for (const m of original.nodes) {
+        for (
+          let childIndex = 0, childList = original, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const m = childList.slots[childList.start + childIndex]!;
           if (!isModifierKind(m.kind)) continue;
           const clone = m.deepClone();
           clone.pos = utf8Offset(text, m.pos) | 0;
@@ -2956,7 +2962,7 @@ function getNameFromIndexInfo(info: IndexInfo): string {
   const declaration = info.declaration;
   if (declaration === undefined) return 'x';
   const parameters = getParameters(declaration);
-  const name = parameters !== undefined && parameters.nodes.length > 0 ? getName(parameters.nodes[0]!) : undefined;
+  const name = parameters !== undefined && parameters.length > 0 ? getName(parameters.at(0)!) : undefined;
   return name === undefined ? 'x' : declarationNameToString(getSourceFileOfNode(name), name);
 }
 
@@ -2996,7 +3002,7 @@ export function canReuseExistingJSTypeNode(b: NodeBuilder, existing: Node, t: Ty
   if (symbol === undefined) return true;
   const existingTarget = getDeclaredTypeOfSymbol(c, symbol);
   if (existingTarget !== (t as TypeReference).target) return true;
-  const written = existing.typeArguments === undefined ? 0 : existing.typeArguments.nodes.length;
+  const written = existing.typeArguments === undefined ? 0 : existing.typeArguments.length;
   return written >= getMinTypeArgumentCount(c, (existingTarget as InterfaceType).typeParameters());
 }
 
@@ -3038,8 +3044,8 @@ function linkClones(context: EmitContext, clone: Node, original: Node): void {
   const lists = Math.min(cloneChildren.lists.length, originalChildren.lists.length);
   for (let i = 0; i < lists; i++) {
     const list = cloneChildren.lists[i]!;
-    if (originalChildren.lists[i]!.hasTrailingComma() && list.nodes.length > 0) {
-      const last = list.nodes[list.nodes.length - 1]!;
+    if (originalChildren.lists[i]!.hasTrailingComma() && list.length > 0) {
+      const last = list.at(list.length - 1)!;
       last.pos = -2;
       last.end = -2;
     }
@@ -3066,8 +3072,8 @@ function cloneBindingName(b: NodeBuilder, node: Node): Node {
 function keepTrailingCommas(clone: Node, original: Node): void {
   if (!(clone instanceof BindingPattern) || !(original instanceof BindingPattern)) return;
   // As tsgo's deep clone: a last element ending before the list's end.
-  if (original.elements.hasTrailingComma() && clone.elements.nodes.length > 0) {
-    const last = clone.elements.nodes[clone.elements.nodes.length - 1]!;
+  if (original.elements.hasTrailingComma() && clone.elements.length > 0) {
+    const last = clone.elements.at(clone.elements.length - 1)!;
     last.pos = -2;
     last.end = -2;
   }
@@ -3088,7 +3094,14 @@ function keepTrailingCommas(clone: Node, original: Node): void {
 
 function removeBindingInitializers(node: Node): void {
   if (node instanceof BindingPattern) {
-    for (const e of node.elements.nodes) removeBindingInitializers(e);
+    for (
+      let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const e = childList.slots[childList.start + childIndex]!;
+      removeBindingInitializers(e);
+    }
     return;
   }
   if (node instanceof BindingElement) {
@@ -3123,7 +3136,10 @@ class PositionClearer extends NodeVisitor {
   visitList(list: NodeList): boolean {
     list.pos = -1;
     list.end = -1;
-    for (const node of list.nodes) clearPositions(node);
+    for (let childIndex = 0, childList = list, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const node = childList.slots[childList.start + childIndex]!;
+      clearPositions(node);
+    }
     return false;
   }
 }

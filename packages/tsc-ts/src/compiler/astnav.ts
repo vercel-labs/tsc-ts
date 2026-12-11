@@ -85,8 +85,8 @@ function shouldSkipChild(node: Node): boolean {
 
 /** A lone JSDoc comment node, which navigation treats as part of its parent's text. */
 function isSingleCommentList(list: NodeList): boolean {
-  if (list.nodes.length !== 1) return false;
-  const parent = list.nodes[0].parent;
+  if (list.length !== 1) return false;
+  const parent = list.at(0).parent;
   return parent !== undefined && isJSDocKind(parent.kind) && getComment(parent) === list;
 }
 
@@ -309,7 +309,7 @@ function isSingleCommentNode(node: Node): boolean {
   const parent = node.parent;
   if (parent === undefined || !isJSDocKind(parent.kind)) return false;
   const comment = getComment(parent);
-  return comment !== undefined && comment.nodes.length === 1 && comment.nodes[0] === node;
+  return comment !== undefined && comment.length === 1 && comment.at(0) === node;
 }
 
 /**

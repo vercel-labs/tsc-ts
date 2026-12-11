@@ -392,7 +392,12 @@ export class ExportExtractor {
     if (symbol !== undefined) return this.extractFromModule(file, symbol);
     const exports: Export[] = [];
     if (file.ambientModuleNames.length > 0) {
-      for (const statement of file.statements.nodes) {
+      for (
+        let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const statement = childList.slots[childList.start + childIndex]!;
         if (isModuleWithStringLiteralName(statement) && isNonPatternAmbientModuleDeclaration(file, statement)) {
           const name = (getName(statement) as StringLiteral).text;
           this.extractFromModuleDeclaration(statement, file, ambientModuleId(name), '', exports);
@@ -509,7 +514,12 @@ export class ExportExtractor {
       if (expression instanceof ObjectLiteralExpression) {
         // Shorthand properties and properties with identifier names are taken as exports.
         const members = getSymbol(expression)?.members;
-        for (const property of expression.properties.nodes) {
+        for (
+          let childIndex = 0, childList = expression.properties, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const property = childList.slots[childList.start + childIndex]!;
           if (
             property.kind === SyntaxKind.ShorthandPropertyAssignment ||
             (property instanceof PropertyAssignment && property.name.kind === SyntaxKind.Identifier)

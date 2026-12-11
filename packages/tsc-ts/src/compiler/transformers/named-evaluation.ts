@@ -201,7 +201,7 @@ export function injectClassNamedEvaluationHelperBlockIfMissing(
   if (!isClassLike(node)) return node;
   const block = createClassNamedEvaluationHelperBlock(context, assignedName, thisExpression);
   const name = getClassName(node);
-  if (name !== undefined) context.setSourceMapRange(block.body.statements.nodes[0], name.pos, name.end);
+  if (name !== undefined) context.setSourceMapRange(block.body.statements.at(0), name.pos, name.end);
   const memberList = getClassMembers(node);
   const existing = memberList.nodes;
   let insertion = 0;

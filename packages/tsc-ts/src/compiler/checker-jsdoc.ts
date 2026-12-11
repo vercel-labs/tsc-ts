@@ -138,7 +138,7 @@ export function getSignatureOfFullSignatureType(c: Checker, node: Node): Signatu
 export function getParameterTypeOfFullSignature(c: Checker, fn: Node, parameter: Node): Type | undefined {
   const signature = getSignatureOfFullSignatureType(c, fn);
   if (signature === undefined) return undefined;
-  const pos = getParameters(fn)!.nodes.indexOf(parameter);
+  const pos = getParameters(fn)!.indexOfNode(parameter);
   return getDotDotDotToken(parameter) !== undefined
     ? getRestTypeAtPosition(c, signature, pos, false)
     : getTypeAtPosition(c, signature, pos);
@@ -196,7 +196,7 @@ function getNextJSDocCommentLocation(node: Node): Node | undefined {
     case SyntaxKind.ExpressionStatement:
       return parent;
     case SyntaxKind.VariableDeclarationList:
-      return (parent as VariableDeclarationList).declarations.nodes[0]! === node ? parent : undefined;
+      return (parent as VariableDeclarationList).declarations.at(0)! === node ? parent : undefined;
   }
   return undefined;
 }
@@ -221,9 +221,9 @@ export function checkUnmatchedJSDocParameters(c: Checker, node: Node): void {
   if (jsdocParameters.length === 0) return;
   const parameters = new Set<string>();
   const excludedParameters = new Set<number>();
-  const params = getParameters(node)!.nodes;
+  const params = getParameters(node)!;
   for (let i = 0; i < params.length; i++) {
-    const name = getName(params[i]!)!;
+    const name = getName(params.slots[params.start + i]!)!;
     if (name.kind === SyntaxKind.Identifier) parameters.add(getText(name));
     if (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern)
       excludedParameters.add(i);
@@ -372,7 +372,8 @@ export function checkJSDocAugmentsTagMatchesExtends(
   for (const j of jsDoc) {
     const tags = (j as JSDoc).tags;
     if (tags === undefined) continue;
-    for (const tag of tags.nodes) {
+    for (let childIndex = 0, childList = tags, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const tag = childList.slots[childList.start + childIndex]!;
       if (tag.kind !== SyntaxKind.JSDocAugmentsTag) continue;
       const augments = tag as JSDocAugmentsTag;
       const sourceType = getTypeFromTypeNode(c, augments.className);

@@ -1156,9 +1156,15 @@ class Binder extends NodeVisitor {
   finishSourceFile(file: SourceFile): void {
     if (isInJSFile(file)) {
       // Top-level @typedef aliases wait until CommonJS module indicators are known.
-      for (const statement of file.statements.nodes)
+      for (
+        let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const statement = childList.slots[childList.start + childIndex];
         if (statement.kind === SyntaxKind.JSTypeAliasDeclaration)
           this.bindBlockScopedDeclaration(statement, SymbolFlags.TypeAlias, SymbolFlags.TypeAliasExcludes);
+      }
       if (this.seenCommonJSModuleIndicator) {
         this.declareCommonJSVariable('module');
         this.declareCommonJSVariable('exports');
@@ -1345,14 +1351,18 @@ class Binder extends NodeVisitor {
 
   bindNodes(list: NodeList | undefined): void {
     if (list === undefined) return;
-    const nodes = list.nodes;
-    for (let i = 0; i < nodes.length; i++) this.bind(nodes[i]!);
+    const nodes = list.slots;
+    const start = list.start;
+    for (let i = 0, n = list.length | 0; i < n; i++) this.bind(nodes[start + i]!);
   }
 
   bindEachStatementFunctionsFirst(statements: NodeList): void {
-    const nodes = statements.nodes;
-    for (let i = 0; i < nodes.length; i++) if (nodes[i]!.kind === SyntaxKind.FunctionDeclaration) this.bind(nodes[i]!);
-    for (let i = 0; i < nodes.length; i++) if (nodes[i]!.kind !== SyntaxKind.FunctionDeclaration) this.bind(nodes[i]!);
+    const nodes = statements.slots;
+    const start = statements.start;
+    for (let i = 0, n = statements.length | 0; i < n; i++)
+      if (nodes[start + i]!.kind === SyntaxKind.FunctionDeclaration) this.bind(nodes[start + i]!);
+    for (let i = 0, n = statements.length | 0; i < n; i++)
+      if (nodes[start + i]!.kind !== SyntaxKind.FunctionDeclaration) this.bind(nodes[start + i]!);
   }
 
   // Flow graph
@@ -1472,13 +1482,23 @@ class Binder extends NodeVisitor {
   bindAssignmentTargetFlow(node: Node): void {
     switch (node.kind) {
       case SyntaxKind.ArrayLiteralExpression:
-        for (const element of getElements(node)!.nodes) {
+        for (
+          let childIndex = 0, childList = getElements(node)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const element = childList.slots[childList.start + childIndex]!;
           if (element.kind === SyntaxKind.SpreadElement) this.bindAssignmentTargetFlow(getExpression(element)!);
           else this.bindDestructuringTargetFlow(element);
         }
         break;
       case SyntaxKind.ObjectLiteralExpression:
-        for (const property of getProperties(node)!.nodes) {
+        for (
+          let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const property = childList.slots[childList.start + childIndex]!;
           switch (property.kind) {
             case SyntaxKind.PropertyAssignment:
               this.bindDestructuringTargetFlow(getInitializer(property)!);
@@ -1687,7 +1707,14 @@ class Binder extends NodeVisitor {
     this.bind(node.caseBlock);
     this.addAntecedent(postSwitchLabel, this.currentFlow);
     let hasDefault = false;
-    for (const clause of node.caseBlock.clauses.nodes) if (clause.kind === SyntaxKind.DefaultClause) hasDefault = true;
+    for (
+      let childIndex = 0, childList = node.caseBlock.clauses, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const clause = childList.slots[childList.start + childIndex]!;
+      if (clause.kind === SyntaxKind.DefaultClause) hasDefault = true;
+    }
     if (!hasDefault)
       this.addAntecedent(postSwitchLabel, this.createFlowSwitchClause(this.preSwitchCaseFlow, node, 0, 0));
     this.currentBreakTarget = saveBreakTarget;
@@ -1697,16 +1724,16 @@ class Binder extends NodeVisitor {
 
   bindCaseBlock(node: CaseBlock): void {
     const switchStatement = node.parent as SwitchStatement;
-    const clauses = node.clauses.nodes;
+    const clauses = node.clauses;
     const switchExpression = switchStatement.expression;
     const isNarrowingSwitch =
       switchExpression.kind === SyntaxKind.TrueKeyword || isNarrowingExpression(switchExpression);
     let fallthroughFlow = this.unreachableFlow;
     for (let i = 0; i < clauses.length; i++) {
       const clauseStart = i;
-      while (getStatements(clauses[i]!)!.nodes.length === 0 && i + 1 < clauses.length) {
+      while (getStatements(clauses.slots[clauses.start + i]!)!.length === 0 && i + 1 < clauses.length) {
         if (fallthroughFlow === this.unreachableFlow) this.currentFlow = this.preSwitchCaseFlow!;
-        this.bind(clauses[i]!);
+        this.bind(clauses.slots[clauses.start + i]!);
         i++;
       }
       const preCaseLabel = this.createBranchLabel();
@@ -1716,7 +1743,7 @@ class Binder extends NodeVisitor {
       this.addAntecedent(preCaseLabel, preCaseFlow);
       this.addAntecedent(preCaseLabel, fallthroughFlow);
       this.currentFlow = this.finishFlowLabel(preCaseLabel);
-      const clause = clauses[i]!;
+      const clause = clauses.slots[clauses.start + i]!;
       this.bind(clause);
       fallthroughFlow = this.currentFlow;
       if ((this.currentFlow.flags & FlowFlags.Unreachable) === 0 && i !== clauses.length - 1)
@@ -1866,7 +1893,14 @@ class Binder extends NodeVisitor {
       name !== undefined &&
       (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern)
     ) {
-      for (const element of getElements(name)!.nodes) this.bindInitializedVariableFlow(element);
+      for (
+        let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const element = childList.slots[childList.start + childIndex]!;
+        this.bindInitializedVariableFlow(element);
+      }
     } else this.currentFlow = this.createFlowMutation(FlowFlags.Assignment, this.currentFlow, node);
   }
 
@@ -2318,9 +2352,7 @@ class Binder extends NodeVisitor {
 
   bindDeferredExpandoAssignment(node: Node): void {
     const target =
-      node instanceof BinaryExpression
-        ? getExpression((node as BinaryExpression).left)!
-        : getArguments(node)!.nodes[0]!;
+      node instanceof BinaryExpression ? getExpression((node as BinaryExpression).left)! : getArguments(node)!.at(0)!;
     const symbol = getInitializerSymbol(
       this.lookupEntity(target, this.blockScopeContainer) ?? this.lookupEntity(target, this.container),
     );
@@ -2557,8 +2589,14 @@ function hasExportDeclarations(node: Node): boolean {
     if (body !== undefined && body.kind === SyntaxKind.ModuleBlock) statements = getStatements(body);
   }
   if (statements === undefined) return false;
-  for (const statement of statements.nodes)
+  for (
+    let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex];
     if (statement.kind === SyntaxKind.ExportDeclaration || statement.kind === SyntaxKind.ExportAssignment) return true;
+  }
   return false;
 }
 
@@ -2722,7 +2760,14 @@ export function isNarrowableReference(node: Node): boolean {
 }
 
 function hasNarrowableArgument(call: CallExpression): boolean {
-  for (const argument of call.arguments.nodes) if (containsNarrowableReference(argument)) return true;
+  for (
+    let childIndex = 0, childList = call.arguments, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const argument = childList.slots[childList.start + childIndex]!;
+    if (containsNarrowableReference(argument)) return true;
+  }
   const callee = call.expression;
   return (
     callee instanceof PropertyAccessExpression &&
@@ -2781,8 +2826,9 @@ function isNarrowingTypeOfOperands(expression1: Node, expression2: Node): boolea
 }
 
 /** The `"use strict"` prologue directive of `statements`, if any. */
-export function findUseStrictPrologue(file: SourceFile, statements: readonly Node[]): Node | undefined {
-  for (const statement of statements) {
+export function findUseStrictPrologue(file: SourceFile, statements: NodeList): Node | undefined {
+  for (let i = 0, n = statements.length | 0; i < n; i++) {
+    const statement = statements.slots[statements.start + i]!;
     if (!isPrologueDirective(statement)) return undefined;
     // Exactly `"use strict"` or `'use strict'`, without escapes.
     const text = getSourceTextOfNode(file, (statement as ExpressionStatement).expression);

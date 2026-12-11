@@ -146,7 +146,12 @@ export function evaluate(c: Checker, expr: Node, location: Node): EvaluatorResul
       const shape = expr as TemplateExpression;
       let text = getText(shape.head);
       let flags = EvaluatedFlags.SyntacticallyString;
-      for (const span of shape.templateSpans.nodes) {
+      for (
+        let childIndex = 0, childList = shape.templateSpans, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const span = childList.slots[childList.start + childIndex]!;
         const s = span as TemplateSpan;
         const value = evaluate(c, s.expression, location);
         if (value.kind === EvaluatedKind.None) return none();

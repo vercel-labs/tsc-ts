@@ -569,7 +569,7 @@ export function tryGetImportFromModuleSpecifier(node: Node): Node | undefined {
       const callee = call.expression;
       if (
         callee.kind === SyntaxKind.ImportKeyword ||
-        (callee instanceof Identifier && callee.text === 'require' && call.arguments.nodes.length === 1)
+        (callee instanceof Identifier && callee.text === 'require' && call.arguments.length === 1)
       )
         return parent;
       return undefined;
@@ -1441,7 +1441,12 @@ class SymbolSearch {
     data.isNewIdentifierLocation = false;
     const exports = getExportsAndPropertiesOfModule(c, moduleSpecifierSymbol);
     const existing = new Set<string>();
-    for (const element of getElements(namedImportsOrExports)!.nodes) {
+    for (
+      let childIndex = 0, childList = getElements(namedImportsOrExports)!;
+      childIndex < childList.length;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (isCurrentlyEditingNode(element, this.file, this.position)) continue;
       existing.add(getText(getPropertyName(element) ?? getName(element)!));
     }
@@ -1462,8 +1467,14 @@ class SymbolSearch {
     else if (contextToken.kind === SyntaxKind.ColonToken) importAttributes = contextToken.parent!.parent;
     if (!(importAttributes instanceof ImportAttributes)) return GlobalsSearch.Continue;
     const existing = new Set<string>();
-    for (const element of importAttributes.attributes.nodes)
+    for (
+      let childIndex = 0, childList = importAttributes.attributes, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (element instanceof ImportAttribute && element.name !== undefined) existing.add(getText(element.name));
+    }
     for (const symbol of getApparentProperties(c, getTypeAtLocation(c, importAttributes)))
       if (!existing.has(symbolName(symbol))) this.data.symbols.push(symbol);
     return GlobalsSearch.Success;
@@ -2202,7 +2213,7 @@ function tryGetContainingJsxElement(contextToken: Node | undefined, file: Source
           const typeArguments = getTypeArguments(parent);
           if (
             typeArguments === undefined ||
-            typeArguments.nodes.length === 0 ||
+            typeArguments.length === 0 ||
             (precedingToken !== undefined && precedingToken.kind === SyntaxKind.SlashToken)
           )
             return undefined;
@@ -2647,7 +2658,12 @@ function canCompleteFromNamedBindings(namedBindings: Node): boolean {
 function getPotentiallyInvalidImportSpecifier(namedBindings: Node | undefined): Node | undefined {
   if (!(namedBindings instanceof NamedImports)) return undefined;
   const file = getSourceFileOfNode(namedBindings);
-  for (const e of namedBindings.elements.nodes) {
+  for (
+    let childIndex = 0, childList = namedBindings.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
     const specifier = e as ImportSpecifier;
     if (
       specifier.propertyName === undefined &&
@@ -4170,7 +4186,12 @@ function jsDocParamPatternWorker(
   if (pattern.kind === SyntaxKind.ObjectBindingPattern && !isRest) {
     const rootParam = getJSDocParamAnnotation(c, path, initializer, isRest, isJS, true);
     let childTags: string[] = [];
-    for (const element of getElements(pattern)!.nodes) {
+    for (
+      let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       const elementTags = jsDocParamElementWorker(c, path, element as BindingElement, isJS);
       if (elementTags.length === 0) {
         childTags = [];
@@ -4228,7 +4249,12 @@ function getJSDocParameterNameCompletions(tag: JSDocParameterOrPropertyTag): Com
   if (fn === undefined || !isFunctionLike(fn) || !(jsDoc instanceof JSDoc)) return [];
   const tags = jsDoc.tags !== undefined ? jsDoc.tags.nodes : [];
   const entries: CompletionEntry[] = [];
-  for (const param of getParameters(fn)!.nodes) {
+  for (
+    let childIndex = 0, childList = getParameters(fn)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const param = childList.slots[childList.start + childIndex]!;
     const paramName = getName(param)!;
     if (paramName.kind !== SyntaxKind.Identifier) continue;
     const name = getText(paramName);

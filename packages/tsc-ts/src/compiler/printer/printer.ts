@@ -1278,7 +1278,7 @@ export class Printer extends NameGeneratorHost {
   // Signature elements
 
   private emitModifierList(parent: Node, modifiers: ModifierList | undefined, allowDecorators: boolean): number {
-    if (modifiers === undefined || modifiers.nodes.length === 0) return parent.pos;
+    if (modifiers === undefined || modifiers.length === 0) return parent.pos;
     const nodes = modifiers.nodes;
     let allModifiers = true;
     let allDecorators = true;
@@ -1401,14 +1401,14 @@ export class Printer extends NameGeneratorHost {
   }
 
   private canEmitSimpleArrowHead(parent: Node, parameters: NodeList): boolean {
-    if (!(parent instanceof ArrowFunction) || parameters.nodes.length !== 1) return false;
-    const parameter = parameters.nodes[0]!;
+    if (!(parent instanceof ArrowFunction) || parameters.length !== 1) return false;
+    const parameter = parameters.at(0)!;
     return (
       parameter instanceof ParameterDeclaration &&
       parameter.pos === parent.pos &&
       parent.typeParameters === undefined &&
       parent.type === undefined &&
-      (parent.modifiers === undefined || parent.modifiers.nodes.length === 0) &&
+      (parent.modifiers === undefined || parent.modifiers.length === 0) &&
       !parameters.hasTrailingComma() &&
       parameter.modifiers === undefined &&
       parameter.dotDotDotToken === undefined &&
@@ -1928,7 +1928,7 @@ export class Printer extends NameGeneratorHost {
       this.emitTypeNodeOutsideExtends(node.type);
     }
     this.write1(';');
-    if (node.members !== undefined && node.members.nodes.length > 0) {
+    if (node.members !== undefined && node.members.length > 0) {
       if (singleLine) this.space();
       else this.line();
       this.emitList(ListItem.TypeElement, node, node.members, ListFormat.PreserveLines);
@@ -2987,7 +2987,7 @@ export class Printer extends NameGeneratorHost {
 
   private isEmptyBlock(block: Node, statements: NodeList): boolean {
     return (
-      statements.nodes.length === 0 &&
+      statements.length === 0 &&
       (this.currentSourceFile === undefined || this.rangeEndIsOnSameLineAsRangeStart(block.end, block.pos))
     );
   }
@@ -3752,7 +3752,7 @@ export class Printer extends NameGeneratorHost {
     const indented = this.writeLineSeparatorsAndIndentBefore(node.tagName, node);
     this.emitJsxTagName(node.tagName);
     this.emitTypeArguments(node, node.typeArguments);
-    if (node.attributes.properties.nodes.length > 0) this.space();
+    if (node.attributes.properties.length > 0) this.space();
     this.emitJsxAttributes(node.attributes);
     this.writeLineSeparatorsAfter(node.attributes, node);
     this.indentIf(indented, -1);
@@ -4145,7 +4145,7 @@ export class Printer extends NameGeneratorHost {
     start: number,
   ): boolean {
     if (children === undefined && (format & ListFormat.OptionalIfNil) !== 0) return false;
-    const length = children === undefined ? 0 : children.nodes.length;
+    const length = children === undefined ? 0 : children.length;
     const isEmpty = children === undefined || start >= length;
     if (isEmpty && (format & ListFormat.OptionalIfEmpty) !== 0) return false;
     const brackets = (format & ListFormat.BracketsMask) !== 0;
@@ -5048,7 +5048,10 @@ export class Printer extends NameGeneratorHost {
 
   private generateAllNames(nodes: NodeList | undefined): boolean {
     if (nodes === undefined) return false;
-    for (const node of nodes.nodes) this.generateNames(node);
+    for (let childIndex = 0, childList = nodes, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const node = childList.slots[childList.start + childIndex]!;
+      this.generateNames(node);
+    }
     return true;
   }
 
@@ -5115,7 +5118,8 @@ export class Printer extends NameGeneratorHost {
 
   private generateAllMemberNames(nodes: NodeList | undefined): boolean {
     if (nodes === undefined || this.context.autoGenerate.size === 0) return false;
-    for (const node of nodes.nodes) {
+    for (let childIndex = 0, childList = nodes, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const node = childList.slots[childList.start + childIndex]!;
       switch (node.kind) {
         case SyntaxKind.PropertyAssignment:
         case SyntaxKind.ShorthandPropertyAssignment:

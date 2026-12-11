@@ -22,6 +22,7 @@ import {
   StringLiteral,
   ParenthesizedExpression,
   ElementAccessExpression,
+  NodeList,
 } from './ast.js';
 import { isLeftHandSideExpression } from './ast-utilities.js';
 import { TokenFlags } from './types.js';
@@ -241,7 +242,12 @@ export function getBindingElementTypeFromParentType(
         return c.errorType;
       }
       const literalMembers: Node[] = [];
-      for (const e of getElements(pattern)!.nodes) {
+      for (
+        let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const e = childList.slots[childList.start + childIndex]!;
         const element = e as BindingElement;
         if (element.dotDotDotToken === undefined) literalMembers.push(element.propertyName ?? element.name!);
       }
@@ -267,7 +273,7 @@ export function getBindingElementTypeFromParentType(
       c.undefinedType,
       pattern,
     );
-    const index = getElements(pattern)!.nodes.indexOf(declaration);
+    const index = getElements(pattern)!.indexOfNode(declaration);
     if (declaration.dotDotDotToken !== undefined) {
       // A rest element of a tuple gets the remaining elements; of an array, the same array type.
       const baseConstraint = mapType(c, parentType, (u): Type | undefined =>
@@ -365,7 +371,12 @@ function getTypeFromObjectBindingPattern(
   const members = new Map<string, Symbol>();
   const indexInfos: IndexInfo[] = [];
   let objectFlags = ObjectFlags.ObjectLiteral | ObjectFlags.ContainsObjectOrArrayLiteral;
-  for (const node of getElements(pattern)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const node = childList.slots[childList.start + childIndex]!;
     const e = node as BindingElement;
     if (e.dotDotDotToken !== undefined) {
       indexInfos.push(newIndexInfo(c.stringType, c.anyType, false, undefined));
@@ -396,8 +407,8 @@ function getTypeFromArrayBindingPattern(
   includePatternInType: boolean,
   reportErrors: boolean,
 ): Type {
-  const elements = getElements(pattern)!.nodes;
-  const last = elements.length > 0 ? elements[elements.length - 1]! : undefined;
+  const elements = getElements(pattern)!;
+  const last = elements.length > 0 ? elements.slots[elements.start + elements.length - 1]! : undefined;
   const restElement =
     last !== undefined &&
     last.kind === SyntaxKind.BindingElement &&
@@ -408,7 +419,7 @@ function getTypeFromArrayBindingPattern(
     return c.languageVersion >= ScriptTarget.ES2015 ? createIterableType(c, c.anyType) : c.anyArrayType;
   let minLength = 0;
   for (let i = elements.length - 1; i >= 0; i--) {
-    const e = elements[i]!;
+    const e = elements.slots[elements.start + i]!;
     if (!(e === restElement || getName(e) === undefined || getInitializer(e) !== undefined)) {
       minLength = i + 1;
       break;
@@ -417,7 +428,7 @@ function getTypeFromArrayBindingPattern(
   const types: Type[] = [];
   const infos: TupleElementInfo[] = [];
   for (let i = 0; i < elements.length; i++) {
-    const e = elements[i]!;
+    const e = elements.slots[elements.start + i]!;
     types.push(
       // Omitted elements are binding elements without a name.
       getName(e) === undefined
@@ -475,7 +486,12 @@ export function padParameterInitializerType(c: Checker, declaration: Node, t: Ty
 /** An object literal type with optional properties added for the pattern's defaulted elements it lacks. */
 function padObjectLiteralType(c: Checker, t: Type, pattern: Node): Type {
   const missingElements: BindingElement[] = [];
-  for (const node of getElements(pattern)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const node = childList.slots[childList.start + childIndex]!;
     const e = node as BindingElement;
     // Only an element with a default has a type of its own to add; tsgo reports a missing element
     // without one when the binding pattern is checked, not here.
@@ -506,14 +522,14 @@ function getPropertyNameFromBindingElement(c: Checker, e: BindingElement): strin
  * past its end, so `([x, y] = [1])` gets `[number, any?]`.
  */
 export function padTupleType(c: Checker, t: Type, pattern: Node): Type {
-  const patternElements = getElements(pattern)!.nodes;
+  const patternElements = getElements(pattern)!;
   const target = tupleTargetOf(t);
   const arity = getTypeReferenceArity(t);
   if ((target.combinedFlags & ElementFlags.Variable) !== 0 || arity >= patternElements.length) return t;
   const elementTypes = getElementTypes(c, t).slice();
   const elementInfos = target.elementInfos.slice();
   for (let i = arity; i < patternElements.length; i++) {
-    const e = patternElements[i]!;
+    const e = patternElements.slots[patternElements.start + i]!;
     if (
       i < patternElements.length - 1 ||
       !(e.kind === SyntaxKind.BindingElement && (e as BindingElement).dotDotDotToken !== undefined)
@@ -588,7 +604,7 @@ function checkShorthandDefault(
 }
 
 function checkObjectLiteralAssignment(c: Checker, node: Node, sourceType: Type, rightIsThis: boolean): Type {
-  const properties = getProperties(node)!.nodes;
+  const properties = getProperties(node)!;
   if (c.strictNullChecks && properties.length === 0) return checkNonNullType(c, sourceType, node);
   for (let i = 0; i < properties.length; i++)
     checkObjectLiteralDestructuringPropertyAssignment(c, properties, sourceType, i, rightIsThis);
@@ -597,12 +613,12 @@ function checkObjectLiteralAssignment(c: Checker, node: Node, sourceType: Type, 
 
 function checkObjectLiteralDestructuringPropertyAssignment(
   c: Checker,
-  properties: readonly Node[],
+  properties: NodeList,
   objectLiteralType: Type,
   propertyIndex: number,
   rightIsThis: boolean,
 ): void {
-  const property = properties[propertyIndex]!;
+  const property = properties.slots[properties.start + propertyIndex]!;
   if (property.kind === SyntaxKind.PropertyAssignment || property.kind === SyntaxKind.ShorthandPropertyAssignment) {
     const name = getName(property)!;
     if (name.kind === SyntaxKind.PrivateIdentifier)
@@ -639,7 +655,10 @@ function checkObjectLiteralDestructuringPropertyAssignment(
     }
     if (c.languageVersion < ScriptTarget.ES2018) checkExternalEmitHelpers(c, property, ExternalEmitHelpers.Rest);
     const nonRestNames: Node[] = [];
-    for (const other of properties) if (other.kind !== SyntaxKind.SpreadAssignment) nonRestNames.push(getName(other)!);
+    for (let i = 0, n = properties.length | 0; i < n; i++) {
+      const other = properties.slots[properties.start + i]!;
+      if (other.kind !== SyntaxKind.SpreadAssignment) nonRestNames.push(getName(other)!);
+    }
     const t = getRestType(c, objectLiteralType, nonRestNames, objectLiteralType.symbol);
     checkGrammarRestTrailingComma(c, property.parent!, getProperties(property.parent!)!);
     checkDestructuringAssignment(c, (property as SpreadAssignment).expression, t, CheckMode.Normal, false);
@@ -649,7 +668,7 @@ function checkObjectLiteralDestructuringPropertyAssignment(
 }
 
 function checkArrayLiteralAssignment(c: Checker, node: Node, sourceType: Type, checkMode: CheckMode): Type {
-  const elements = getElements(node)!.nodes;
+  const elements = getElements(node)!;
   // Used when the tuple element for an index is missing; also checks that the source is iterable.
   const possiblyOutOfBoundsType = checkIteratedTypeOrElementType(
     c,
@@ -661,7 +680,7 @@ function checkArrayLiteralAssignment(c: Checker, node: Node, sourceType: Type, c
   let inBoundsType = c.noUncheckedIndexedAccess ? undefined : possiblyOutOfBoundsType;
   for (let i = 0; i < elements.length; i++) {
     let t = possiblyOutOfBoundsType;
-    if (elements[i]!.kind === SyntaxKind.SpreadElement) {
+    if (elements.slots[elements.start + i]!.kind === SyntaxKind.SpreadElement) {
       if (inBoundsType === undefined)
         inBoundsType = checkIteratedTypeOrElementType(c, IterationUse.Destructuring, sourceType, c.undefinedType, node);
       t = inBoundsType;
@@ -673,13 +692,13 @@ function checkArrayLiteralAssignment(c: Checker, node: Node, sourceType: Type, c
 
 function checkArrayLiteralDestructuringElementAssignment(
   c: Checker,
-  elements: readonly Node[],
+  elements: NodeList,
   sourceType: Type,
   elementIndex: number,
   elementType: Type,
   checkMode: CheckMode,
 ): void {
-  const element = elements[elementIndex]!;
+  const element = elements.slots[elements.start + elementIndex]!;
   if (element.kind === SyntaxKind.OmittedExpression) return;
   if (element.kind !== SyntaxKind.SpreadElement) {
     if (isArrayLikeType(c, sourceType)) {

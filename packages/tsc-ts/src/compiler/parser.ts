@@ -542,6 +542,8 @@ export class Parser extends ScannerErrorReporter {
   // its depth's array and is copied out at its exact length, so the tree keeps no spare capacity.
   private readonly listScratch: Node[][];
   private listDepth: number;
+  /** The children of every list this file's parser builds, which each list is a range of. */
+  readonly childNodes: Node[];
   reparsedClones: Node[];
   /** Nodes with eagerly parsed JSDoc, for rewinding. */
   jsDocInfos: Node[];
@@ -608,6 +610,7 @@ export class Parser extends ScannerErrorReporter {
     this.reparseDepth = 0;
     this.listScratch = [];
     this.listDepth = -1;
+    this.childNodes = [];
     this.reparsedClones = [];
     this.jsDocInfos = [];
     this.jsDocTable = undefined;
@@ -824,11 +827,18 @@ export class Parser extends ScannerErrorReporter {
   // Nodes
 
   newNodeList(pos: number, end: number, nodes: Node[]): NodeList {
-    return new NodeList(pos, end, nodes.length === 0 ? emptyListNodes : nodes);
+    if (nodes.length === 0) return new NodeList(pos, end, emptyListNodes);
+    const start = this.childNodes.length;
+    for (let i = 0; i < nodes.length; i++) this.childNodes.push(nodes[i]!);
+    return NodeList.fromSlots(this.childNodes, start, nodes.length, pos, end);
   }
 
   newModifierList(pos: number, end: number, nodes: Node[]): ModifierList {
-    return new ModifierList(pos, end, nodes.length === 0 ? emptyListNodes : nodes, modifiersToFlags(nodes));
+    const flags = modifiersToFlags(nodes);
+    if (nodes.length === 0) return new ModifierList(pos, end, emptyListNodes, flags);
+    const start = this.childNodes.length;
+    for (let i = 0; i < nodes.length; i++) this.childNodes.push(nodes[i]!);
+    return ModifierList.fromSlotsWithFlags(this.childNodes, start, nodes.length, pos, end, flags);
   }
 
   finishNode(node: Node, pos: number): Node {
@@ -1671,7 +1681,14 @@ export class Parser extends ScannerErrorReporter {
     const jsdoc = this.jsdocScannerInfo();
     const modifiers = this.parseModifiersEx(true, false, false);
     if (modifiers !== undefined && hasModifierOfKind(modifiers, SyntaxKind.DeclareKeyword)) {
-      for (const m of modifiers.nodes) m.flags |= NodeFlags.Ambient;
+      for (
+        let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const m = childList.slots[childList.start + childIndex]!;
+        m.flags |= NodeFlags.Ambient;
+      }
       const saveContextFlags = this.contextFlags;
       this.setContextFlags(NodeFlags.Ambient, true);
       const result = this.parseDeclarationWorker(pos, jsdoc, modifiers);
@@ -2313,9 +2330,22 @@ export class Parser extends ScannerErrorReporter {
     if ((result.flags & NodeFlags.JavaScriptFile) !== 0) {
       this.checkJSSyntax(result);
       if (heritageClauses !== undefined)
-        for (const clause of heritageClauses.nodes)
+        for (
+          let childIndex = 0, childList = heritageClauses, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const clause = childList.slots[childList.start + childIndex]!;
           if (clause instanceof HeritageClause && (clause as HeritageClause).token === SyntaxKind.ExtendsKeyword)
-            for (const expression of (clause as HeritageClause).types.nodes) this.checkJSSyntax(expression);
+            for (
+              let childIndex = 0, childList = (clause as HeritageClause).types;
+              childIndex < childList.length;
+              childIndex++
+            ) {
+              const expression = childList.slots[childList.start + childIndex]!;
+              this.checkJSSyntax(expression);
+            }
+        }
     }
     return result;
   }
@@ -2414,7 +2444,14 @@ export class Parser extends ScannerErrorReporter {
       this.token() === SyntaxKind.OpenBracketToken
     ) {
       if (modifiers !== undefined && hasModifierOfKind(modifiers, SyntaxKind.DeclareKeyword)) {
-        for (const m of modifiers.nodes) m.flags |= NodeFlags.Ambient;
+        for (
+          let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const m = childList.slots[childList.start + childIndex]!;
+          m.flags |= NodeFlags.Ambient;
+        }
         const saveContextFlags = this.contextFlags;
         this.setContextFlags(NodeFlags.Ambient, true);
         const result = this.parsePropertyOrMethodDeclaration(pos, jsdoc, modifiers);
@@ -3936,7 +3973,7 @@ export class Parser extends ScannerErrorReporter {
         undefined,
       );
       if (modifiers !== undefined) {
-        const first = modifiers.nodes[0]!;
+        const first = modifiers.at(0)!;
         this.parseErrorAt(
           first.pos,
           first.end,
@@ -5072,7 +5109,7 @@ export class Parser extends ScannerErrorReporter {
     if (opening instanceof JsxOpeningElement) {
       let children = this.parseJsxChildren(opening);
       let closingElement: JsxClosingElement;
-      const lastChild = children.nodes.length > 0 ? children.nodes[children.nodes.length - 1]! : undefined;
+      const lastChild = children.length > 0 ? children.at(children.length - 1)! : undefined;
       if (
         lastChild instanceof JsxElement &&
         !tagNamesAreEquivalent(
@@ -5095,9 +5132,16 @@ export class Parser extends ScannerErrorReporter {
         this.finishNodeWithEnd(newLast, (lastChild as JsxElement).openingElement.pos, end);
         // Reset parents from the discarded parse.
         (lastChild as JsxElement).openingElement.parent = newLast;
-        for (const c of (lastChild as JsxElement).children.nodes) c.parent = newLast;
+        for (
+          let childIndex = 0, childList = (lastChild as JsxElement).children;
+          childIndex < childList.length;
+          childIndex++
+        ) {
+          const c = childList.slots[childList.start + childIndex]!;
+          c.parent = newLast;
+        }
         newClosingElement.parent = newLast;
-        const nodes = children.nodes.slice(0, children.nodes.length - 1);
+        const nodes = children.nodes.slice(0, children.length - 1);
         nodes.push(newLast);
         children = this.newNodeList(children.pos, newLast.end, nodes);
         closingElement = (lastChild as JsxElement).closingElement;
@@ -6093,7 +6137,15 @@ export class Parser extends ScannerErrorReporter {
   /** Re-parents an expression and type arguments first parsed as an ExpressionWithTypeArguments. */
   unparseExpressionWithTypeArguments(expression: Node, typeArguments: NodeList | undefined, result: Node): void {
     expression.parent = result;
-    if (typeArguments !== undefined) for (const a of typeArguments.nodes) a.parent = result;
+    if (typeArguments !== undefined)
+      for (
+        let childIndex = 0, childList = typeArguments, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const a = childList.slots[childList.start + childIndex]!;
+        a.parent = result;
+      }
   }
 
   parseNewExpressionOrNewDotTarget(): Expression {
@@ -6727,7 +6779,7 @@ export class Parser extends ScannerErrorReporter {
 
   checkJSDecoratorSyntax(node: Node): void {
     const modifierList = getModifiers(node);
-    if (modifierList === undefined || modifierList.nodes.length === 0) return;
+    if (modifierList === undefined || modifierList.length === 0) return;
     const modifiers = modifierList.nodes;
     if (canHaveIllegalDecorators(node)) {
       for (const modifier of modifiers)
@@ -6932,7 +6984,12 @@ export class Parser extends ScannerErrorReporter {
         }
         const modifiers = getModifiers(node);
         if (modifiers !== undefined)
-          for (const modifier of modifiers.nodes)
+          for (
+            let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const modifier = childList.slots[childList.start + childIndex]!;
             if (
               (modifier.flags & NodeFlags.Reparsed) === 0 &&
               modifier.kind !== SyntaxKind.Decorator &&
@@ -6944,6 +7001,7 @@ export class Parser extends ScannerErrorReporter {
                 Diagnostics.The_0_modifier_can_only_be_used_in_TypeScript_files,
                 [tokenToString(modifier.kind)],
               );
+          }
         break;
       }
       case SyntaxKind.Parameter: {
@@ -7029,7 +7087,7 @@ export class Parser extends ScannerErrorReporter {
     }
     const result = this.newSourceFile(statements, eof);
     this.finishNode(result, pos);
-    const first = result.statements.nodes.length > 0 ? result.statements.nodes[0]! : undefined;
+    const first = result.statements.length > 0 ? result.statements.at(0)! : undefined;
     if (first instanceof ExpressionStatement) this.validateJsonValue(result, (first as ExpressionStatement).expression);
     this.finishSourceFile(result, false);
     return result;
@@ -7064,8 +7122,14 @@ export class Parser extends ScannerErrorReporter {
         return;
       case SyntaxKind.ArrayLiteralExpression:
         if (value instanceof ArrayLiteralExpression)
-          for (const element of (value as ArrayLiteralExpression).elements.nodes)
+          for (
+            let childIndex = 0, childList = (value as ArrayLiteralExpression).elements;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const element = childList.slots[childList.start + childIndex]!;
             this.validateJsonValue(sourceFile, element);
+          }
         return;
     }
     this.jsonError(
@@ -7075,7 +7139,12 @@ export class Parser extends ScannerErrorReporter {
   }
 
   validateJsonObjectLiteral(sourceFile: SourceFile, node: ObjectLiteralExpression): void {
-    for (const element of node.properties.nodes) {
+    for (
+      let childIndex = 0, childList = node.properties, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (!(element instanceof PropertyAssignment)) {
         this.jsonError(element, Diagnostics.Property_assignment_expected);
         continue;
@@ -7285,7 +7354,14 @@ function getSpaceSuggestion(expressionText: string): string {
 }
 
 function hasModifierOfKind(modifiers: ModifierList, kind: SyntaxKind): boolean {
-  for (const m of modifiers.nodes) if (m.kind === kind) return true;
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const m = childList.slots[childList.start + childIndex]!;
+    if (m.kind === kind) return true;
+  }
   return false;
 }
 
@@ -7844,7 +7920,14 @@ function quotedStringEnd(text: string, pos: number): number {
 
 /** Fills in `imports`, `moduleAugmentations` and `ambientModuleNames`. */
 function collectExternalModuleReferences(file: SourceFile): void {
-  for (const node of file.statements.nodes) collectModuleReferences(file, node, false);
+  for (
+    let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const node = childList.slots[childList.start + childIndex]!;
+    collectModuleReferences(file, node, false);
+  }
   if ((file.flags & NodeFlags.PossiblyContainsDynamicImport) !== 0 || isInJSFile(file))
     collectDynamicImportOrRequireCalls(file);
 }
@@ -7880,7 +7963,14 @@ function collectModuleReferences(file: SourceFile, node: Statement, inAmbientMod
       if (body !== undefined) {
         const statements = getStatements(body);
         if (statements !== undefined)
-          for (const statement of statements.nodes) collectModuleReferences(file, statement, true);
+          for (
+            let childIndex = 0, childList = statements, childEnd = childList.length | 0;
+            childIndex < childEnd;
+            childIndex++
+          ) {
+            const statement = childList.slots[childList.start + childIndex]!;
+            collectModuleReferences(file, statement, true);
+          }
       }
     }
   }
@@ -7904,14 +7994,14 @@ function collectDynamicImportOrRequireCalls(file: SourceFile): void {
     const index = isImport ? nextImport : nextRequire;
     const node = getNodeAtPosition(file, index, isJavaScriptFile);
     if (isJavaScriptFile && node instanceof CallExpression && isRequireCall(node, true)) {
-      file.imports.push((node as CallExpression).arguments.nodes[0]!);
+      file.imports.push((node as CallExpression).arguments.at(0)!);
     } else if (
       node instanceof CallExpression &&
       isImportCall(node) &&
-      (node as CallExpression).arguments.nodes.length > 0 &&
-      isStringLiteralLike((node as CallExpression).arguments.nodes[0]!)
+      (node as CallExpression).arguments.length > 0 &&
+      isStringLiteralLike((node as CallExpression).arguments.at(0)!)
     ) {
-      file.imports.push((node as CallExpression).arguments.nodes[0]!);
+      file.imports.push((node as CallExpression).arguments.at(0)!);
     } else if (node instanceof ImportTypeNode) {
       const literal = getImportTypeNodeLiteral(node);
       if (literal !== undefined) file.imports.push(literal);
@@ -8014,7 +8104,14 @@ function isAnExternalModuleIndicatorNode(node: Node): boolean {
 
 function getExternalModuleIndicator(file: SourceFile): Node | undefined {
   if (file.scriptKind === ScriptKind.JSON) return undefined;
-  for (const statement of file.statements.nodes) if (isAnExternalModuleIndicatorNode(statement)) return statement;
+  for (
+    let childIndex = 0, childList = file.statements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const statement = childList.slots[childList.start + childIndex]!;
+    if (isAnExternalModuleIndicatorNode(statement)) return statement;
+  }
   if ((file.flags & NodeFlags.PossiblyContainsImportMeta) !== 0) {
     const finder = new ImportMetaFinder();
     file.forEachChild(finder);

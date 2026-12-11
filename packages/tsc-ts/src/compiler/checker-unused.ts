@@ -31,6 +31,7 @@ import {
   getSymbol,
   getText,
   getTypeParameters,
+  NodeList,
 } from './ast.js';
 import {
   isAmbientModule,
@@ -225,7 +226,9 @@ export function checkUnusedIdentifiers(c: Checker, file: SourceFile): void {
   if (file.isDeclarationFile) return;
   const collector = new PotentiallyUnusedCollector(c.legacyDecorators);
   collector.visitNode(file);
-  for (const node of collector.nodes) checkUnusedIdentifiersOfNode(c, node);
+  for (const node of collector.nodes) {
+    checkUnusedIdentifiersOfNode(c, node);
+  }
 }
 
 /** The checked declarations and scopes that can declare unused identifiers. */
@@ -368,7 +371,12 @@ function reportUnusedVariable(c: Checker, location: Node, diagnostic: Diagnostic
 }
 
 function checkUnusedClassMembers(c: Checker, node: Node): void {
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     switch (member.kind) {
       case SyntaxKind.MethodDeclaration:
       case SyntaxKind.PropertyDeclaration:
@@ -395,7 +403,12 @@ function checkUnusedClassMembers(c: Checker, node: Node): void {
         break;
       }
       case SyntaxKind.Constructor:
-        for (const parameter of getParameters(member)!.nodes) {
+        for (
+          let childIndex = 0, childList = getParameters(member)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const parameter = childList.slots[childList.start + childIndex]!;
           const symbol = getSymbol(parameter);
           if (
             symbol !== undefined &&
@@ -462,8 +475,8 @@ function checkUnusedLocalsAndParameters(c: Checker, node: Node): void {
   if (variableParents !== undefined)
     for (const declaration of variableParents) {
       if (declaration.kind === SyntaxKind.VariableDeclarationList)
-        reportUnusedVariables(c, declaration, (declaration as VariableDeclarationList).declarations.nodes);
-      else reportUnusedVariableDeclarations(c, getParameters(declaration)!.nodes);
+        reportUnusedVariables(c, declaration, (declaration as VariableDeclarationList).declarations);
+      else reportUnusedVariableDeclarations(c, getParameters(declaration)!);
     }
   if (importClauses !== undefined)
     for (const [declaration, unuseds] of importClauses) reportUnusedImports(c, declaration as ImportClause, unuseds);
@@ -476,21 +489,22 @@ function reportUnusedLocal(c: Checker, node: Node, name: string): void {
   reportUnused(c, node, UnusedKind.Local, createDiagnosticForNode(getName(node) ?? node, message, [name]));
 }
 
-function reportUnusedVariables(c: Checker, node: Node, declarations: readonly Node[]): void {
+function reportUnusedVariables(c: Checker, node: Node, declarations: NodeList): void {
   if (declarations.length > 1 && areUnreferencedVariableDeclarations(c, declarations))
     reportUnusedVariable(c, node, createDiagnosticForNode(node, Diagnostics.All_variables_are_unused, []));
   else reportUnusedVariableDeclarations(c, declarations);
 }
 
 function reportUnusedBindingElements(c: Checker, node: Node): void {
-  const declarations = getElements(node)!.nodes;
+  const declarations = getElements(node)!;
   if (declarations.length > 1 && areUnreferencedVariableDeclarations(c, declarations))
     reportUnusedVariable(c, node, createDiagnosticForNode(node, Diagnostics.All_destructured_elements_are_unused, []));
   else reportUnusedVariableDeclarations(c, declarations);
 }
 
-function reportUnusedVariableDeclarations(c: Checker, declarations: readonly Node[]): void {
-  for (const declaration of declarations) {
+function reportUnusedVariableDeclarations(c: Checker, declarations: NodeList): void {
+  for (let i = 0, n = declarations.length | 0; i < n; i++) {
+    const declaration = declarations.slots[declarations.start + i]!;
     const name = getName(declaration);
     if (
       name === undefined ||
@@ -515,8 +529,9 @@ function isThisParameter(node: Node): boolean {
   return name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === 'this';
 }
 
-function areUnreferencedVariableDeclarations(c: Checker, declarations: readonly Node[]): boolean {
-  for (const d of declarations) if (!isUnreferencedVariableDeclaration(c, d)) return false;
+function areUnreferencedVariableDeclarations(c: Checker, declarations: NodeList): boolean {
+  for (let i = 0, n = declarations.length | 0; i < n; i++)
+    if (!isUnreferencedVariableDeclaration(c, declarations.slots[declarations.start + i]!)) return false;
   return true;
 }
 
@@ -524,13 +539,13 @@ function isUnreferencedVariableDeclaration(c: Checker, node: Node): boolean {
   const name = getName(node);
   if (name === undefined) return true;
   if (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern)
-    return areUnreferencedVariableDeclarations(c, getElements(name)!.nodes);
+    return areUnreferencedVariableDeclarations(c, getElements(name)!);
   if ((referenceKindsOfDeclaration(c, node) & SymbolFlags.Variable) !== 0) return false;
   const parent = node.parent!;
   if (node.kind === SyntaxKind.BindingElement && parent.kind === SyntaxKind.ObjectBindingPattern) {
     // In `{ a, ...b }`, `a` counts as used: it removes a property from `b`.
-    const elements = getElements(parent)!.nodes;
-    const lastElement = elements[elements.length - 1]!;
+    const elements = getElements(parent)!;
+    const lastElement = elements.slots[elements.start + elements.length - 1]!;
     if (node !== lastElement && getDotDotDotToken(lastElement) !== undefined) return false;
   }
   const underscoreExempt =
@@ -551,7 +566,7 @@ function reportUnusedImports(c: Checker, node: ImportClause, unuseds: Node[]): v
   const namedBindings = node.namedBindings;
   if (namedBindings !== undefined) {
     if (namedBindings.kind === SyntaxKind.NamespaceImport) declarationCount++;
-    else declarationCount += getElements(namedBindings)!.nodes.length;
+    else declarationCount += getElements(namedBindings)!.length;
   }
   if (declarationCount > 1 && declarationCount === unuseds.length)
     reportUnused(
@@ -590,8 +605,9 @@ function checkUnusedInferTypeParameter(c: Checker, node: InferTypeNode): void {
     );
 }
 
-function areUnreferencedTypeParameters(c: Checker, typeParameters: readonly Node[]): boolean {
-  for (const p of typeParameters) if (!isUnreferencedTypeParameter(c, p)) return false;
+function areUnreferencedTypeParameters(c: Checker, typeParameters: NodeList): boolean {
+  for (let i = 0, n = typeParameters.length | 0; i < n; i++)
+    if (!isUnreferencedTypeParameter(c, typeParameters.slots[typeParameters.start + i]!)) return false;
   return true;
 }
 
@@ -600,7 +616,7 @@ function checkUnusedTypeParameters(c: Checker, node: Node): void {
   if (symbol !== undefined && !allDeclarationsInSameSourceFile(symbol)) return;
   const typeParameterList = getTypeParameters(node);
   if (typeParameterList === undefined) return;
-  const typeParameters = typeParameterList.nodes;
+  const typeParameters = typeParameterList;
   if (typeParameters.length > 1 && areUnreferencedTypeParameters(c, typeParameters)) {
     const file = getSourceFileOfNode(node);
     const text = file.text;
@@ -613,7 +629,8 @@ function checkUnusedTypeParameters(c: Checker, node: Node): void {
     );
     return;
   }
-  for (const typeParameter of typeParameters)
+  for (let i = 0; i < typeParameters.length; i++) {
+    const typeParameter = typeParameters.slots[typeParameters.start + i];
     if (isUnreferencedTypeParameter(c, typeParameter))
       reportUnused(
         c,
@@ -623,6 +640,7 @@ function checkUnusedTypeParameters(c: Checker, node: Node): void {
           getText(getName(typeParameter)!),
         ]),
       );
+  }
 }
 
 function isUnreferencedTypeParameter(c: Checker, typeParameter: Node): boolean {

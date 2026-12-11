@@ -323,7 +323,7 @@ export class ObjectRestSpreadTransformer extends Transformer {
       if (containsPrecedingObjectRestOrSpread) {
         if (parameter.name instanceof BindingPattern) {
           // `[]` and `{}` declare nothing, but an initializer may have side effects.
-          if (parameter.name.elements.nodes.length > 0) {
+          if (parameter.name.elements.length > 0) {
             const declarations = flattenDestructuringBinding(
               this,
               undefined,
@@ -431,7 +431,7 @@ export class ObjectRestSpreadTransformer extends Transformer {
         factory.createVariableDeclarationList(factory.createNodeList(declarationsOf(bindings).slice()), NodeFlags.None),
       );
       const statements: Node[] = [statement];
-      for (let i = 0; i < block.statements.nodes.length; i++) statements.push(block.statements.nodes[i]);
+      for (let i = 0; i < block.statements.length; i++) statements.push(block.statements.at(i));
       block = factory.updateBlock(
         block,
         new NodeList(block.statements.pos, block.statements.end, statements),

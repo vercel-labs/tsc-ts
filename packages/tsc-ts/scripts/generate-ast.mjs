@@ -355,7 +355,7 @@ function emitClass(c) {
           ? `${f}.parent = this;`
           : m.child === 'raw'
             ? `setParents(${f}, this);`
-            : `setParents(${f}.nodes, this);`;
+            : `${f}.setParents(this);`;
       lines.push(m.optional || m.child === 'modifiers' ? `    if (${f} !== undefined) ${set}` : `    ${set}`);
     }
     lines.push('  }');

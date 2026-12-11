@@ -18,6 +18,7 @@ import {
   NodeFlags,
   JsxAttribute,
   JsxElement,
+  NodeList,
 } from './ast.js';
 import {
   getImmediatelyInvokedFunctionExpression,
@@ -270,7 +271,14 @@ export function isCheckedWithoutContextualType(c: Checker, node: Node): boolean 
       // Only the arguments are contextually typed by the parameters; the callee is not.
       const args = getArguments(parent);
       if (args !== undefined) {
-        for (const arg of args.nodes) if (arg === node) return false;
+        for (
+          let childIndex = 0, childList = args, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const arg = childList.slots[childList.start + childIndex]!;
+          if (arg === node) return false;
+        }
       }
       return true;
     }
@@ -502,7 +510,7 @@ export function getContextualTypeEx(c: Checker, node: Node, contextFlags: Contex
     case SyntaxKind.SpreadAssignment:
       return getContextualTypeEx(c, parent.parent!, contextFlags);
     case SyntaxKind.ArrayLiteralExpression: {
-      const elements = (parent as ArrayLiteralExpression).elements.nodes;
+      const elements = (parent as ArrayLiteralExpression).elements;
       const index = indexOfNode(elements, node);
       if (index < 0) return undefined;
       const spreads = getSpreadIndices(c, parent, elements);
@@ -555,7 +563,7 @@ function getContextualTypeForInitializerExpression(
     (contextFlags & ContextFlags.SkipBindingPatterns) === 0 &&
     name !== undefined &&
     (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern) &&
-    getElements(name)!.nodes.length > 0
+    getElements(name)!.length > 0
   )
     return getTypeFromBindingPattern(c, name, true, false);
   return undefined;
@@ -607,7 +615,7 @@ function getContextualTypeForBindingElement(c: Checker, declaration: Node): Type
   if (parentType === undefined) return undefined;
   const parentName = getName(parent)!;
   if (parentName.kind === SyntaxKind.ArrayBindingPattern) {
-    const index = getElements(parentName)!.nodes.indexOf(declaration);
+    const index = getElements(parentName)!.indexOfNode(declaration);
     if (index < 0) return undefined;
     return getContextualTypeForElementExpression(c, parentType, index, -1, -1, -1);
   }
@@ -754,7 +762,7 @@ function isResolvingReturnTypeOfSignature(c: Checker, signature: Signature): boo
 }
 
 function getContextualTypeForArgument(c: Checker, call: Node, arg: Node): Type | undefined {
-  const index = getEffectiveCallArguments(c, call).indexOf(arg);
+  const index = getEffectiveCallArguments(c, call).indexOfNode(arg);
   // -1 for the callee.
   if (index < 0) return undefined;
   return getContextualTypeForArgumentAtIndex(c, call, index);
@@ -848,13 +856,13 @@ export class SpreadIndices {
   }
 }
 
-function getSpreadIndices(c: Checker, node: Node, elements: readonly Node[]): SpreadIndices {
+function getSpreadIndices(c: Checker, node: Node, elements: NodeList): SpreadIndices {
   const cached = c.spreadIndices.get(node);
   if (cached !== undefined) return cached;
   let first = -1;
   let last = -1;
   for (let i = 0; i < elements.length; i++)
-    if (elements[i]!.kind === SyntaxKind.SpreadElement) {
+    if (elements.slots[elements.start + i]!.kind === SyntaxKind.SpreadElement) {
       if (first < 0) first = i;
       last = i;
     }
@@ -1138,7 +1146,12 @@ function discriminateContextualTypeByObjectMembers(c: Checker, node: Node, conte
   let discriminated = getMatchingUnionConstituentForObjectLiteral(c, contextualType, node);
   if (discriminated === undefined) {
     const props: Node[] = [];
-    for (const p of getProperties(node)!.nodes) {
+    for (
+      let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const p = childList.slots[childList.start + childIndex]!;
       const symbol = getSymbol(p);
       if (symbol === undefined) continue;
       if (
@@ -1169,7 +1182,12 @@ function discriminateContextualTypeByJSXAttributes(c: Checker, node: Node, conte
   if (cached !== undefined) return cached;
   const childrenPropertyName = getJsxElementChildrenPropertyName(c, getJsxNamespaceAt(c, node));
   const props: Node[] = [];
-  for (const p of getProperties(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const p = childList.slots[childList.start + childIndex]!;
     const symbol = getSymbol(p);
     if (symbol === undefined || !(p instanceof JsxAttribute)) continue;
     const initializer = p.initializer;
@@ -1187,7 +1205,7 @@ function discriminateContextualTypeByJSXAttributes(c: Checker, node: Node, conte
     if (
       s.name === childrenPropertyName &&
       element instanceof JsxElement &&
-      getSemanticJsxChildren(element.children.nodes).length !== 0
+      getSemanticJsxChildren(element.children).length !== 0
     )
       return false;
     return (
@@ -1204,7 +1222,12 @@ function getMatchingUnionConstituentForObjectLiteral(c: Checker, unionType: Unio
   const keyPropertyName = getKeyPropertyName(c, unionType);
   if (keyPropertyName === '') return undefined;
   let propNode: Node | undefined;
-  for (const p of getProperties(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const p = childList.slots[childList.start + childIndex]!;
     const symbol = getSymbol(p);
     if (
       symbol !== undefined &&
@@ -1377,11 +1400,12 @@ export function isContextSensitiveFunctionLikeDeclaration(c: Checker, func: Node
 export function hasContextSensitiveParameters(func: Node): boolean {
   // Functions with type parameters are not context sensitive.
   if (getTypeParameters(func) !== undefined) return false;
-  const params = getParameters(func)!.nodes;
-  for (const p of params) if (getType(p) === undefined) return true;
+  const params = getParameters(func)!;
+  for (let i = 0; i < params.length; i++) if (getType(params.slots[params.start + i]) === undefined) return true;
   if (func.kind !== SyntaxKind.ArrowFunction) {
     // Without an explicit `this` parameter, the implicit one is contextually typed.
-    if (params.length === 0 || !isThisParameter(params[0]!)) return (func.flags & NodeFlags.ContainsThis) !== 0;
+    if (params.length === 0 || !isThisParameter(params.slots[params.start + 0]!))
+      return (func.flags & NodeFlags.ContainsThis) !== 0;
   }
   return false;
 }
@@ -1444,15 +1468,15 @@ function getIntersectedSignatures(c: Checker, signatures: Signature[]): Signatur
 }
 
 function isAritySmaller(c: Checker, signature: Signature, target: Node): boolean {
-  const parameters = getParameters(target)!.nodes;
+  const parameters = getParameters(target)!;
   let targetParameterCount = 0;
   while (targetParameterCount < parameters.length) {
-    const param = parameters[targetParameterCount]! as ParameterDeclaration;
+    const param = parameters.slots[parameters.start + targetParameterCount]! as ParameterDeclaration;
     if (param.initializer !== undefined || param.questionToken !== undefined || param.dotDotDotToken !== undefined)
       break;
     targetParameterCount++;
   }
-  if (parameters.length !== 0 && isThisParameter(parameters[0]!)) targetParameterCount--;
+  if (parameters.length !== 0 && isThisParameter(parameters.slots[parameters.start + 0]!)) targetParameterCount--;
   return !hasEffectiveRestParameter(c, signature) && getParameterCount(c, signature) < targetParameterCount;
 }
 
@@ -1468,14 +1492,14 @@ function getContextuallyTypedParameterTypeOrUndefined(c: Checker, parameter: Nod
   if (iife !== undefined) {
     // Parameters of an immediately invoked function take the types of the arguments.
     const args = getEffectiveCallArguments(c, iife);
-    const indexOfParameter = getParameters(func)!.nodes.indexOf(parameter);
+    const indexOfParameter = getParameters(func)!.indexOfNode(parameter);
     if ((parameter as ParameterDeclaration).dotDotDotToken !== undefined)
       return getRestArgumentsType(c, iife, args, indexOfParameter);
     const cached = c.resolvedSignatures.get(iife.id);
     c.resolvedSignatures.set(iife.id, c.anySignature);
     const t =
       indexOfParameter < args.length
-        ? getWidenedLiteralType(c, checkExpression(c, args[indexOfParameter]!))
+        ? getWidenedLiteralType(c, checkExpression(c, args.slots[args.start + indexOfParameter]))
         : getInitializer(parameter) !== undefined
           ? undefined
           : c.undefinedWideningType;
@@ -1484,10 +1508,10 @@ function getContextuallyTypedParameterTypeOrUndefined(c: Checker, parameter: Nod
   }
   const signature = getContextualSignatureForFunctionLikeDeclaration(c, func);
   if (signature === undefined) return undefined;
-  const params = getParameters(func)!.nodes;
-  let index = params.indexOf(parameter);
+  const params = getParameters(func)!;
+  let index = params.indexOfNode(parameter);
   if (params.length > 0) {
-    const first = getName(params[0]!);
+    const first = getName(params.slots[params.start + 0]!);
     if (first !== undefined && first.kind === SyntaxKind.Identifier && getText(first) === 'this') index--;
   }
   if ((parameter as ParameterDeclaration).dotDotDotToken !== undefined && index === params.length - 1)

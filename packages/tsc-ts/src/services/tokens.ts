@@ -13,7 +13,10 @@ class ChildCollector extends NodeVisitor {
   }
 
   visitList(list: NodeList): boolean {
-    for (const node of list.nodes) this.visitNode(node);
+    for (let childIndex = 0, childList = list, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const node = childList.slots[childList.start + childIndex]!;
+      this.visitNode(node);
+    }
     return false;
   }
 }

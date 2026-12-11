@@ -227,7 +227,7 @@ export class SuperAccess extends VisitorBase {
     else return this.visitEachChild(call);
     const args: Node[] = [factory.createKeywordExpression(SyntaxKind.ThisKeyword)];
     const visited = this.visitNodes(call.arguments);
-    if (visited !== undefined) for (let i = 0; i < visited.nodes.length; i++) args.push(visited.nodes[i]);
+    if (visited !== undefined) for (let i = 0; i < visited.length; i++) args.push(visited.at(i));
     const result = factory.createCallExpression(
       factory.createPropertyAccessExpression(target, factory.createIdentifier('call')),
       args,
