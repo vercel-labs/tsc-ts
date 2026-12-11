@@ -711,9 +711,18 @@ export class Project {
 
   propertiesOfType(type: Type): Symbol[] {
     const properties = getPropertiesOfType(this.checker, type);
-    // tsc 7.1's member layout keeps late-bound members (from computed names such as
-    // `[Symbol.iterator]`) after every declared member, even when their declaration file merges
-    // before the files of later members.
+    // tsc 7.1's member layout of a class or interface without bases is its own declared members:
+    // the early-bound ones, then the late-bound ones (from computed names such as
+    // `[Symbol.iterator]`), even when their declaration file merges before the files of later
+    // members. A type with bases interleaves its base members, and an anonymous type, union or
+    // intersection has its own order; those replies keep the order the properties have.
+    const apparent = getApparentType(this.checker, type);
+    if (
+      (apparent.flags & TypeFlags.Object) === 0 ||
+      (apparent.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) === 0 ||
+      getBaseTypes(this.checker, apparent).length !== 0
+    )
+      return properties.slice();
     const early: Symbol[] = [];
     const late: Symbol[] = [];
     for (const property of properties)
