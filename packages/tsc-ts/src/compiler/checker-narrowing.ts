@@ -31,6 +31,7 @@ import {
   getElements,
   getType,
   getStatements,
+  NodeList,
 } from './ast.js';
 import { FlowFlags, type FlowNode, FlowReduceLabel, FlowSwitchClause } from './flow.js';
 import { SyntaxKind } from './syntax-kind.js';
@@ -661,7 +662,7 @@ function isEmptyArrayAssignment(node: Node): boolean {
 }
 
 function isEmptyArrayLiteral(node: Node): boolean {
-  return node.kind === SyntaxKind.ArrayLiteralExpression && getElements(node)!.nodes.length === 0;
+  return node.kind === SyntaxKind.ArrayLiteralExpression && getElements(node)!.length === 0;
 }
 
 function getInitialOrAssignedType(c: Checker, f: FlowState, flow: FlowNode): Type {
@@ -699,7 +700,7 @@ function getInitialTypeOfBindingElement(c: Checker, node: BindingElement): Type 
   if (pattern.kind === SyntaxKind.ObjectBindingPattern)
     t = getTypeOfDestructuredProperty(c, parentType, (node.propertyName ?? node.name)!);
   else if (node.dotDotDotToken === undefined)
-    t = getTypeOfDestructuredArrayElement(c, parentType, getElements(pattern)!.nodes.indexOf(node));
+    t = getTypeOfDestructuredArrayElement(c, parentType, getElements(pattern)!.indexOfNode(node));
   else t = getTypeOfDestructuredSpreadExpression(c, parentType);
   return getTypeWithDefault(c, t, node.initializer);
 }
@@ -716,7 +717,7 @@ function getAssignedType(c: Checker, node: Node): Type {
     case SyntaxKind.DeleteExpression:
       return c.undefinedType;
     case SyntaxKind.ArrayLiteralExpression:
-      return getTypeOfDestructuredArrayElement(c, getAssignedType(c, parent), getElements(parent)!.nodes.indexOf(node));
+      return getTypeOfDestructuredArrayElement(c, getAssignedType(c, parent), getElements(parent)!.indexOfNode(node));
     case SyntaxKind.SpreadElement:
       return getTypeOfDestructuredSpreadExpression(c, getAssignedType(c, parent.parent!));
     case SyntaxKind.PropertyAssignment:
@@ -837,14 +838,14 @@ function getTypeAtFlowCall(c: Checker, f: FlowState, flow: FlowNode): Type | und
     const incomplete = f.incomplete;
     const t = finalizeEvolvingArrayType(c, flowType);
     let narrowedType = t;
-    const args = getArguments(call)!.nodes;
+    const args = getArguments(call)!;
     if (predicate.type !== undefined) narrowedType = narrowTypeByTypePredicate(c, f, t, predicate, call, true);
     else if (
       predicate.kind === TypePredicateKind.AssertsIdentifier &&
       predicate.parameterIndex >= 0 &&
       predicate.parameterIndex < args.length
     )
-      narrowedType = narrowTypeByAssertion(c, f, t, args[predicate.parameterIndex]!);
+      narrowedType = narrowTypeByAssertion(c, f, t, args.slots[args.start + predicate.parameterIndex]!);
     if (narrowedType === t) return newFlowType(c, f, flowType, incomplete);
     return newFlowType(c, f, narrowedType, incomplete);
   }
@@ -1329,14 +1330,14 @@ function narrowTypeByCallExpression(c: Checker, f: FlowState, t: Type, call: Nod
     const callee = getExpression(call)!;
     if (callee.kind === SyntaxKind.PropertyAccessExpression) {
       const name = (callee as PropertyAccessExpression).name;
-      const args = getArguments(call)!.nodes;
+      const args = getArguments(call)!;
       if (
         isMatchingReference(c, getExpression(f.reference)!, getReferenceCandidate(getExpression(callee)!)) &&
         name.kind === SyntaxKind.Identifier &&
         getText(name) === 'hasOwnProperty' &&
         args.length === 1 &&
-        isStringLiteralLike(args[0]!) &&
-        getAccessedPropertyName(c, f.reference) === getText(args[0]!)
+        isStringLiteralLike(args.slots[args.start + 0]!) &&
+        getAccessedPropertyName(c, f.reference) === getText(args.slots[args.start + 0]!)
       )
         return getTypeWithFacts(c, t, assumeTrue ? TypeFacts.NEUndefined : TypeFacts.EQUndefined);
     }
@@ -1381,9 +1382,9 @@ function isNullableType(t: Type): boolean {
 
 function getTypePredicateArgument(predicate: TypePredicate, call: Node): Node | undefined {
   if (predicate.kind === TypePredicateKind.Identifier || predicate.kind === TypePredicateKind.AssertsIdentifier) {
-    const args = getArguments(call)!.nodes;
+    const args = getArguments(call)!;
     return predicate.parameterIndex >= 0 && predicate.parameterIndex < args.length
-      ? args[predicate.parameterIndex]!
+      ? args.slots[args.start + predicate.parameterIndex]!
       : undefined;
   }
   const invoked = skipParentheses(getExpression(call)!);
@@ -2540,7 +2541,7 @@ export function getAccessedPropertyName(c: Checker, access: Node): string | unde
     if (argument.kind === SyntaxKind.NumericLiteral) return String(Number(getText(argument)));
     if (isEntityNameExpression(argument, false)) return tryGetNameFromEntityNameExpression(c, argument);
   }
-  if (access.kind === SyntaxKind.Parameter) return String(getParameters(access.parent!)!.nodes.indexOf(access));
+  if (access.kind === SyntaxKind.Parameter) return String(getParameters(access.parent!)!.indexOfNode(access));
   return undefined;
 }
 
@@ -2592,7 +2593,7 @@ export function getDestructuringPropertyName(c: Checker, node: Node): string | u
   else if (node.kind === SyntaxKind.PropertyAssignment || node.kind === SyntaxKind.ShorthandPropertyAssignment)
     name = getName(node);
   else if (parent.kind === SyntaxKind.ArrayLiteralExpression || parent.kind === SyntaxKind.ArrayBindingPattern)
-    return String(getElements(parent)!.nodes.indexOf(node));
+    return String(getElements(parent)!.indexOfNode(node));
   if (name === undefined) return undefined;
   const t = getLiteralTypeFromPropertyName(c, name);
   return t !== undefined && (t.flags & (TypeFlags.StringLiteral | TypeFlags.NumberLiteral)) !== 0
@@ -2682,12 +2683,14 @@ function getReferenceCandidate(node: Node): Node {
 export function hasMatchingArgument(c: Checker, call: Node, reference: Node): boolean {
   const args = getArguments(call);
   if (args !== undefined) {
-    for (const argument of args.nodes)
+    for (let childIndex = 0, childList = args, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const argument = childList.slots[childList.start + childIndex]!;
       if (
         isOrContainsMatchingReference(c, reference, argument) ||
         optionalChainContainsReference(c, argument, reference)
       )
         return true;
+    }
   }
   const callee = getExpression(call)!;
   return (
@@ -2744,11 +2747,11 @@ function isReachableFlowNodeWorker(c: Checker, start: FlowNode, noCacheCheckIn: 
           predicate.kind === TypePredicateKind.AssertsIdentifier &&
           predicate.type === undefined
         ) {
-          const args = getArguments(flow.node!)!.nodes;
+          const args = getArguments(flow.node!)!;
           if (
             predicate.parameterIndex >= 0 &&
             predicate.parameterIndex < args.length &&
-            isFalseExpression(args[predicate.parameterIndex]!)
+            isFalseExpression(args.slots[args.start + predicate.parameterIndex]!)
           )
             return false;
         }
@@ -3022,7 +3025,14 @@ function getTypeAtFlowArrayMutation(c: Checker, f: FlowState, flow: FlowNode): T
   const incomplete = f.incomplete;
   let evolvedType = flowType;
   if (node.kind === SyntaxKind.CallExpression) {
-    for (const arg of getArguments(node)!.nodes) evolvedType = addEvolvingArrayElementType(c, evolvedType, arg);
+    for (
+      let childIndex = 0, childList = getArguments(node)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const arg = childList.slots[childList.start + childIndex]!;
+      evolvedType = addEvolvingArrayElementType(c, evolvedType, arg);
+    }
   } else {
     // The context-free type avoids rechecking the left side without caching, which blows up.
     const binary = node as BinaryExpression;
@@ -3217,7 +3227,7 @@ export function getNarrowedTypeOfSymbol(c: Checker, symbol: Symbol, location: No
     declaration.kind !== SyntaxKind.BindingElement ||
     getInitializer(declaration) !== undefined ||
     (declaration as BindingElement).dotDotDotToken !== undefined ||
-    getElements(declaration.parent!)!.nodes.length < 2
+    getElements(declaration.parent!)!.length < 2
   )
     return t;
   const pattern = declaration.parent!;
@@ -3280,7 +3290,7 @@ export function getNarrowedTypeOfSymbol(c: Checker, symbol: Symbol, location: No
  */
 function getNarrowedTypeOfDependentParameter(c: Checker, t: Type, declaration: Node, location: Node): Type {
   const fn = declaration.parent!;
-  const parameters = getParameters(fn)!.nodes;
+  const parameters = getParameters(fn)!;
   if (parameters.length < 2 || !isContextSensitiveFunctionOrObjectLiteralMethod(c, fn)) return t;
   const contextualSignature = getContextualSignature(c, fn);
   if (
@@ -3305,7 +3315,8 @@ function getNarrowedTypeOfDependentParameter(c: Checker, t: Type, declaration: N
   )
     return t;
   const narrowedType = getFlowTypeOfReferenceAt(c, fn, restType, restType, undefined, getFlowNode(location));
-  const index = parameters.indexOf(declaration) - (isThisParameter(parameters[0]!) ? 1 : 0);
+  const index =
+    parameters.indexOfNode(declaration) - (isThisParameter(parameters.slots[parameters.start + 0]!) ? 1 : 0);
   return getIndexedAccessType(c, narrowedType, getNumberLiteralType(c, index));
 }
 
@@ -3314,8 +3325,9 @@ function isThisParameter(parameter: Node): boolean {
   return name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === 'this';
 }
 
-function someParameterAssigned(c: Checker, parameters: readonly Node[]): boolean {
-  for (const p of parameters) if (isSomeSymbolAssigned(c, getName(p)!)) return true;
+function someParameterAssigned(c: Checker, parameters: NodeList): boolean {
+  for (let i = 0, n = parameters.length | 0; i < n; i++)
+    if (isSomeSymbolAssigned(c, getName(parameters.slots[parameters.start + i]!)!)) return true;
   return false;
 }
 
@@ -3324,7 +3336,12 @@ function isSomeSymbolAssigned(c: Checker, name: Node): boolean {
     const symbol = getSymbolOfDeclaration(c, name.parent!);
     return symbol !== undefined && isSymbolAssigned(c, symbol);
   }
-  for (const e of getElements(name)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(name)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
     const elementName = getName(e);
     if (elementName !== undefined && isSomeSymbolAssigned(c, elementName)) return true;
   }

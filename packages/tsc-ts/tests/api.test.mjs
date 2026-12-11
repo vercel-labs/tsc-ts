@@ -41,7 +41,7 @@ test('tsc-ts --api answers like tsc --api', { skip, timeout: 600_000 }, async ()
     await d.call('parseConfigFile', { file: config });
     const update = await d.snapshot({ openProjects: [config] });
     const snapshot = update.snapshot;
-    const project = update.projects[0].id;
+    const project = update.projects[0].handle;
     const base = { snapshot, project };
 
     const fileNames = await d.call('getSourceFileNames', base);
@@ -157,7 +157,7 @@ test('tsc-ts --api keeps retained source files like tsc --api', { skip, timeout:
   try {
     await d.call('initialize');
     const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     const file = join(dir, 'src/shapes.ts');
     const positions = Array.from({ length: readFileSync(file, 'utf8').length }, (_, i) => i);
     const symbols = (await d.call('getSymbolsAtPositions', { ...base, file, positions })) ?? [];
@@ -210,7 +210,7 @@ test('tsc-ts --api reports global diagnostics like tsc --api', { skip, timeout: 
   try {
     await d.call('initialize');
     const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     await d.call('getSemanticDiagnostics', { ...base, files: [join(dir, 'a.ts')] });
     await d.call('getGlobalDiagnostics', base);
   } finally {
@@ -281,7 +281,7 @@ test(
       await d.call('initialize');
       const config = join(dir, 'tsconfig.json');
       let update = await d.snapshot({ openProjects: [config] });
-      const project = update.projects[0].id;
+      const project = update.projects[0].handle;
       const query = async (snapshot) => {
         const base = { snapshot, project };
         await d.call('getSourceFileNames', base);
@@ -369,7 +369,7 @@ test('tsc-ts --api updates a program for a changed file like tsc --api', { skip,
   try {
     await d.call('initialize');
     let update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const project = update.projects[0].id;
+    const project = update.projects[0].handle;
     const query = async (snapshot) => {
       const base = { snapshot, project };
       await d.call('getSourceFileNames', base);
@@ -580,7 +580,7 @@ test(
     try {
       await d.call('initialize');
       const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-      const base = { snapshot: update.snapshot, project: update.projects[0].id };
+      const base = { snapshot: update.snapshot, project: update.projects[0].handle };
       await d.call('getSourceFile', { ...base, file });
       await d.call('getSyntacticDiagnostics', { ...base, files: [file] });
       await d.call('getSemanticDiagnostics', { ...base, files: [file] });
@@ -635,7 +635,7 @@ test('tsc-ts --api reuses written type nodes like tsc --api', { skip, timeout: 3
   try {
     await d.call('initialize');
     const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     const positions = Array.from({ length: source.length }, (_, i) => i);
     const symbols = new Map();
     for (const symbol of (await d.call('getSymbolsAtPositions', { ...base, file, positions })) ?? [])
@@ -708,7 +708,7 @@ test('tsc-ts --api completes like tsc --api', { skip, timeout: 600_000 }, async 
     try {
       await d.call('initialize');
       const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-      const base = { snapshot: update.snapshot, project: update.projects[0].id };
+      const base = { snapshot: update.snapshot, project: update.projects[0].handle };
       for (const file of await d.call('getSourceFileNames', base))
         if (file.startsWith(dir) && !file.includes('/node_modules/')) await compareCompletions(d, base, file);
       await d.call('getCompletionsAtPosition', { ...base, file: join(dir, 'missing.ts'), position: 0 });
@@ -738,7 +738,7 @@ test('tsc-ts --api offers only tag names in opening-tag completions', { skip, ti
   try {
     await d.call('initialize');
     const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     const position = readFileSync(file, 'utf8').indexOf('<;') + 1;
     const names = (await d.call('getCompletionsAtPosition', { ...base, file, position })).entries.map((e) => e.name);
     for (const tag of tags) assert.ok(names.includes(tag), tag);
@@ -752,7 +752,7 @@ test('tsc-ts --api offers only tag names in opening-tag completions', { skip, ti
   try {
     await client.json('initialize');
     const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     const position = readFileSync(file, 'utf8').indexOf('<;') + 1;
     const { entries } = await client.json('getCompletionsAtPosition', { ...base, file, position });
     const names = entries.map((e) => e.name);
@@ -801,7 +801,7 @@ test('tsc-ts --api completions insert no statements from declaration names', { s
   try {
     await client.json('initialize');
     const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id, file };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle, file };
     const entriesAt = async (position) =>
       (await client.json('getCompletionsAtPosition', { ...base, position }))?.entries ?? [];
     const switchEntries = await entriesAt(text.indexOf('switch (getE()) {\n  ') + 20);
@@ -842,7 +842,7 @@ test(
     try {
       await d.call('initialize');
       let update = await d.snapshot({ openProjects: [config] });
-      const project = update.projects[0].id;
+      const project = update.projects[0].handle;
       const requests = [
         { position: 3 },
         { position: 3 },
@@ -879,7 +879,7 @@ test('tsc-ts --api offers changed packages in auto-imports like tsc --api', { sk
   try {
     await d.call('initialize');
     let update = await d.snapshot({ openProjects: [config] });
-    const project = update.projects[0].id;
+    const project = update.projects[0].handle;
     const names = async () => {
       const list = await d.call('getCompletionsAtPosition', {
         snapshot: update.snapshot,
@@ -936,7 +936,7 @@ test(
     try {
       await d.call('initialize');
       const update = await d.snapshot({ openProjects: [config] });
-      const params = { snapshot: update.snapshot, project: update.projects[0].id, file: use, position: 7 };
+      const params = { snapshot: update.snapshot, project: update.projects[0].handle, file: use, position: 7 };
       const names = (await d.call('getCompletionsAtPosition', params)).entries.map((e) => e.name);
       assert.ok(names.includes('escapedInside'));
       assert.ok(!names.includes('escapedValue'));
@@ -1040,7 +1040,7 @@ test('tsc-ts --api adds imports like tsc --api', { skip, timeout: 300_000 }, asy
     try {
       await d.call('initialize');
       let update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-      const project = update.projects[0].id;
+      const project = update.projects[0].handle;
       let edits = 0;
       for (const [file, ...symbols] of cases) {
         const base = { snapshot: update.snapshot, project };
@@ -1090,7 +1090,7 @@ test('tsc-ts --api adds no import of an export with a non-identifier name', { sk
   try {
     await client.json('initialize');
     const update = await client.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-    const base = { snapshot: update.snapshot, project: update.projects[0].id };
+    const base = { snapshot: update.snapshot, project: update.projects[0].handle };
     const text = readFileSync(join(dir, 'src/c.cjs'), 'utf8');
     const editsFor = async (position) => {
       const symbol = await client.json('getSymbolAtPosition', { ...base, file: join(dir, 'src/c.cjs'), position });
@@ -1118,7 +1118,7 @@ for (const fixture of ['services', 'project']) {
       try {
         await d.call('initialize');
         const update = await d.snapshot({ openProjects: [join(dir, 'tsconfig.json')] });
-        const base = { snapshot: update.snapshot, project: update.projects[0].id };
+        const base = { snapshot: update.snapshot, project: update.projects[0].handle };
         const files = [];
         for (const file of await d.call('getSourceFileNames', base)) {
           if (!file.startsWith(dir)) continue;

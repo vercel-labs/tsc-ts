@@ -23,6 +23,8 @@ import {
   getText,
   type InferTypeNode,
   type TypeReferenceNode,
+  NodeList,
+  emptyNodeList,
 } from './ast.js';
 import { Diagnostics, Diagnostic } from './diagnostics.js';
 import { SyntaxKind } from './syntax-kind.js';
@@ -2089,9 +2091,10 @@ function skipTypeParentheses(node: Node): Node {
 
 function isSimpleTupleType(node: Node): boolean {
   if (node.kind !== SyntaxKind.TupleType) return false;
-  const elements = getElements(node)!.nodes;
+  const elements = getElements(node)!;
   if (elements.length === 0) return false;
-  for (const e of elements) {
+  for (let i = 0; i < elements.length; i++) {
+    const e = elements.slots[elements.start + i];
     if (e.kind === SyntaxKind.OptionalType || e.kind === SyntaxKind.RestType) return false;
     if (
       e.kind === SyntaxKind.NamedTupleMember &&
@@ -2146,7 +2149,7 @@ export function getConditionalType(
     const checkTuples =
       isSimpleTupleType(checkTypeNode) &&
       isSimpleTupleType(extendsTypeNode) &&
-      getElements(checkTypeNode)!.nodes.length === getElements(extendsTypeNode)!.nodes.length;
+      getElements(checkTypeNode)!.length === getElements(extendsTypeNode)!.length;
     const checkTypeDeferred = isDeferredType(c, checkType, checkTuples);
     const falseForEveryInference =
       root.inferTypeParameters.length !== 0 &&
@@ -2338,13 +2341,13 @@ function computeReferenceArgs(c: Checker, root: ConditionalRoot): ReferenceArgs 
     return null;
   const node = skipTypeParentheses(conditionalNode(root).extendsType);
   if (node.kind !== SyntaxKind.TypeReference) return null;
-  const argNodes = (node as TypeReferenceNode).typeArguments?.nodes ?? [];
+  const argNodes = (node as TypeReferenceNode).typeArguments ?? emptyNodeList;
   const typeArgs = getTypeArguments(c, declared);
   if (typeArgs.length !== argNodes.length) return null;
   const kinds: ReferenceArgKind[] = [];
   const inferTypeParameters: (Type | undefined)[] = [];
   for (let i = 0; i < argNodes.length; i++) {
-    const argNode = argNodes[i]!;
+    const argNode = argNodes.slots[argNodes.start + i]!;
     let kind = ReferenceArgKind.Fixed;
     let inferTypeParameter: Type | undefined;
     for (const tp of root.inferTypeParameters) {
@@ -2376,9 +2379,9 @@ function computeReferenceArgs(c: Checker, root: ConditionalRoot): ReferenceArgs 
   return new ReferenceArgs(kinds, inferTypeParameters);
 }
 
-function isReferencedInOtherArg(c: Checker, tp: Type, argNodes: readonly Node[], index: number): boolean {
+function isReferencedInOtherArg(c: Checker, tp: Type, argNodes: NodeList, index: number): boolean {
   for (let j = 0; j < argNodes.length; j++)
-    if (j !== index && containsTypeParameterReference(c, tp, argNodes[j]!)) return true;
+    if (j !== index && containsTypeParameterReference(c, tp, argNodes.slots[argNodes.start + j]!)) return true;
   return false;
 }
 

@@ -26,6 +26,7 @@ import {
   getProperties,
   getType,
   getLocals,
+  NodeList,
 } from './ast.js';
 import { isAmbientModule, isGlobalScopeAugmentation, nodeIsMissing } from './ast-utilities.js';
 import { CodePoints, distanceToCandidate, utf8Length } from './spelling.js';
@@ -753,7 +754,7 @@ function maybeMappedType(c: Checker, node: Node, symbol: Symbol): boolean {
     container = container.parent;
   if (container === undefined || container.kind !== SyntaxKind.TypeLiteral) return false;
   const members = getMemberNodes(container);
-  if (members === undefined || members.nodes.length !== 1) return false;
+  if (members === undefined || members.length !== 1) return false;
   const type = getDeclaredTypeOfSymbol(c, symbol);
   if ((type.flags & TypeFlags.Union) === 0) return false;
   for (const t of (type as UnionOrIntersectionType).types)

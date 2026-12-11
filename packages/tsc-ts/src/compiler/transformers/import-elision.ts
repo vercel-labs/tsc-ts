@@ -86,7 +86,7 @@ export class ImportElision extends Transformer {
       case SyntaxKind.NamedImports:
         if (node instanceof NamedImports) {
           const elements = this.visitNodes(node.elements)!;
-          return elements.nodes.length === 0 ? undefined : factory.updateNamedImports(node, elements);
+          return elements.length === 0 ? undefined : factory.updateNamedImports(node, elements);
         }
         break;
       case SyntaxKind.ExportAssignment:
@@ -115,7 +115,7 @@ export class ImportElision extends Transformer {
       case SyntaxKind.NamedExports:
         if (node instanceof NamedExports) {
           const elements = this.visitNodes(node.elements)!;
-          return elements.nodes.length === 0 ? undefined : factory.updateNamedExports(node, elements);
+          return elements.length === 0 ? undefined : factory.updateNamedExports(node, elements);
         }
         break;
       case SyntaxKind.ExportSpecifier:

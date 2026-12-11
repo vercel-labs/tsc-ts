@@ -466,8 +466,8 @@ function propertyNameText(node: Node): string {
 }
 
 function isEmptyPattern(node: Node): boolean {
-  if (node instanceof ArrayLiteralExpression) return node.elements.nodes.length === 0;
-  if (node instanceof ObjectLiteralExpression) return node.properties.nodes.length === 0;
+  if (node instanceof ArrayLiteralExpression) return node.elements.length === 0;
+  if (node instanceof ObjectLiteralExpression) return node.properties.length === 0;
   return false;
 }
 

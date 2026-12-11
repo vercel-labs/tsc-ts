@@ -334,10 +334,10 @@ export class LegacyDecorators extends Transformer {
     const isExport = hasSyntacticModifier(node, ModifierFlags.Export);
     const isDefault = hasSyntacticModifier(node, ModifierFlags.Default);
     let modifiers: ModifierList | undefined = undefined;
-    if (node.modifiers !== undefined && node.modifiers.nodes.length > 0) {
+    if (node.modifiers !== undefined && node.modifiers.length > 0) {
       const kept: Node[] = [];
-      for (let i = 0; i < node.modifiers.nodes.length; i++) {
-        const modifier = node.modifiers.nodes[i]!;
+      for (let i = 0; i < node.modifiers.length; i++) {
+        const modifier = node.modifiers.at(i)!;
         if (
           !(modifier instanceof Decorator) &&
           modifier.kind !== SyntaxKind.ExportKeyword &&
@@ -345,7 +345,7 @@ export class LegacyDecorators extends Transformer {
         )
           kept.push(modifier);
       }
-      if (kept.length !== node.modifiers.nodes.length) {
+      if (kept.length !== node.modifiers.length) {
         modifiers = factory.createModifierList(kept);
         modifiers.pos = node.modifiers.pos;
         modifiers.end = node.modifiers.end;
@@ -368,7 +368,7 @@ export class LegacyDecorators extends Transformer {
     const assignClassAliasInStaticBlock =
       this.target >= ScriptTarget.ES2022 &&
       classAlias !== undefined &&
-      members.nodes.length > 0 &&
+      members.length > 0 &&
       members.nodes.some(isClassStaticBlockDeclarationOrStaticProperty);
     if (assignClassAliasInStaticBlock) {
       const block = factory.created(
@@ -649,7 +649,7 @@ class SelfReferenceFinder extends NodeVisitor {
 }
 
 function elideModifiers(transformer: Transformer, modifiers: ModifierList | undefined): ModifierList | undefined {
-  if (modifiers === undefined || modifiers.nodes.length === 0) return modifiers;
+  if (modifiers === undefined || modifiers.length === 0) return modifiers;
   const replacement = transformer.factory.createModifierList([]);
   replacement.pos = modifiers.pos;
   replacement.end = modifiers.end;

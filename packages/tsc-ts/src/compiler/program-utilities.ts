@@ -332,7 +332,12 @@ export function getResolutionModeOverride(attributes: ImportAttributes | undefin
 /** The `resolution-mode` attribute among import attributes, as tsgo's `GetResolutionModeOverride` finds it. */
 export function resolutionModeAttribute(attributes: ImportAttributes | undefined): ImportAttribute | undefined {
   if (attributes === undefined) return undefined;
-  for (const attribute of attributes.attributes.nodes) {
+  for (
+    let childIndex = 0, childList = attributes.attributes, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const attribute = childList.slots[childList.start + childIndex]!;
     if (!(attribute instanceof ImportAttribute)) continue;
     const name = attribute.name;
     if (name === undefined) continue;

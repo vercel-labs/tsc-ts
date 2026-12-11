@@ -24,6 +24,8 @@ import {
   type PropertyAssignment,
   type ShorthandPropertyAssignment,
   type SourceFile,
+  NodeList,
+  emptyNodeList,
 } from './ast.js';
 import {
   declarationNameToString,
@@ -268,9 +270,12 @@ function getTypeOfVariableOrParameterOrPropertyWorker(c: Checker, symbol: Symbol
   if (declaration === undefined) return c.errorType;
   // The `export=` symbol of a JSON file has the type of its value.
   if (declaration.kind === SyntaxKind.SourceFile && isJsonSourceFile(declaration as SourceFile)) {
-    const statements = (declaration as SourceFile).statements.nodes;
+    const statements = (declaration as SourceFile).statements;
     if (statements.length === 0) return c.emptyObjectType;
-    return getWidenedType(c, getWidenedLiteralType(c, checkExpression(c, getExpression(statements[0]!)!)));
+    return getWidenedType(
+      c,
+      getWidenedLiteralType(c, checkExpression(c, getExpression(statements.slots[statements.start + 0]!)!)),
+    );
   }
   if (!pushTypeResolution(c, symbol, TypeSystemPropertyName.Type)) return reportCircularityError(c, symbol);
   // Like tsgo, the type resolution stays pushed: until popped by an enclosing resolution, its cached
@@ -354,7 +359,7 @@ export function isOptionalDeclaration(node: Node): boolean {
 }
 
 function isEmptyArrayLiteral(node: Node): boolean {
-  return node.kind === SyntaxKind.ArrayLiteralExpression && getElements(node)!.nodes.length === 0;
+  return node.kind === SyntaxKind.ArrayLiteralExpression && getElements(node)!.length === 0;
 }
 
 function isNullOrUndefined(node: Node): boolean {
@@ -430,8 +435,12 @@ export function getTypeForVariableLikeDeclaration(
       if (getter !== undefined) {
         const getterSignature = getSignatureFromDeclaration(c, getter);
         // An unannotated `this` of a setter takes the getter's `this` type.
-        const params = getParameters(fn)!.nodes;
-        if (params.length === 2 && params[0] === declaration && getSymbol(declaration)!.name === 'this')
+        const params = getParameters(fn)!;
+        if (
+          params.length === 2 &&
+          params.slots[params.start + 0] === declaration &&
+          getSymbol(declaration)!.name === 'this'
+        )
           return getterSignature.thisParameter !== undefined
             ? getTypeOfSymbol(c, getterSignature.thisParameter)
             : c.anyType;
@@ -463,8 +472,14 @@ export function getTypeForVariableLikeDeclaration(
       else if (isAmbient) t = getTypeOfPropertyInBaseClass(c, symbol);
     } else {
       const staticBlocks: Node[] = [];
-      for (const member of getMembers(declaration.parent!)!.nodes)
+      for (
+        let childIndex = 0, childList = getMembers(declaration.parent!)!;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const member = childList.slots[childList.start + childIndex]!;
         if (member.kind === SyntaxKind.ClassStaticBlockDeclaration) staticBlocks.push(member);
+      }
       if (staticBlocks.length !== 0) t = getFlowTypeInStaticBlocks(c, symbol, staticBlocks);
       else if (isAmbient) t = getTypeOfPropertyInBaseClass(c, symbol);
     }
@@ -647,7 +662,7 @@ export function reportImplicitAny(
           parent.kind === SyntaxKind.MethodSignature ||
           parent.kind === SyntaxKind.FunctionType)
       ) {
-        const index = getParameters(parent)!.nodes.indexOf(declaration);
+        const index = getParameters(parent)!.indexOfNode(declaration);
         const text = getText(name);
         if (
           index >= 0 &&
@@ -977,8 +992,8 @@ function someReadonlyAssignmentDeclaration(c: Checker, symbol: Symbol): boolean 
 function isReadonlyAssignmentDeclaration(c: Checker, node: Node): boolean {
   if (node.kind !== SyntaxKind.CallExpression) return false;
   const args = getArguments(node);
-  if (args === undefined || args.nodes.length < 3) return false;
-  const descriptorType = checkExpressionCached(c, args.nodes[2]!);
+  if (args === undefined || args.length < 3) return false;
+  const descriptorType = checkExpressionCached(c, args.slots[args.start + 2]!);
   if (getTypeOfPropertyOfType(c, descriptorType, 'value') !== undefined) {
     const writable = getPropertyOfType(c, descriptorType, 'writable');
     if (writable === undefined) return true;
@@ -1019,9 +1034,9 @@ export function getAnnotatedAccessorTypeNode(accessor: Node | undefined): Node |
   if (accessor.kind === SyntaxKind.GetAccessor || accessor.kind === SyntaxKind.PropertyDeclaration)
     return getType(accessor);
   if (accessor.kind === SyntaxKind.SetAccessor) {
-    const params = getParameters(accessor)?.nodes ?? [];
+    const params = getParameters(accessor) ?? emptyNodeList;
     if (params.length === 0) return undefined;
-    return getType(params.length === 2 ? params[1]! : params[0]!);
+    return getType(params.length === 2 ? params.slots[params.start + 1]! : params.slots[params.start]!);
   }
   return undefined;
 }

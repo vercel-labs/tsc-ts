@@ -426,7 +426,7 @@ function createAccessFromSymbolChain(
     const lhs = createAccessFromSymbolChain(b, chain, index - 1, stopper, overrideTypeArguments);
     if (
       (b.flags & NodeBuilderFlags.UseInstantiationExpressions) === 0 ||
-      (isEntityName(lhs) && (typeParameterNodes === undefined || typeParameterNodes.nodes.length === 0))
+      (isEntityName(lhs) && (typeParameterNodes === undefined || typeParameterNodes.length === 0))
     )
       return b.created(new QualifiedName(lhs, identifier));
     return createExpressionWithTypeArguments(
@@ -467,7 +467,7 @@ function appendReferenceToTypeReference(b: NodeBuilder, root: TypeReferenceNode,
   if (
     (b.flags & NodeBuilderFlags.UseInstantiationExpressions) !== 0 &&
     root.typeArguments !== undefined &&
-    root.typeArguments.nodes.length !== 0
+    root.typeArguments.length !== 0
   ) {
     let expr = createExpressionWithTypeArguments(b, createAccessExpression(b, root.typeName), root.typeArguments);
     for (const id of getAccessStack(ref))
@@ -508,7 +508,7 @@ function createAccessExpression(b: NodeBuilder, node: Node): Node {
 }
 
 function createExpressionWithTypeArguments(b: NodeBuilder, expr: Node, typeArguments: NodeList | undefined): Node {
-  if (typeArguments === undefined || typeArguments.nodes.length === 0) return expr;
+  if (typeArguments === undefined || typeArguments.length === 0) return expr;
   return b.created(new ExpressionWithTypeArguments(expr, typeArguments));
 }
 
@@ -1128,7 +1128,7 @@ function tryGetModuleSpecifierFromDeclaration(node: Node): Node | undefined {
     case SyntaxKind.BindingElement: {
       let call = getInitializer(node);
       while (call !== undefined && !isRequireCall(call, true) && !isImportCall(call)) call = call.parent;
-      specifier = call === undefined ? undefined : getArguments(call)!.nodes[0];
+      specifier = call === undefined ? undefined : getArguments(call)!.at(0);
       break;
     }
     case SyntaxKind.ImportDeclaration:

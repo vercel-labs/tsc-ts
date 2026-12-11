@@ -31,6 +31,7 @@ import {
   TypePredicateNode,
   getBody,
   getTypeArguments,
+  NodeList,
 } from './ast.js';
 import {
   declarationNameToString,
@@ -173,8 +174,8 @@ function getImpliedConstraint(c: Checker, t: Type, checkNode: Node, extendsNode:
     return getImpliedConstraint(
       c,
       t,
-      (checkNode as TupleTypeNode).elements.nodes[0]!,
-      (extendsNode as TupleTypeNode).elements.nodes[0]!,
+      (checkNode as TupleTypeNode).elements.at(0)!,
+      (extendsNode as TupleTypeNode).elements.at(0)!,
     );
   if (getActualTypeVariable(c, getTypeFromTypeNode(c, checkNode)) === getActualTypeVariable(c, t))
     return getTypeFromTypeNode(c, extendsNode);
@@ -182,7 +183,7 @@ function getImpliedConstraint(c: Checker, t: Type, checkNode: Node, extendsNode:
 }
 
 function isUnaryTupleTypeNode(node: Node): boolean {
-  return node.kind === SyntaxKind.TupleType && (node as TupleTypeNode).elements.nodes.length === 1;
+  return node.kind === SyntaxKind.TupleType && (node as TupleTypeNode).elements.length === 1;
 }
 
 /** A statement, declaration statement or block, which ends the search for enclosing conditional types. */
@@ -653,20 +654,21 @@ export function getTypeReferenceType(c: Checker, node: Node, symbol: Symbol): Ty
   return c.errorType;
 }
 
-function typeArgumentNodesOf(node: Node): readonly Node[] {
-  const list = getTypeArguments(node);
-  return list !== undefined ? list.nodes : emptyNodes;
-}
-
 const emptyNodes: Node[] = [];
+const emptyNodeList = new NodeList(-1, -1, emptyNodes);
+
+function typeArgumentNodesOf(node: Node): NodeList {
+  const list = getTypeArguments(node);
+  return list !== undefined ? list : emptyNodeList;
+}
 
 export function getTypeArgumentsFromNode(c: Checker, node: Node): Type[] {
   return getTypesFromTypeNodes(c, typeArgumentNodesOf(node));
 }
 
-export function getTypesFromTypeNodes(c: Checker, nodes: readonly Node[]): Type[] {
+export function getTypesFromTypeNodes(c: Checker, nodes: NodeList): Type[] {
   const result: Type[] = [];
-  for (const n of nodes) result.push(getTypeFromTypeNode(c, n));
+  for (let i = 0, n = nodes.length | 0; i < n; i++) result.push(getTypeFromTypeNode(c, nodes.slots[nodes.start + i]!));
   return result;
 }
 
@@ -732,7 +734,7 @@ function isDeferredTypeReferenceNode(c: Checker, node: Node, hasDefaultTypeArgum
     case SyntaxKind.ArrayType:
       return mayResolveTypeAlias(c, (node as ArrayTypeNode).elementType);
     case SyntaxKind.TupleType:
-      return someMayResolveTypeAlias(c, (node as TupleTypeNode).elements.nodes);
+      return someMayResolveTypeAlias(c, (node as TupleTypeNode).elements);
     case SyntaxKind.TypeReference:
       return hasDefaultTypeArguments || someMayResolveTypeAlias(c, typeArgumentNodesOf(node));
   }
@@ -780,9 +782,9 @@ function mayResolveTypeAlias(c: Checker, node: Node): boolean {
       return t.kind !== SyntaxKind.ArrayType || mayResolveTypeAlias(c, (t as ArrayTypeNode).elementType);
     }
     case SyntaxKind.UnionType:
-      return someMayResolveTypeAlias(c, (node as UnionTypeNode).types.nodes);
+      return someMayResolveTypeAlias(c, (node as UnionTypeNode).types);
     case SyntaxKind.IntersectionType:
-      return someMayResolveTypeAlias(c, (node as IntersectionTypeNode).types.nodes);
+      return someMayResolveTypeAlias(c, (node as IntersectionTypeNode).types);
     case SyntaxKind.IndexedAccessType:
       return (
         mayResolveTypeAlias(c, (node as IndexedAccessTypeNode).objectType) ||
@@ -801,8 +803,9 @@ function mayResolveTypeAlias(c: Checker, node: Node): boolean {
   return false;
 }
 
-function someMayResolveTypeAlias(c: Checker, nodes: readonly Node[]): boolean {
-  for (const n of nodes) if (mayResolveTypeAlias(c, n)) return true;
+function someMayResolveTypeAlias(c: Checker, nodes: NodeList): boolean {
+  for (let i = 0, n = nodes.length | 0; i < n; i++)
+    if (mayResolveTypeAlias(c, nodes.slots[nodes.start + i]!)) return true;
   return false;
 }
 
@@ -981,9 +984,9 @@ function getArrayElementTypeNode(node: Node): Node | undefined {
     case SyntaxKind.ParenthesizedType:
       return getArrayElementTypeNode(getType(node)!);
     case SyntaxKind.TupleType: {
-      const elements = (node as TupleTypeNode).elements.nodes;
+      const elements = (node as TupleTypeNode).elements;
       if (elements.length === 1) {
-        const e = elements[0]!;
+        const e = elements.slots[elements.start + 0]!;
         if (e.kind === SyntaxKind.RestType) return getArrayElementTypeNode((e as RestTypeNode).type);
         if (e.kind === SyntaxKind.NamedTupleMember && (e as NamedTupleMember).dotDotDotToken !== undefined)
           return getArrayElementTypeNode((e as NamedTupleMember).type);
@@ -1002,7 +1005,14 @@ function getArrayOrTupleTargetType(c: Checker, node: Node): Type {
     parent.kind === SyntaxKind.TypeOperator && (parent as TypeOperatorNode).operator === SyntaxKind.ReadonlyKeyword;
   if (getArrayElementTypeNode(node) !== undefined) return readonly ? c.globalReadonlyArrayType : c.globalArrayType;
   const elementInfos: TupleElementInfo[] = [];
-  for (const e of (node as TupleTypeNode).elements.nodes) elementInfos.push(getTupleElementInfo(e));
+  for (
+    let childIndex = 0, childList = (node as TupleTypeNode).elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
+    elementInfos.push(getTupleElementInfo(e));
+  }
   return getTupleTargetType(c, elementInfos, readonly);
 }
 
@@ -1017,7 +1027,7 @@ function getTypeFromArrayOrTupleTypeNode(c: Checker, node: Node): Type {
   )
     c.resolvedTypes.set(
       node.id,
-      node.kind === SyntaxKind.TupleType && (node as TupleTypeNode).elements.nodes.length === 0
+      node.kind === SyntaxKind.TupleType && (node as TupleTypeNode).elements.length === 0
         ? target
         : createDeferredTypeReference(c, target, node, undefined, getAliasForTypeNode(c, node)),
     );
@@ -1025,7 +1035,7 @@ function getTypeFromArrayOrTupleTypeNode(c: Checker, node: Node): Type {
     const elementTypes =
       node.kind === SyntaxKind.ArrayType
         ? [getTypeFromTypeNode(c, (node as ArrayTypeNode).elementType)]
-        : getTypesFromTypeNodes(c, (node as TupleTypeNode).elements.nodes);
+        : getTypesFromTypeNodes(c, (node as TupleTypeNode).elements);
     c.resolvedTypes.set(
       node.id,
       (target.objectFlags & ObjectFlags.Tuple) !== 0
@@ -1037,7 +1047,14 @@ function getTypeFromArrayOrTupleTypeNode(c: Checker, node: Node): Type {
 }
 
 function hasVariadicTupleElement(c: Checker, node: TupleTypeNode): boolean {
-  for (const e of node.elements.nodes) if ((getTupleElementFlags(e) & ElementFlags.Variadic) !== 0) return true;
+  for (
+    let childIndex = 0, childList = node.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const e = childList.slots[childList.start + childIndex]!;
+    if ((getTupleElementFlags(e) & ElementFlags.Variadic) !== 0) return true;
+  }
   return false;
 }
 
@@ -1059,7 +1076,7 @@ export function getTypeArgumentsOfDeferredReference(c: Checker, node: Node, targ
     case SyntaxKind.ArrayType:
       return [getTypeFromTypeNode(c, (node as ArrayTypeNode).elementType)];
     case SyntaxKind.TupleType:
-      return getTypesFromTypeNodes(c, (node as TupleTypeNode).elements.nodes);
+      return getTypesFromTypeNodes(c, (node as TupleTypeNode).elements);
   }
   return [];
 }
@@ -1086,7 +1103,7 @@ function getTypeFromUnionTypeNode(c: Checker, node: UnionTypeNode): Type {
   if (type === undefined) {
     type = getUnionTypeEx(
       c,
-      getTypesFromTypeNodes(c, node.types.nodes),
+      getTypesFromTypeNodes(c, node.types),
       UnionReduction.Literal,
       getAliasForTypeNode(c, node),
       undefined,
@@ -1099,7 +1116,7 @@ function getTypeFromUnionTypeNode(c: Checker, node: UnionTypeNode): Type {
 function getTypeFromIntersectionTypeNode(c: Checker, node: IntersectionTypeNode): Type {
   if (c.resolvedTypes.get(node.id) === undefined) {
     const alias = getAliasForTypeNode(c, node);
-    const types = getTypesFromTypeNodes(c, node.types.nodes);
+    const types = getTypesFromTypeNodes(c, node.types);
     // `string & {}` and friends keep literal completions in unions.
     let noSupertypeReduction = false;
     if (types.length === 2) {
@@ -1126,12 +1143,13 @@ function getTypeFromIntersectionTypeNode(c: Checker, node: IntersectionTypeNode)
 
 function getTypeFromTemplateTypeNode(c: Checker, node: TemplateLiteralTypeNode): Type {
   if (c.resolvedTypes.get(node.id) === undefined) {
-    const spans = node.templateSpans.nodes;
+    const spans = node.templateSpans;
     const texts: string[] = [getText(node.head)];
     const types: Type[] = [];
-    for (const span of spans) {
-      texts.push(getText((span as TemplateLiteralTypeSpan).literal));
-      types.push(getTypeFromTypeNode(c, (span as TemplateLiteralTypeSpan).type));
+    for (let i = 0; i < spans.length; i++) {
+      const span = spans.slots[spans.start + i] as TemplateLiteralTypeSpan;
+      texts.push(getText(span.literal));
+      types.push(getTypeFromTypeNode(c, span.type));
     }
     c.resolvedTypes.set(node.id, getTemplateLiteralType(c, texts, types));
   }
