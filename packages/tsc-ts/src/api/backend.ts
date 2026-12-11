@@ -717,10 +717,16 @@ export class Project {
     // members. A type with bases interleaves its base members, and an anonymous type, union or
     // intersection has its own order; those replies keep the order the properties have.
     const apparent = getApparentType(this.checker, type);
+    // The bases belong to the declared class or interface: an instantiation is a reference to it, whose
+    // target carries the base types.
+    const declared =
+      (apparent.flags & TypeFlags.Object) !== 0 && (apparent.objectFlags & ObjectFlags.Reference) !== 0
+        ? ((apparent as TypeReference).target as Type)
+        : apparent;
     if (
-      (apparent.flags & TypeFlags.Object) === 0 ||
-      (apparent.objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) === 0 ||
-      getBaseTypes(this.checker, apparent).length !== 0
+      (declared.flags & TypeFlags.Object) === 0 ||
+      (declared.objectFlags & ObjectFlags.ClassOrInterface) === 0 ||
+      getBaseTypes(this.checker, declared).length !== 0
     )
       return properties.slice();
     const early: Symbol[] = [];
