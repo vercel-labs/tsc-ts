@@ -125,8 +125,8 @@ function findSuperStatementIndexPathWorker(statements: readonly Node[], start: n
 /** The `extends` or `implements` clause of a class. */
 export function getHeritageClause(clauses: NodeList | undefined, kind: SyntaxKind): HeritageClause | undefined {
   if (clauses === undefined) return undefined;
-  for (let i = 0; i < clauses.nodes.length; i++) {
-    const clause = clauses.nodes[i];
+  for (let i = 0; i < clauses.length; i++) {
+    const clause = clauses.at(i);
     if (clause instanceof HeritageClause && clause.token === kind) return clause;
   }
   return undefined;
@@ -150,7 +150,7 @@ export function isClassThisAssignmentBlock(context: EmitContext, node: Node): bo
 
 /** Whether a class has a `_classThis = this` block. */
 export function classHasClassThisAssignment(context: EmitContext, members: NodeList): boolean {
-  for (let i = 0; i < members.nodes.length; i++) if (isClassThisAssignmentBlock(context, members.nodes[i])) return true;
+  for (let i = 0; i < members.length; i++) if (isClassThisAssignmentBlock(context, members.at(i))) return true;
   return false;
 }
 

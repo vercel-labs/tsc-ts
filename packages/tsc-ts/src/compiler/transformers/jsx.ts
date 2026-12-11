@@ -349,7 +349,7 @@ export class JsxTransformer extends Transformer {
     const factory = this.factory;
     const tagName = this.tagName(element);
     const childrenProperty =
-      children !== undefined && children.nodes.length > 0 ? this.childrenProperty(children.nodes) : undefined;
+      children !== undefined && children.length > 0 ? this.childrenProperty(children.nodes) : undefined;
     let key: JsxAttribute | undefined = undefined;
     let attrs = attributes.nodes;
     for (let i = 0; i < attrs.length; i++) {
@@ -369,7 +369,7 @@ export class JsxTransformer extends Transformer {
   private visitFragmentJsx(children: NodeList, pos: number, end: number): Node {
     const factory = this.factory;
     let props: Node | undefined = undefined;
-    if (children.nodes.length > 0) {
+    if (children.length > 0) {
       const property = this.childrenProperty(children.nodes);
       if (property !== undefined) props = factory.createObjectLiteral([property], false);
     }
@@ -581,7 +581,7 @@ export class JsxTransformer extends Transformer {
     const tagName = this.tagName(element);
     // React wants `null` when there are no attributes.
     const props =
-      attributes.nodes.length > 0
+      attributes.length > 0
         ? this.attributesToObject(attributes.nodes, undefined)
         : factory.createKeywordExpression(SyntaxKind.NullKeyword);
     const callee = this.importSource === '' ? this.factoryExpression(element) : this.implicitImport('createElement');
@@ -613,8 +613,8 @@ export class JsxTransformer extends Transformer {
     const args: Node[] = [tagName, props];
     if (children !== undefined) {
       const first = args.length;
-      for (let i = 0; i < children.nodes.length; i++) {
-        const result = this.visitChild(children.nodes[i]);
+      for (let i = 0; i < children.length; i++) {
+        const result = this.visitChild(children.at(i));
         if (result !== undefined) args.push(result);
       }
       // Several children each start on a new line.

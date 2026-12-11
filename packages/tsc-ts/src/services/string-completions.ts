@@ -247,8 +247,14 @@ function getStringLiteralCompletionEntries(
       if (moduleSpecifierSymbol === undefined) return undefined;
       const exports = getExportsAndPropertiesOfModule(c, moduleSpecifierSymbol);
       const existing = new Set<string>();
-      for (const n of getElements(namedImportsOrExports)!.nodes)
+      for (
+        let childIndex = 0, childList = getElements(namedImportsOrExports)!;
+        childIndex < childList.length;
+        childIndex++
+      ) {
+        const n = childList.slots[childList.start + childIndex]!;
         existing.add(getText(getPropertyName(n) ?? getName(n)!));
+      }
       return {
         fromProperties: {
           symbols: exports.filter((e) => e.name !== 'default' && !existing.has(e.name)),
@@ -414,7 +420,12 @@ function skipConstraint(c: Checker, t: Type): Type {
 
 function getAlreadyUsedTypesInStringLiteralUnion(union: UnionTypeNode, current: Node): string[] {
   const result: string[] = [];
-  for (const t of union.types.nodes) {
+  for (
+    let childIndex = 0, childList = union.types, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const t = childList.slots[childList.start + childIndex]!;
     if (t === current || t.kind !== SyntaxKind.LiteralType) continue;
     const literal = getLiteral(t);
     if (literal instanceof StringLiteral) result.push(literal.text);

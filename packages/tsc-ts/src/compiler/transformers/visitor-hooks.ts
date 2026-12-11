@@ -173,8 +173,8 @@ export abstract class VisitorHooks {
   /** Moves initializers and binding patterns of parameters into the body when temporaries were hoisted. */
   private addDefaultValueAssignments(list: NodeList): NodeList {
     let result: Node[] | undefined = undefined;
-    for (let i = 0; i < list.nodes.length; i++) {
-      const parameter = list.nodes[i]!;
+    for (let i = 0; i < list.length; i++) {
+      const parameter = list.at(i)!;
       if (!(parameter instanceof ParameterDeclaration)) continue;
       const updated = this.addDefaultValueAssignment(parameter as ParameterDeclaration);
       if (updated !== parameter) {

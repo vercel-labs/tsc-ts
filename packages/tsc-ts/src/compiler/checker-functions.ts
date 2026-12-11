@@ -235,7 +235,7 @@ function contextuallyCheckFunctionExpressionOrObjectLiteralMethod(c: Checker, no
   } else if (
     contextualSignature !== undefined &&
     getTypeParameters(node) === undefined &&
-    contextualSignature.parameters.length > getParameters(node)!.nodes.length
+    contextualSignature.parameters.length > getParameters(node)!.length
   ) {
     const inferenceContext = getInferenceContext(c, node);
     if ((checkMode & CheckMode.Inferential) !== 0 && inferenceContext !== undefined)
@@ -328,7 +328,14 @@ function assignContextualParameterTypes(c: Checker, sig: Signature, context: Sig
 }
 
 function assignNonContextualParameterTypes(c: Checker, func: Node): void {
-  for (const param of getParameters(func)!.nodes) assignParameterType(c, param);
+  for (
+    let childIndex = 0, childList = getParameters(func)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const param = childList.slots[childList.start + childIndex]!;
+    assignParameterType(c, param);
+  }
 }
 
 /** Fixes a parameter's type to `contextualType`, or to its declared type without one. */
@@ -393,7 +400,11 @@ function checkFunctionLikeSignature(c: Checker, node: Node): void {
   checkTypeParameters(c, getTypeParameters(node));
   checkUnmatchedJSDocParameters(c, node);
   const params = getParameters(node);
-  if (params !== undefined) for (const p of params.nodes) checkVariableLikeDeclaration(c, p);
+  if (params !== undefined)
+    for (let childIndex = 0, childList = params, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+      const p = childList.slots[childList.start + childIndex]!;
+      checkVariableLikeDeclaration(c, p);
+    }
   const returnTypeNode = getType(node);
   checkTypeNodeIfPresent(c, returnTypeNode);
   if (returnTypeNode !== undefined) checkSignatureReturnType(c, node, returnTypeNode, getFunctionFlags(node));
@@ -429,7 +440,14 @@ export function checkFunctionLikeBody(c: Checker, node: Node): void {
   )
     getReturnTypeOfSignature(c, getSignatureFromDeclaration(c, node));
   if (body.kind === SyntaxKind.Block) {
-    for (const s of getStatements(body)!.nodes) checkSourceElement(c, s);
+    for (
+      let childIndex = 0, childList = getStatements(body)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const s = childList.slots[childList.start + childIndex]!;
+      checkSourceElement(c, s);
+    }
     if (node.kind !== SyntaxKind.Constructor && node.kind !== SyntaxKind.SetAccessor)
       checkAllCodePathsInNonVoidFunctionReturnOrThrow(c, node, returnType);
   } else {
@@ -719,10 +737,24 @@ export function isContextSensitive(c: Checker, node: Node): boolean {
     case SyntaxKind.FunctionDeclaration:
       return isContextSensitiveFunctionLikeDeclaration(c, node);
     case SyntaxKind.ObjectLiteralExpression:
-      for (const p of getProperties(node)!.nodes) if (isContextSensitive(c, p)) return true;
+      for (
+        let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const p = childList.slots[childList.start + childIndex]!;
+        if (isContextSensitive(c, p)) return true;
+      }
       return false;
     case SyntaxKind.ArrayLiteralExpression:
-      for (const e of getElements(node)!.nodes) if (isContextSensitive(c, e)) return true;
+      for (
+        let childIndex = 0, childList = getElements(node)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const e = childList.slots[childList.start + childIndex]!;
+        if (isContextSensitive(c, e)) return true;
+      }
       return false;
     case SyntaxKind.ConditionalExpression: {
       const cond = node as ConditionalExpression;
@@ -794,9 +826,9 @@ function checkIfExpressionRefinesAnyParameter(c: Checker, fn: Node, exprIn: Node
   const expr = skipParentheses(exprIn);
   const returnType = checkExpressionCached(c, expr);
   if ((returnType.flags & TypeFlags.Boolean) === 0) return undefined;
-  const parameters = getParameters(fn)!.nodes;
+  const parameters = getParameters(fn)!;
   for (let i = 0; i < parameters.length; i++) {
-    const param = parameters[i]!;
+    const param = parameters.slots[parameters.start + i]!;
     const symbol = getSymbol(param);
     const name = getName(param);
     if (symbol === undefined || name === undefined) continue;
@@ -1217,7 +1249,14 @@ export class ReturnCollector {
   readonly returns: ReturnStatement[] = [];
 
   visitStatements(block: Block): void {
-    for (const s of block.statements.nodes) this.visit(s);
+    for (
+      let childIndex = 0, childList = block.statements, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const s = childList.slots[childList.start + childIndex]!;
+      this.visit(s);
+    }
   }
 
   visit(node: Node): void {
@@ -1305,7 +1344,12 @@ function assignParameterType(c: Checker, declaration: Node): void {
 
 /** Pushes a contextually assigned parameter type into the binding elements of its pattern. */
 function assignBindingElementTypes(c: Checker, pattern: Node, parentType: Type): void {
-  for (const element of getElements(pattern)!.nodes) {
+  for (
+    let childIndex = 0, childList = getElements(pattern)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     if (element.kind !== SyntaxKind.BindingElement) continue;
     const name = getName(element);
     if (name === undefined) continue;

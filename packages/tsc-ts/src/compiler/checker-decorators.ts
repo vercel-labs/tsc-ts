@@ -99,12 +99,25 @@ export function checkDecorators(c: Checker, node: Node): void {
   if (!nodeCanBeDecorated(c.legacyDecorators, node, node.parent, node.parent!.parent)) return;
   checkDecoratorEmitHelpers(c, node);
   checkDecoratorMetadataImports(c, node);
-  for (const modifier of getModifiers(node)!.nodes)
+  for (
+    let childIndex = 0, childList = getModifiers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
     if (modifier.kind === SyntaxKind.Decorator) checkDecorator(c, modifier as Decorator);
+  }
 }
 
 function firstDecorator(node: Node): Node | undefined {
-  for (const modifier of getModifiers(node)!.nodes) if (modifier.kind === SyntaxKind.Decorator) return modifier;
+  for (
+    let childIndex = 0, childList = getModifiers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
+    if (modifier.kind === SyntaxKind.Decorator) return modifier;
+  }
   return undefined;
 }
 
@@ -152,7 +165,12 @@ export function getFirstTransformableStaticClassElement(c: Checker, node: Node):
   );
   if (!willTransformStaticElementsOfDecoratedClass && !willTransformPrivateElementsOrClassStaticBlocks)
     return undefined;
-  for (const member of getMembers(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getMembers(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const member = childList.slots[childList.start + childIndex]!;
     if (
       willTransformStaticElementsOfDecoratedClass &&
       classElementOrClassElementParameterIsDecorated(false, member, node)
@@ -188,7 +206,14 @@ function checkDecoratorMetadataImports(c: Checker, node: Node): void {
     case SyntaxKind.ClassDeclaration: {
       const constructor = getFirstConstructorWithBody(node);
       if (constructor !== undefined)
-        for (const p of getParameters(constructor)!.nodes) checkMetadataTypeImport(c, parameterTypeNode(p));
+        for (
+          let childIndex = 0, childList = getParameters(constructor)!, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const p = childList.slots[childList.start + childIndex]!;
+          checkMetadataTypeImport(c, parameterTypeNode(p));
+        }
       break;
     }
     case SyntaxKind.GetAccessor:
@@ -199,7 +224,14 @@ function checkDecoratorMetadataImports(c: Checker, node: Node): void {
       break;
     }
     case SyntaxKind.MethodDeclaration:
-      for (const p of getParameters(node)!.nodes) checkMetadataTypeImport(c, parameterTypeNode(p));
+      for (
+        let childIndex = 0, childList = getParameters(node)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const p = childList.slots[childList.start + childIndex]!;
+        checkMetadataTypeImport(c, parameterTypeNode(p));
+      }
       checkMetadataTypeImport(c, getType(node));
       break;
     case SyntaxKind.PropertyDeclaration:
@@ -208,7 +240,14 @@ function checkDecoratorMetadataImports(c: Checker, node: Node): void {
     case SyntaxKind.Parameter: {
       checkMetadataTypeImport(c, parameterTypeNode(node));
       const signature = node.parent!;
-      for (const p of getParameters(signature)!.nodes) checkMetadataTypeImport(c, parameterTypeNode(p));
+      for (
+        let childIndex = 0, childList = getParameters(signature)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const p = childList.slots[childList.start + childIndex]!;
+        checkMetadataTypeImport(c, parameterTypeNode(p));
+      }
       checkMetadataTypeImport(c, getType(signature));
       break;
     }
@@ -247,14 +286,14 @@ function entityNameForDecoratorMetadata(c: Checker, node: Node | undefined): Nod
   if (node === undefined) return undefined;
   switch (node.kind) {
     case SyntaxKind.IntersectionType:
-      return entityNameForDecoratorMetadataFromTypes(c, (node as IntersectionTypeNode).types.nodes);
+      return entityNameForDecoratorMetadataFromTypes(c, (node as IntersectionTypeNode).types);
     case SyntaxKind.UnionType:
-      return entityNameForDecoratorMetadataFromTypes(c, (node as UnionTypeNode).types.nodes);
+      return entityNameForDecoratorMetadataFromTypes(c, (node as UnionTypeNode).types);
     case SyntaxKind.ConditionalType:
-      return entityNameForDecoratorMetadataFromTypes(c, [
-        (node as ConditionalTypeNode).trueType,
-        (node as ConditionalTypeNode).falseType,
-      ]);
+      return entityNameForDecoratorMetadataFromTypes(
+        c,
+        new NodeList(-1, -1, [(node as ConditionalTypeNode).trueType, (node as ConditionalTypeNode).falseType]),
+      );
     case SyntaxKind.ParenthesizedType:
     case SyntaxKind.NamedTupleMember:
       return entityNameForDecoratorMetadata(c, getType(node));
@@ -265,9 +304,10 @@ function entityNameForDecoratorMetadata(c: Checker, node: Node | undefined): Nod
 }
 
 /** The one identifier all of `types` reference, skipping `never` (and `null` and `undefined` without strictNullChecks). */
-function entityNameForDecoratorMetadataFromTypes(c: Checker, types: readonly Node[]): Node | undefined {
+function entityNameForDecoratorMetadataFromTypes(c: Checker, types: NodeList): Node | undefined {
   let common: Node | undefined;
-  for (const typeNode of types) {
+  for (let i = 0, n = types.length | 0; i < n; i++) {
+    const typeNode = types.slots[types.start + i]!;
     if (typeNode.kind === SyntaxKind.NeverKeyword) continue;
     if (
       !c.strictNullChecks &&
@@ -310,7 +350,14 @@ function checkDecorator(c: Checker, node: Decorator): void {
 export function hasDecorators(node: Node): boolean {
   const modifiers = getModifiers(node);
   if (modifiers === undefined) return false;
-  for (const modifier of modifiers.nodes) if (modifier.kind === SyntaxKind.Decorator) return true;
+  for (
+    let childIndex = 0, childList = modifiers, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const modifier = childList.slots[childList.start + childIndex]!;
+    if (modifier.kind === SyntaxKind.Decorator) return true;
+  }
   return false;
 }
 
@@ -452,7 +499,7 @@ function getLegacyDecoratorCallSignature(c: Checker, node: Node): Signature | un
         return undefined;
       const thisParameter = getThisParameter(fn);
       if (thisParameter === node) return undefined;
-      const index = getParameters(fn)!.nodes.indexOf(node) - (thisParameter !== undefined ? 1 : 0);
+      const index = getParameters(fn)!.indexOfNode(node) - (thisParameter !== undefined ? 1 : 0);
       // A parameter decorator gets the target, the property key and the parameter index.
       let targetType: Type;
       let keyType: Type;
@@ -687,8 +734,8 @@ function newFunctionTypeWithThis(c: Checker, thisParameter: Symbol, parameters: 
 
 function getThisParameter(signature: Node): Node | undefined {
   const parameters = getParameters(signature);
-  if (parameters === undefined || parameters.nodes.length === 0) return undefined;
-  const first = parameters.nodes[0]!;
+  if (parameters === undefined || parameters.length === 0) return undefined;
+  const first = parameters.slots[parameters.start + 0]!;
   const name = getName(first);
   return name !== undefined && name.kind === SyntaxKind.Identifier && getText(name) === 'this' ? first : undefined;
 }

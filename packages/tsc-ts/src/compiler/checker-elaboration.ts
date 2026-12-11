@@ -191,7 +191,12 @@ function elaborateObjectLiteral(
 ): boolean {
   if ((target.flags & (TypeFlags.Primitive | TypeFlags.Never)) !== 0) return false;
   let reportedError = false;
-  for (const prop of getProperties(node)!.nodes) {
+  for (
+    let childIndex = 0, childList = getProperties(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const prop = childList.slots[childList.start + childIndex]!;
     if (prop.kind === SyntaxKind.SpreadAssignment) continue;
     const symbol = getSymbolOfDeclaration(c, prop);
     if (symbol === undefined) continue;
@@ -269,9 +274,9 @@ function elaborateArrayLiteral(
     if (!isTupleLikeType(c, source)) return false;
   }
   let reportedError = false;
-  const elements = getElements(node)!.nodes;
+  const elements = getElements(node)!;
   for (let i = 0; i < elements.length; i++) {
-    const element = elements[i]!;
+    const element = elements.slots[elements.start + i]!;
     if (
       element.kind === SyntaxKind.OmittedExpression ||
       (isTupleLikeType(c, target) && getPropertyOfType(c, target, String(i)) === undefined)
@@ -439,7 +444,14 @@ function elaborateArrowFunction(
 ): boolean {
   // Blocks and functions with annotated parameters aren't elaborated.
   if (node.body.kind === SyntaxKind.Block) return false;
-  for (const p of getParameters(node)!.nodes) if (getType(p) !== undefined) return false;
+  for (
+    let childIndex = 0, childList = getParameters(node)!, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const p = childList.slots[childList.start + childIndex]!;
+    if (getType(p) !== undefined) return false;
+  }
   const sourceSig = getSingleCallSignature(c, source);
   if (sourceSig === undefined) return false;
   const targetSignatures = getSignaturesOfType(c, target, SignatureKind.Call);

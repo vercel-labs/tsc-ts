@@ -337,8 +337,14 @@ function isUsedInFunctionOrInstanceProperty(
           if (propName.kind === SyntaxKind.Identifier || propName.kind === SyntaxKind.PrivateIdentifier) {
             const symbol = getSymbolOfDeclaration(c, declaration);
             const staticBlocks: Node[] = [];
-            for (const m of getMembers(declaration.parent!)!.nodes)
+            for (
+              let childIndex = 0, childList = getMembers(declaration.parent!)!;
+              childIndex < childList.length;
+              childIndex++
+            ) {
+              const m = childList.slots[childList.start + childIndex]!;
               if (m.kind === SyntaxKind.ClassStaticBlockDeclaration) staticBlocks.push(m);
+            }
             if (
               symbol !== undefined &&
               isPropertyInitializedInStaticBlocks(

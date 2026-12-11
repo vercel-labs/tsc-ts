@@ -22,7 +22,7 @@ async function session(dir, args, libDir = lib) {
   };
   await call('initialize');
   const update = await call('createSnapshot', { openProjects: [join(dir, 'tsconfig.json')], ensurePrograms: true });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   for (const file of await call('getSourceFileNames', base)) await call('getSourceFile', { ...base, file });
   for (const method of ['getProgramDiagnostics', 'getGlobalDiagnostics', 'getSemanticDiagnostics'])
     await call(method, base);

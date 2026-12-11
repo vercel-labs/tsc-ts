@@ -43,7 +43,7 @@ async function open(fixture) {
   const tsgo = new Client([realTsc], dir);
   await tsgo.json('initialize');
   const update = await tsgo.snapshot({ openProjects: [config] });
-  const base = { snapshot: update.snapshot, project: update.projects[0].id };
+  const base = { snapshot: update.snapshot, project: update.projects[0].handle };
   const tables = new Map();
   const handle = (node) => {
     const file = sourceFileOf(node);

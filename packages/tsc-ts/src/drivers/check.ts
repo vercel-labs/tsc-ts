@@ -375,7 +375,7 @@ const ranges = Number(process.env.TSC_TS_CHECK_RANGES ?? '1') | 0;
  * the file is checked whole.
  */
 function checkInRanges(host: CheckHost, file: SourceFile): Diagnostic[] | undefined {
-  const statements = file.statements.nodes.length;
+  const statements = file.statements.length;
   const n = Math.min(ranges, statements);
   const global: Diagnostic[] = [];
   let reports = false;
@@ -408,7 +408,7 @@ function check(name: string, text: string, loader: LibLoader, defaults: Compiler
   files.push(file);
   const host = new CheckHost(options, files, loader.libs);
   const global =
-    ranges > 1 && file.isDeclarationFile && file.statements.nodes.length > 1 ? checkInRanges(host, file) : undefined;
+    ranges > 1 && file.isDeclarationFile && file.statements.length > 1 ? checkInRanges(host, file) : undefined;
   if (global !== undefined) {
     const result: Diagnostic[] = [];
     for (const d of file.diagnostics) result.push(d);

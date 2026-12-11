@@ -2,6 +2,7 @@
 import { ScriptTarget } from './options.js';
 import { markSuperPropertyInStaticInitializer } from './checker-generated-code.js';
 import { type Node, getExpression, getFlowNode, getInitializer, getModifiers } from './ast.js';
+import type { NodeList } from './ast.js';
 import { isClassElement, isClassLike, isStatic } from './binder-utilities.js';
 import { type DiagnosticMessage, Diagnostics } from './diagnostics.js';
 import { type FlowNode, FlowFlags, type FlowReduceLabel } from './flow.js';

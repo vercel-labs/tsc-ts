@@ -1323,14 +1323,14 @@ export class ClassFieldsTransformer extends Transformer {
     const context = this.context;
     const factory = this.factory;
     if (isClassThisAssignmentBlock(context, node)) {
-      const result = this.visitNode((node.body.statements.nodes[0] as ExpressionStatement).expression)!;
+      const result = this.visitNode((node.body.statements.at(0) as ExpressionStatement).expression)!;
       // `_classThis = _classThis` does nothing.
       if (result instanceof BinaryExpression && isAssignmentExpression(result, true) && result.left === result.right)
         return undefined;
       return result;
     }
     if (isClassNamedEvaluationHelperBlock(context, node))
-      return this.visitNode((node.body.statements.nodes[0] as ExpressionStatement).expression);
+      return this.visitNode((node.body.statements.at(0) as ExpressionStatement).expression);
     context.startVariableEnvironment();
     const saved = this.currentClassElement;
     this.currentClassElement = node;
@@ -1926,8 +1926,7 @@ export class ClassFieldsTransformer extends Transformer {
     let members = this.classElementMode.visitNodes(memberList)!;
     let syntheticConstructor: Node | undefined = undefined;
     let hasConstructor = false;
-    for (let i = 0; i < members.nodes.length; i++)
-      if (members.nodes[i].kind === SyntaxKind.Constructor) hasConstructor = true;
+    for (let i = 0; i < members.length; i++) if (members.at(i).kind === SyntaxKind.Constructor) hasConstructor = true;
     if (!hasConstructor) syntheticConstructor = this.transformConstructor(undefined, node);
     // Without static blocks transformed, computed name expressions are evaluated in a static block
     // at the top of the class, before other static initializers.
@@ -2136,7 +2135,7 @@ export class ClassFieldsTransformer extends Transformer {
     const merged = context.mergeEnvironment(statements, context.endVariableEnvironment());
     if (merged.length === 0 && constructor === undefined) return undefined;
     const multiLine =
-      constructorBody !== undefined && constructorBody.statements.nodes.length >= merged.length
+      constructorBody !== undefined && constructorBody.statements.length >= merged.length
         ? constructorBody.multiLine
         : merged.length > 0;
     const members = getMembers(container)!;
@@ -2907,10 +2906,10 @@ function getClassExtendsHeritageElement(node: Node): ExpressionWithTypeArguments
   if (node instanceof ClassDeclaration) clauses = node.heritageClauses;
   else if (node instanceof ClassExpression) clauses = node.heritageClauses;
   if (clauses === undefined) return undefined;
-  for (let i = 0; i < clauses.nodes.length; i++) {
-    const clause = clauses.nodes[i];
+  for (let i = 0; i < clauses.length; i++) {
+    const clause = clauses.at(i);
     if (clause instanceof HeritageClause && clause.token === SyntaxKind.ExtendsKeyword) {
-      const first = clause.types.nodes[0];
+      const first = clause.types.at(0);
       return first instanceof ExpressionWithTypeArguments ? (first as ExpressionWithTypeArguments) : undefined;
     }
   }
@@ -2964,12 +2963,11 @@ function posPastModifiers(node: Node): number {
   if (node instanceof MethodDeclaration) return node.name.pos;
   if (node.kind === SyntaxKind.ClassStaticBlockDeclaration) return node.pos;
   const modifiers = getModifiers(node);
-  if (modifiers === undefined || modifiers.nodes.length === 0) return node.pos;
-  const last = modifiers.nodes[modifiers.nodes.length - 1];
+  if (modifiers === undefined || modifiers.length === 0) return node.pos;
+  const last = modifiers.at(modifiers.length - 1);
   if (last.end >= 0) return last.end;
-  for (let i = modifiers.nodes.length - 1; i >= 0; i--)
-    if (modifiers.nodes[i].kind === SyntaxKind.Decorator)
-      return modifiers.nodes[i].end >= 0 ? modifiers.nodes[i].end : node.pos;
+  for (let i = modifiers.length - 1; i >= 0; i--)
+    if (modifiers.at(i).kind === SyntaxKind.Decorator) return modifiers.at(i).end >= 0 ? modifiers.at(i).end : node.pos;
   return node.pos;
 }
 

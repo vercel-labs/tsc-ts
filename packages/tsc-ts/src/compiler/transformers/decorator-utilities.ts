@@ -36,8 +36,8 @@ export function getDecorators(node: Node): Node[] {
   const modifiers = getModifiers(node);
   const decorators: Node[] = [];
   if (modifiers === undefined) return decorators;
-  for (let i = 0; i < modifiers.nodes.length; i++)
-    if (modifiers.nodes[i] instanceof Decorator) decorators.push(modifiers.nodes[i]!);
+  for (let i = 0; i < modifiers.length; i++)
+    if (modifiers.at(i) instanceof Decorator) decorators.push(modifiers.at(i)!);
   return decorators;
 }
 
@@ -48,8 +48,8 @@ export function isAccessor(node: Node): boolean {
 export function getFirstConstructorWithBody(node: Node): Node | undefined {
   const members = getMembers(node);
   if (members === undefined) return undefined;
-  for (let i = 0; i < members.nodes.length; i++) {
-    const member = members.nodes[i]!;
+  for (let i = 0; i < members.length; i++) {
+    const member = members.at(i)!;
     if (member.kind === SyntaxKind.Constructor && nodeIsPresent(getBody(member))) return member;
   }
   return undefined;
@@ -96,8 +96,8 @@ export function nodeCanBeDecorated(
         return false;
       const parameters = getParameters(parent);
       const thisParameter =
-        parameters !== undefined && parameters.nodes.length > 0 && isThisParameter(parameters.nodes[0]!)
-          ? parameters.nodes[0]
+        parameters !== undefined && parameters.length > 0 && isThisParameter(parameters.at(0)!)
+          ? parameters.at(0)
           : undefined;
       return thisParameter !== node && grandparent !== undefined && grandparent.kind === SyntaxKind.ClassDeclaration;
     }
@@ -236,8 +236,8 @@ export function moveRangePastModifiers(node: Node): TextRange {
   if (node.kind === SyntaxKind.PropertyDeclaration || node.kind === SyntaxKind.MethodDeclaration)
     return new TextRange(getName(node)!.pos, node.end);
   const modifiers = getModifiers(node);
-  if (modifiers !== undefined && modifiers.nodes.length > 0) {
-    const last = modifiers.nodes[modifiers.nodes.length - 1]!;
+  if (modifiers !== undefined && modifiers.length > 0) {
+    const last = modifiers.at(modifiers.length - 1)!;
     if (!positionIsSynthesized(last.end)) return new TextRange(last.end, node.end);
   }
   return moveRangePastDecorators(node);
@@ -247,8 +247,8 @@ export function moveRangePastModifiers(node: Node): TextRange {
 export function moveRangePastDecorators(node: Node): TextRange {
   const modifiers = getModifiers(node);
   if (modifiers !== undefined)
-    for (let i = modifiers.nodes.length - 1; i >= 0; i--) {
-      const modifier = modifiers.nodes[i]!;
+    for (let i = modifiers.length - 1; i >= 0; i--) {
+      const modifier = modifiers.at(i)!;
       if (modifier instanceof Decorator) {
         if (!positionIsSynthesized(modifier.end)) return new TextRange(modifier.end, node.end);
         break;
@@ -272,8 +272,8 @@ export function getSetAccessorValueParameter(node: Node): Node | undefined {
 /** `T` of a rest parameter's `T[]` or `Array<T>`. */
 export function getRestParameterElementType(node: Node | undefined): Node | undefined {
   if (node instanceof ArrayTypeNode) return node.elementType;
-  if (node instanceof TypeReferenceNode && node.typeArguments !== undefined && node.typeArguments.nodes.length > 0)
-    return node.typeArguments.nodes[0]!;
+  if (node instanceof TypeReferenceNode && node.typeArguments !== undefined && node.typeArguments.length > 0)
+    return node.typeArguments.at(0)!;
   return undefined;
 }
 

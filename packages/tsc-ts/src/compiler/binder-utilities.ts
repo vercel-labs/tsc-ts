@@ -574,7 +574,7 @@ export function isConstAssertion(node: Node): boolean {
   if (!(type instanceof TypeReferenceNode)) return false;
   const typeArguments = (type as TypeReferenceNode).typeArguments;
   return (
-    (typeArguments === undefined || typeArguments.nodes.length === 0) &&
+    (typeArguments === undefined || typeArguments.length === 0) &&
     isIdentifierNamed((type as TypeReferenceNode).typeName, 'const')
   );
 }
@@ -650,15 +650,15 @@ export function isBindableStaticNameExpression(node: Node, excludeThisKeyword: b
 /** `Object.defineProperty(x, "name", descriptor)` with a bindable `x`. */
 export function isBindableObjectDefinePropertyCall(node: Node): boolean {
   if (!(node instanceof CallExpression)) return false;
-  const args = (node as CallExpression).arguments.nodes;
+  const args = (node as CallExpression).arguments;
   if (args.length !== 3) return false;
   const callee = (node as CallExpression).expression;
   return (
     callee instanceof PropertyAccessExpression &&
     isIdentifierNamed((callee as PropertyAccessExpression).expression, 'Object') &&
     getText((callee as PropertyAccessExpression).name) === 'defineProperty' &&
-    isStringOrNumericLiteralLike(args[1]!) &&
-    isBindableStaticNameExpression(args[0]!, true)
+    isStringOrNumericLiteralLike(args.slots[args.start + 1]!) &&
+    isBindableStaticNameExpression(args.slots[args.start + 0]!, true)
   );
 }
 
@@ -694,7 +694,7 @@ export function getAssignmentDeclarationKind(node: Node): JSDeclarationKind {
     (node.flags & NodeFlags.JavaScriptFile) !== 0 &&
     isBindableObjectDefinePropertyCall(node)
   ) {
-    const entityName = getArguments(node)!.nodes[0]!;
+    const entityName = getArguments(node)!.at(0)!;
     return isExportsIdentifier(entityName) || isModuleExportsAccessExpression(entityName)
       ? JSDeclarationKind.ObjectDefinePropertyExports
       : JSDeclarationKind.ObjectDefinePropertyValue;
@@ -710,7 +710,7 @@ export function isExpandoInitializer(declaration: Node, initializer: Node | unde
   if (initializer.kind === SyntaxKind.ClassExpression) return true;
   return (
     initializer.kind === SyntaxKind.ObjectLiteralExpression &&
-    getProperties(initializer)!.nodes.length === 0 &&
+    getProperties(initializer)!.length === 0 &&
     getType(declaration) === undefined
   );
 }
@@ -736,8 +736,8 @@ export function isVariableDeclarationInitializedToRequire(node: Node): boolean {
 function isRequireCallWithLiteral(node: Node): boolean {
   if (!(node instanceof CallExpression) || !isIdentifierNamed((node as CallExpression).expression, 'require'))
     return false;
-  const args = (node as CallExpression).arguments.nodes;
-  return args.length === 1 && isStringLiteralLike(args[0]!);
+  const args = (node as CallExpression).arguments;
+  return args.length === 1 && isStringLiteralLike(args.slots[args.start + 0]!);
 }
 
 /** A `@typedef` or `@callback` at the top level of a module. */
@@ -765,7 +765,7 @@ export function getNonAssignedNameOfDeclaration(declaration: Node): Node | undef
         }
         case JSDeclarationKind.ObjectDefinePropertyValue:
         case JSDeclarationKind.ObjectDefinePropertyExports:
-          return getArguments(declaration)!.nodes[1]!;
+          return getArguments(declaration)!.at(1)!;
       }
       return undefined;
     case SyntaxKind.ExportAssignment: {
@@ -856,8 +856,10 @@ export function getContainingClass(node: Node): Node | undefined {
 export function findConstructorDeclaration(node: Node): Node | undefined {
   const members = getMembers(node);
   if (members === undefined) return undefined;
-  for (const member of members.nodes)
+  for (let childIndex = 0, childList = members, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const member = childList.slots[childList.start + childIndex];
     if (member.kind === SyntaxKind.Constructor && !nodeIsMissing(getBody(member))) return member;
+  }
   return undefined;
 }
 
@@ -964,7 +966,14 @@ export function isPotentiallyExecutableNode(node: Node): boolean {
     if (node instanceof VariableStatement) {
       const list = (node as VariableStatement).declarationList;
       if ((getCombinedNodeFlags(list) & NodeFlags.BlockScoped) !== 0) return true;
-      for (const declaration of list.declarations.nodes) if (getInitializer(declaration) !== undefined) return true;
+      for (
+        let childIndex = 0, childList = list.declarations, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const declaration = childList.slots[childList.start + childIndex]!;
+        if (getInitializer(declaration) !== undefined) return true;
+      }
       return false;
     }
     return true;
@@ -1051,13 +1060,23 @@ export class StatementsByName {
     let byName = this.blocks.get(block);
     if (byName === undefined) {
       byName = new Map<string, Node[]>();
-      for (const statement of getStatements(block)!.nodes) {
+      for (
+        let childIndex = 0, childList = getStatements(block)!, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const statement = childList.slots[childList.start + childIndex]!;
         const declarationName = getName(statement);
         if (declarationName !== undefined) {
           if (declarationName.kind === SyntaxKind.Identifier)
             addStatementByName(byName, getText(declarationName), statement);
         } else if (statement instanceof VariableStatement) {
-          for (const declaration of (statement as VariableStatement).declarationList.declarations.nodes) {
+          for (
+            let childIndex = 0, childList = (statement as VariableStatement).declarationList.declarations;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const declaration = childList.slots[childList.start + childIndex]!;
             const name = getName(declaration);
             if (name !== undefined && name.kind === SyntaxKind.Identifier)
               addStatementByName(byName, getText(name), statement);
@@ -1130,7 +1149,12 @@ class ModuleInstanceStateComputer extends NodeVisitor {
         ) {
           let state = ModuleInstanceState.NonInstantiated;
           const specifierAncestors = withAncestor(withAncestor(ancestors, node), exportClause);
-          for (const specifier of getElements(exportClause)!.nodes) {
+          for (
+            let childIndex = 0, childList = getElements(exportClause)!;
+            childIndex < childList.length;
+            childIndex++
+          ) {
+            const specifier = childList.slots[childList.start + childIndex]!;
             const specifierState = this.forAliasTarget(specifier, specifierAncestors);
             if (specifierState > state) state = specifierState;
             if (state === ModuleInstanceState.Instantiated) return state;
@@ -1304,9 +1328,9 @@ function findOriginatingJSDocSatisfiesTag(file: SourceFile, node: SatisfiesExpre
       if (!(jsDoc instanceof JSDoc)) continue;
       const tagList = (jsDoc as JSDoc).tags;
       if (tagList === undefined) continue;
-      const tags = tagList.nodes;
+      const tags = tagList;
       for (let i = 0; i < tags.length; i++) {
-        const tag = tags[i]!;
+        const tag = tags.slots[tags.start + i]!;
         if (tag instanceof JSDocSatisfiesTag) {
           if (first === undefined) first = tag;
           const type = getType((tag as JSDocSatisfiesTag).typeExpression);
@@ -1357,8 +1381,8 @@ export function getErrorRangeForNode(file: SourceFile, node: Node): TextRange {
     case SyntaxKind.CaseClause:
     case SyntaxKind.DefaultClause: {
       const start = skipTrivia(text, node.pos);
-      const statements = getStatements(node)!.nodes;
-      return new TextRange(start, statements.length !== 0 ? statements[0]!.pos : node.end);
+      const statements = getStatements(node)!;
+      return new TextRange(start, statements.length !== 0 ? statements.slots[statements.start + 0]!.pos : node.end);
     }
     case SyntaxKind.ReturnStatement:
     case SyntaxKind.YieldExpression:

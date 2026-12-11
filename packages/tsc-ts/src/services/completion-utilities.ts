@@ -625,7 +625,7 @@ export function getArgumentInfoForCompletions(
 function templateArgumentCount(tag: Node): number {
   if (!(tag instanceof TaggedTemplateExpression)) return 1;
   const template = tag.template;
-  return template instanceof TemplateExpression ? template.templateSpans.nodes.length + 1 : 1;
+  return template instanceof TemplateExpression ? template.templateSpans.length + 1 : 1;
 }
 
 function getCallTypeArgumentList(node: Node): NodeList | undefined {
@@ -804,18 +804,30 @@ export function getAllSuperTypeNodes(node: Node): Node[] {
   const result: Node[] = [];
   if (node.kind === SyntaxKind.InterfaceDeclaration) {
     if (clauses !== undefined)
-      for (const clause of clauses.nodes)
+      for (
+        let childIndex = 0, childList = clauses, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const clause = childList.slots[childList.start + childIndex]!;
         if (clause instanceof HeritageClause && clause.token === SyntaxKind.ExtendsKeyword)
           result.push(...clause.types.nodes);
+      }
     return result;
   }
   if (isClassLike(node)) {
     const extendsElement = getClassExtendsHeritageElement(node);
     if (extendsElement !== undefined) result.push(extendsElement);
     if (clauses !== undefined)
-      for (const clause of clauses.nodes)
+      for (
+        let childIndex = 0, childList = clauses, childEnd = childList.length | 0;
+        childIndex < childEnd;
+        childIndex++
+      ) {
+        const clause = childList.slots[childList.start + childIndex]!;
         if (clause instanceof HeritageClause && clause.token === SyntaxKind.ImplementsKeyword)
           result.push(...clause.types.nodes);
+      }
   }
   return result;
 }
@@ -823,9 +835,11 @@ export function getAllSuperTypeNodes(node: Node): Node[] {
 export function getClassExtendsHeritageElement(node: Node): Node | undefined {
   const clauses = getHeritageClauses(node);
   if (clauses === undefined) return undefined;
-  for (const clause of clauses.nodes)
+  for (let childIndex = 0, childList = clauses, childEnd = childList.length | 0; childIndex < childEnd; childIndex++) {
+    const clause = childList.slots[childList.start + childIndex]!;
     if (clause instanceof HeritageClause && clause.token === SyntaxKind.ExtendsKeyword)
-      return clause.types.nodes.length > 0 ? clause.types.nodes[0] : undefined;
+      return clause.types.length > 0 ? clause.types.at(0) : undefined;
+  }
   return undefined;
 }
 

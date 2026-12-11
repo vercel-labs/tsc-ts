@@ -446,8 +446,8 @@ function diagnosticAtRange(file: SourceFile, node: Node, message: DiagnosticMess
 
 /** The root object of a config file. */
 export function getTsConfigObjectLiteral(file: SourceFile | undefined): ObjectLiteralExpression | undefined {
-  if (file === undefined || file.statements.nodes.length === 0) return undefined;
-  const statement = file.statements.nodes[0];
+  if (file === undefined || file.statements.length === 0) return undefined;
+  const statement = file.statements.at(0);
   if (statement instanceof ExpressionStatement && statement.expression instanceof ObjectLiteralExpression) {
     return statement.expression;
   }
@@ -461,7 +461,12 @@ export function findPropertyAssignment(
   key2 = '',
 ): PropertyAssignment | undefined {
   if (object === undefined) return undefined;
-  for (const property of object.properties.nodes) {
+  for (
+    let childIndex = 0, childList = object.properties, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const property = childList.slots[childList.start + childIndex]!;
     if (!(property instanceof PropertyAssignment)) continue;
     const name = propertyNameText(property.name);
     // `as`: scriptc loses instanceof narrowing of loop variables.
@@ -484,7 +489,12 @@ function diagnosticAtProjectReferenceProperty(
   let node: Node | undefined;
   const root = getTsConfigObjectLiteral(file);
   if (root !== undefined)
-    for (const property of root.properties.nodes) {
+    for (
+      let childIndex = 0, childList = root.properties, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const property = childList.slots[childList.start + childIndex]!;
       if (!(property instanceof PropertyAssignment) || propertyNameText(property.name) !== 'references') continue;
       const initializer = (property as PropertyAssignment).initializer;
       if (!(initializer instanceof ArrayLiteralExpression)) continue;
@@ -509,7 +519,12 @@ export function findTsConfigArrayElement(
 /** The string literal `value` in the array initializing `property`. */
 export function findArrayElement(property: PropertyAssignment | undefined, value: string): StringLiteral | undefined {
   if (property === undefined || !(property.initializer instanceof ArrayLiteralExpression)) return undefined;
-  for (const element of property.initializer.elements.nodes) {
+  for (
+    let childIndex = 0, childList = property.initializer.elements, childEnd = childList.length | 0;
+    childIndex < childEnd;
+    childIndex++
+  ) {
+    const element = childList.slots[childList.start + childIndex]!;
     if (element instanceof StringLiteral && element.text === value) return element;
   }
   return undefined;
@@ -847,7 +862,12 @@ class ConfigFileConverter {
     if (!(root instanceof ObjectLiteralExpression)) {
       // Error recovery may wrap the object in an array: use its first object, without reporting the root.
       if (root instanceof ArrayLiteralExpression) {
-        for (const element of root.elements.nodes) {
+        for (
+          let childIndex = 0, childList = root.elements, childEnd = childList.length | 0;
+          childIndex < childEnd;
+          childIndex++
+        ) {
+          const element = childList.slots[childList.start + childIndex]!;
           if (element instanceof ObjectLiteralExpression) {
             return this.convertObject(element as ObjectLiteralExpression, rootDeclaration);
           }
@@ -923,7 +943,12 @@ class ConfigFileConverter {
   private convertObject(node: ObjectLiteralExpression, objectOption: OptionDeclaration | undefined): JsonObject {
     const result = new JsonObject();
     const known = objectOption === undefined ? undefined : elementOptions(objectOption);
-    for (const element of node.properties.nodes) {
+    for (
+      let childIndex = 0, childList = node.properties, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       if (!(element instanceof PropertyAssignment)) {
         this.errors.push(diagnosticAtRange(this.file, element, Diagnostics.Property_assignment_expected));
         continue;

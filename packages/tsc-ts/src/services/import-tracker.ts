@@ -407,7 +407,12 @@ function getSearchesFromDirectImports(
 
   const searchForNamedImport = (namedBindings: Node | undefined): void => {
     if (namedBindings === undefined) return;
-    for (const element of getElements(namedBindings)!.nodes) {
+    for (
+      let childIndex = 0, childList = getElements(namedBindings)!, childEnd = childList.length | 0;
+      childIndex < childEnd;
+      childIndex++
+    ) {
+      const element = childList.slots[childList.start + childIndex]!;
       const name = getName(element)!;
       const propertyName = getPropertyName(element);
       if (!isNameMatch(textOf(propertyName ?? name))) continue;
