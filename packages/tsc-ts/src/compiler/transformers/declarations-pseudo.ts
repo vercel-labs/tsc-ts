@@ -429,7 +429,13 @@ export class PseudoChecker {
       } else candidate = body;
     }
     if (candidate !== undefined) {
-      if (!isContextuallyTyped(candidate)) return this.typeFromExpression(candidate);
+      if (!isContextuallyTyped(candidate)) {
+        const result = this.typeFromExpression(candidate);
+        // A returned expression whose type only the checker knows leaves the signature without a
+        // return type, so the error is reported on the signature, as tsc does. A type that reports
+        // what inside it needs inference is written as it is.
+        return isBareInferred(result) ? new InferredType((result as InferredType).expression, false, [fn]) : result;
+      }
       let type: Node | undefined = undefined;
       if (candidate.kind === SyntaxKind.TypeAssertionExpression || candidate.kind === SyntaxKind.AsExpression)
         type = getType(candidate);
