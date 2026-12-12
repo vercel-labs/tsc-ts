@@ -151,6 +151,18 @@ test('declarations evaluate enums and keep overload signatures', async () => {
   );
 });
 
+test('enum members with a negative zero initializer emit 0', async () => {
+  const { read } = await emit({
+    'e.ts': 'export enum E { A = -0, B = 0, C = -1, D = -0.5, F = -(0) }\n',
+  });
+  assert.equal(
+    read('e.d.ts'),
+    ['export declare enum E {', '    A = 0,', '    B = 0,', '    C = -1,', '    D = -0.5,', '    F = 0', '}', ''].join(
+      '\n',
+    ),
+  );
+});
+
 test('isolatedDeclarations reports types that need inference and blocks the output', async () => {
   const { read, stdout } = await emit(
     { 'c.ts': 'export function f() { return Math.random(); }\nexport const ok = 1;\n' },
