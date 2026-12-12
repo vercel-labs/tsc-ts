@@ -1915,7 +1915,7 @@ export class DeclarationTransformer extends Transformer {
     if (value === Infinity) return factory.createIdentifier('Infinity');
     if (value === -Infinity)
       return factory.created(new PrefixUnaryExpression(SyntaxKind.MinusToken, factory.createIdentifier('Infinity')));
-    if (value < 0 || (value === 0 && 1 / value < 0))
+    if (value < 0)
       return factory.created(
         new PrefixUnaryExpression(SyntaxKind.MinusToken, factory.createNumericLiteral(String(-value))),
       );
