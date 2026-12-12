@@ -3442,6 +3442,9 @@ function checkGrammarJSDocTypeInTypeScript(g: GrammarChecker, node: Node): void 
 
 /** The `resolution-mode` of import type attributes, as tsgo's `GetResolutionModeOverride`. */
 function getResolutionModeOverride(g: GrammarChecker, node: ImportAttributes, reportErrors: boolean): ModuleKind {
+  // A `resolution-mode` among other attributes is no override: tsc reports the type-only attribute
+  // error for that set of attributes and leaves the mode unset.
+  if (node.attributes.length !== 1) return ModuleKind.None;
   const attribute = resolutionModeAttribute(node);
   if (attribute === undefined) return ModuleKind.None;
   const value = attribute.value;
@@ -3457,10 +3460,15 @@ function getResolutionModeOverride(g: GrammarChecker, node: ImportAttributes, re
 function checkGrammarImportAttributes(g: GrammarChecker, declaration: Node): void {
   const node = getImportAttributes(declaration);
   if (node === undefined) return;
-  const isTypeOnly = isExclusivelyTypeOnlyImportOrExport(declaration) || declaration.kind === SyntaxKind.ImportType;
+  // An import type's attributes are only checked for their `resolution-mode`.
+  if (declaration.kind === SyntaxKind.ImportType) {
+    getResolutionModeOverride(g, node, true);
+    return;
+  }
+  const isTypeOnly = isExclusivelyTypeOnlyImportOrExport(declaration);
   const override = getResolutionModeOverride(g, node, isTypeOnly);
-  // Other checks don't apply to type-only imports and import types.
-  if (isTypeOnly) return;
+  // Other checks don't apply to a type-only import or export whose only attribute is `resolution-mode`.
+  if (isTypeOnly && override !== ModuleKind.None) return;
   const moduleKind = g.moduleKind;
   if (
     !(
@@ -3487,6 +3495,10 @@ function checkGrammarImportAttributes(g: GrammarChecker, declaration: Node): voi
       node,
       Diagnostics.Import_attributes_are_not_allowed_on_statements_that_compile_to_CommonJS_require_calls,
     );
+    return;
+  }
+  if (isTypeOnly) {
+    grammarErrorOnNode(g, node, Diagnostics.Import_attributes_cannot_be_used_with_type_only_imports_or_exports);
     return;
   }
   if (override !== ModuleKind.None)
