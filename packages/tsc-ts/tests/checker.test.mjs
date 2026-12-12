@@ -710,6 +710,26 @@ const cases = [
     ],
   },
   {
+    // A JavaScript extends clause writes no type arguments: its arity error points at the @extends
+    // tag that supplies them, one message for a single count and one for a range.
+    name: 'a JavaScript class extends a generic class without an @extends tag',
+    source: [
+      '// @allowJs: true',
+      '// @checkJs: true',
+      '// @filename: main.js',
+      '/** @template T */',
+      'class Base {}',
+      'class NeedsOne extends Base {}',
+      '/** @template T @template [U=string] */',
+      'class Defaulted {}',
+      'class NeedsOneOrTwo extends Defaulted {}',
+    ],
+    expected: [
+      "/input.js 8026 114 4 Expected Base<T> type arguments; provide these with an '@extends' tag.",
+      "/input.js 8027 209 9 Expected Defaulted<T, U>-1 type arguments; provide these with an '@extends' tag.",
+    ],
+  },
+  {
     // Both array literals pass the same list of element types to subtype reduction, which exceeds
     // its complexity limit on the first; the second reports it again rather than taking the first
     // expression's error type from a cache.
