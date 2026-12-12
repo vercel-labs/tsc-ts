@@ -527,7 +527,7 @@ function checkPropertyInitialization(c: Checker, node: Node): void {
     )
       continue;
     const prop = member as PropertyDeclaration;
-    if (prop.initializer !== undefined || prop.postfixToken !== undefined) continue;
+    if (prop.initializer !== undefined || prop.postfixToken?.kind === SyntaxKind.ExclamationToken) continue;
     const propName = prop.name;
     if (
       propName.kind !== SyntaxKind.Identifier &&
