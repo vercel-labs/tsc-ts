@@ -681,10 +681,16 @@ export function getTypeFromClassOrInterfaceReference(c: Checker, node: Node, sym
   const isJs = (node.flags & NodeFlags.JavaScriptFile) !== 0;
   const isJsImplicitAny = !c.noImplicitAny && isJs;
   if (!isJsImplicitAny && (numTypeArguments < minTypeArgumentCount || numTypeArguments > typeParameters.length)) {
+    // A `extends` clause in a JavaScript file supplies its type arguments in a JSDoc @extends tag.
+    const between = minTypeArgumentCount < typeParameters.length;
     const message =
-      minTypeArgumentCount < typeParameters.length
-        ? Diagnostics.Generic_type_0_requires_between_1_and_2_type_arguments
-        : Diagnostics.Generic_type_0_requires_1_type_argument_s;
+      isJs && node.kind === SyntaxKind.ExpressionWithTypeArguments
+        ? between
+          ? Diagnostics.Expected_0_1_type_arguments_provide_these_with_an_extends_tag
+          : Diagnostics.Expected_0_type_arguments_provide_these_with_an_extends_tag
+        : between
+          ? Diagnostics.Generic_type_0_requires_between_1_and_2_type_arguments
+          : Diagnostics.Generic_type_0_requires_1_type_argument_s;
     c.error(
       node,
       message,
