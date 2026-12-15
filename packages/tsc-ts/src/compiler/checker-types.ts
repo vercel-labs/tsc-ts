@@ -979,43 +979,58 @@ export class NamedMemberOrder {
 }
 
 /**
- * What the pending instantiations of a declared members table share whatever their mapper: the members in
- * table order, which of them are named (the others are skipped), and the members whose resolved type keeps
- * them under any instantiation (`keepsSymbolTypeUnderInstantiation`), found so far.
+ * The members of a class or interface, and of every instantiation of it, in layout order: its own named
+ * declared members in table order, then the members of each base type in the base's own layout order,
+ * the first member of a name keeping its place. Instantiations with the same source and base types share
+ * one layout, so the order of their properties is computed once rather than per instantiation.
  */
-export class DeclaredMemberPlan {
-  readonly table: SymbolTable;
-  /**
-   * Whether instantiations build the table eagerly: tsgo's table wouldn't be keyed by symbol names, or an
-   * own member could be replaced by an inherited one. The other fields are then incomplete.
-   */
-  readonly eager: boolean;
-  readonly members: Symbol[];
-  /** 1 for a named member, 0 for a skipped one, by position. */
-  readonly named: number[];
-  /** Bits by position: the member's type keeps it under instantiation. Set when found, never cleared. */
-  readonly keptByType: number[];
-  readonly hasOwnMembers: boolean;
-  readonly hasRequiredOwnMembers: boolean;
+export class MemberLayout {
+  readonly id: number;
+  /** The uninstantiated member symbols, in layout order: the properties of the type, before instantiation. */
+  readonly symbols: Symbol[];
+  /** Parallel to `symbols`: -1 for a locally declared member, else the index of the base type it comes from. */
+  readonly baseIndices: Int32Array;
+  /** The name positions, built on the first lookup of a layout with many members (`positions`). */
+  private positionsValue: Map<string, number> | undefined;
+  /** Whether any member of the layout is required, for `isWeakType` without instantiating a symbol. */
+  readonly hasRequiredProperty: boolean;
 
-  constructor(
-    table: SymbolTable,
-    eager: boolean,
-    members: Symbol[],
-    named: number[],
-    hasOwnMembers: boolean,
-    hasRequiredOwnMembers: boolean,
-  ) {
-    this.table = table;
-    this.eager = eager;
-    this.members = members;
-    this.named = named;
-    this.keptByType = [];
-    for (let i = 0; i < members.length; i += 32) this.keptByType.push(0);
-    this.hasOwnMembers = hasOwnMembers;
-    this.hasRequiredOwnMembers = hasRequiredOwnMembers;
+  constructor(id: number, symbols: Symbol[], baseIndices: Int32Array, hasRequiredProperty: boolean) {
+    this.id = id;
+    this.symbols = symbols;
+    this.baseIndices = baseIndices;
+    this.hasRequiredProperty = hasRequiredProperty;
+    this.positionsValue = undefined;
+  }
+
+  /**
+   * Name to position in `symbols`, or undefined when there are few members, where a scan is faster. Many
+   * layouts are resolved but never looked up by name; the map is built only when one is.
+   */
+  get positions(): Map<string, number> | undefined {
+    if (this.symbols.length <= layoutScanLimit) return undefined;
+    let positions = this.positionsValue;
+    if (positions === undefined) {
+      const symbols = this.symbols;
+      positions = new Map<string, number>();
+      for (let i = 0; i < symbols.length; i++) positions.set(symbols[i]!.name, i);
+      this.positionsValue = positions;
+    }
+    return positions;
+  }
+
+  /** The position in `symbols` of the member named `name`, or -1. */
+  find(name: string): number {
+    const positions = this.positions;
+    if (positions !== undefined) return positions.get(name) ?? -1;
+    const symbols = this.symbols;
+    for (let i = 0; i < symbols.length; i++) if (symbols[i]!.name === name) return i;
+    return -1;
   }
 }
+
+/** The most members of a layout that `find` scans instead of using a positions table. */
+const layoutScanLimit = 8;
 
 /** A type with members: object types, unions and intersections. */
 export class StructuredType extends Type {
@@ -1047,8 +1062,8 @@ export class StructuredType extends Type {
   }
 
   get members(): SymbolTable | undefined {
-    const pending = this.pendingMembers;
-    if (pending !== undefined) pending.materializeTable(this);
+    if (this.membersValue === undefined && this.pendingMembers !== undefined)
+      this.pendingMembers.materializeTable(this);
     return this.membersValue;
   }
 
@@ -1122,16 +1137,9 @@ export class InterfaceType extends TypeReference {
   declaredCallSignatures: Signature[];
   declaredConstructSignatures: Signature[];
   declaredIndexInfos: IndexInfo[];
-  /** Positions of the declared members by name, for lazily instantiated members of instantiations. */
-  declaredMemberPositions: Map<string, number> | undefined;
-  /** The property order of instantiations (`NamedMemberOrder`); null where it can't be cached. */
-  namedMemberOrder: NamedMemberOrder | null | undefined;
-  /** What pending instantiations of the declared members share (`DeclaredMemberPlan`). */
-  declaredMemberPlan: DeclaredMemberPlan | undefined;
-  /** The member states of the last pending instantiation of the type's members (`sharedStates`). */
-  lastMemberStates: number[] | undefined;
-  /** The property names of the last instantiation whose members table is built on demand. */
-  lastMemberNames: MemberNames | undefined;
+  /** The member layout of instantiations with no base types (`MemberLayout`), and the declared member count it was built for. */
+  zeroBaseLayout: MemberLayout | undefined;
+  zeroBaseLayoutCount: number;
   /** The references to a generic class, interface or tuple type, by their type arguments. */
   references: ReferenceCache | undefined;
   /** The checker that created the type, for `getBaseTypes()`. */
@@ -1141,11 +1149,8 @@ export class InterfaceType extends TypeReference {
     super(objectFlags, id, symbol);
     this.references = undefined;
     this.checking = undefined;
-    this.declaredMemberPositions = undefined;
-    this.namedMemberOrder = undefined;
-    this.declaredMemberPlan = undefined;
-    this.lastMemberStates = undefined;
-    this.lastMemberNames = undefined;
+    this.zeroBaseLayout = undefined;
+    this.zeroBaseLayoutCount = -1;
     this.allTypeParameters = emptyTypes;
     this.outerTypeParameterCount = 0;
     this.thisType = undefined;
