@@ -7,6 +7,44 @@ import { run } from './parser-cases.mjs';
 import { baseFlags, tsgo } from './emit-cases.mjs';
 import { tempDir } from './temp.mjs';
 
+/**
+ * Test cases whose declaration errors follow tsc rather than tsgo: a single return whose type the
+ * checker infers leaves the signature unannotated, which tsc 5.9 reports on the signature
+ * (TS9007/TS9008) while tsgo 7.1 reports the returned expression (TS9013/TS9039). The declaration
+ * test compares these units' errors with tsc instead, in 'isolatedDeclarations matches tsc on
+ * inferred return types'.
+ */
+export const isolatedDeclarationErrorDivergences = new Set([
+  'abstractPropertyInConstructor.ts',
+  'badTypeArguments.js',
+  'classAbstractSuperCalls.ts',
+  'computedPropertyNames41_ES5.ts',
+  'constAssertions.ts',
+  'constDeclarations-scopes.ts',
+  'constructorWithIncompleteTypeAnnotation.ts',
+  'declFileTypeAnnotationVisibilityErrorTypeLiteral.ts',
+  'declarationEmitTypeParameterNameShadowedInternally.ts',
+  'defineVariables_useDefineForClassFields.ts',
+  'file.tsx',
+  'for-of17.ts',
+  'genericCallWithObjectTypeArgsAndConstraints2.ts',
+  'iteratorSpreadInCall7.ts',
+  'jsxChildrenGenericContextualTypes.tsx',
+  'lib.js',
+  'linkTagEmit1.js',
+  'newTarget.es5.ts',
+  'noUnusedLocals_potentialPredicateUnusedParam.ts',
+  'objectRestNegative.ts',
+  'privateNameInInExpression.ts',
+  'propertyAccessOnTypeParameterWithConstraints.ts',
+  'protectedClassPropertyAccessibleWithinSubclass.ts',
+  'schemaCallableReturnMetadata.ts',
+  'simpleRecursionWithBaseCase1.ts',
+  'sourceMapValidationDestructuringForOfArrayBindingPatternDefaultValues.ts',
+  'sourceMapValidationDestructuringVariableStatementArrayBindingPatternDefaultValues3.ts',
+  'typeGuardsInFunctionAndModuleBlock.ts',
+]);
+
 /** Option sets compared by the corpus and the test. */
 export const declarationFlagSets = [
   ['declaration', ['--declaration', '--emitDeclarationOnly']],
