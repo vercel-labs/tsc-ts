@@ -2347,7 +2347,9 @@ export class Scanner {
         break;
       }
       const ch = chars[p];
-      if (isLineBreak(ch)) {
+      // Only a line feed or a carriage return ends the body: the reference scanner tests the byte at
+      // `p` rather than the character it starts, so a U+2028 or U+2029 in the pattern doesn't end it.
+      if (ch === CharacterCodes.lineFeed || ch === CharacterCodes.carriageReturn) {
         this.tokenFlags |= TokenFlags.Unterminated;
         break;
       }
