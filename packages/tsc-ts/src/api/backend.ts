@@ -115,6 +115,7 @@ import { type ApiCompilerOptions as CompilerOptions, compilerOptionsOf } from '.
 export type { ApiCompilerOptions as CompilerOptions } from '../library/options.js';
 import { checkedFileDiagnostics, type DiagnosticKind, programDiagnostics } from '../library/diagnostics.js';
 import {
+  CheckFlags,
   getDeclarations,
   getSymbolId,
   type Symbol as CompilerSymbol,
@@ -709,7 +710,30 @@ export class Project {
   }
 
   propertiesOfType(type: Type): Symbol[] {
-    return getPropertiesOfType(this.checker, type).slice();
+    const properties = getPropertiesOfType(this.checker, type);
+    // tsc 7.1's member layout of a class or interface without bases is its own declared members:
+    // the early-bound ones, then the late-bound ones (from computed names such as
+    // `[Symbol.iterator]`), even when their declaration file merges before the files of later
+    // members. A type with bases interleaves its base members, and an anonymous type, union or
+    // intersection has its own order; those replies keep the order the properties have.
+    const apparent = getApparentType(this.checker, type);
+    // The bases belong to the declared class or interface: an instantiation is a reference to it, whose
+    // target carries the base types.
+    const declared =
+      (apparent.flags & TypeFlags.Object) !== 0 && (apparent.objectFlags & ObjectFlags.Reference) !== 0
+        ? ((apparent as TypeReference).target as Type)
+        : apparent;
+    if (
+      (declared.flags & TypeFlags.Object) === 0 ||
+      (declared.objectFlags & ObjectFlags.ClassOrInterface) === 0 ||
+      getBaseTypes(this.checker, declared).length !== 0
+    )
+      return properties.slice();
+    const early: Symbol[] = [];
+    const late: Symbol[] = [];
+    for (const property of properties)
+      (property.checkFlags & CheckFlags.Late) !== 0 ? late.push(property) : early.push(property);
+    return late.length === 0 ? properties.slice() : early.concat(late);
   }
 
   apparentType(type: Type): Type | undefined {
