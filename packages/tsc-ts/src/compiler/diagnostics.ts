@@ -7,6 +7,7 @@ import { Locale, translations } from './diagnostic-locales.js';
 import { Diagnostics, messageCodes, messageFlags, messageKeys, messageTexts } from './diagnostic-messages.js';
 import { getPathComponentsRelativeTo, getPathFromPathComponents, isRootedDiskPath, pathIsAbsolute } from './path.js';
 import { computeLineOfPosition, computeLineStarts } from './scanner.js';
+import { internalSymbolNamePrefix } from './symbol.js';
 
 export { Diagnostics, Locale };
 export { parseLocale } from './locale.js';
@@ -126,10 +127,21 @@ export function formatMessage(text: string, args: readonly string[]): string {
   return result + text.slice(start);
 }
 
-/** Replaces lone surrogates with U+FFFD, as tsgo makes arguments valid UTF-8. */
+/** The code of the noncharacter that starts an internal symbol name. */
+const internalSymbolNamePrefixCode = internalSymbolNamePrefix.charCodeAt(0);
+
+/**
+ * An argument as tsgo makes it valid UTF-8: a lone surrogate becomes U+FFFD, and so does the
+ * noncharacter standing in for the invalid byte that starts an internal symbol name (0xFE in tsgo,
+ * which its `ToValidUTF8` replaces when it formats a message).
+ */
 function toWellFormed(text: string): string {
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
+    if (c === internalSymbolNamePrefixCode) {
+      text = text.slice(0, i) + '�' + text.slice(i + 1);
+      continue;
+    }
     if (c < 0xd800 || c > 0xdfff) continue;
     if (c <= 0xdbff && i + 1 < text.length) {
       const next = text.charCodeAt(i + 1);
