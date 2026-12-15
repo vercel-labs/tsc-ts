@@ -813,6 +813,24 @@ const cases = [
       "/input.ts 2322 186 1 Type 'number' is not assignable to type 'string'.",
     ],
   },
+  {
+    // A type-only import or export may carry only a `resolution-mode` attribute, so any other one reports
+    // the type-only error. The oracle skips every check of these attributes once the import is type-only.
+    name: 'type-only imports and exports with attributes that are not resolution-mode',
+    options: 'module=esnext,moduleResolution=bundler',
+    codes: ['2857'],
+    source: [
+      'import type { A } from "./a" with { type: "json" };',
+      'export type { B } from "./b" with { type: "json" };',
+      'import { type C } from "./c" with { type: "json" };',
+      'import type { D } from "./d" with { "resolution-mode": "import" };',
+    ],
+    expected: [
+      '/input.ts 2857 29 21 Import attributes cannot be used with type-only imports or exports.',
+      '/input.ts 2857 81 21 Import attributes cannot be used with type-only imports or exports.',
+    ],
+    differsFromOracle: true,
+  },
 ];
 
 test(
