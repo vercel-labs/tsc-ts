@@ -107,6 +107,20 @@ test('formatting with arguments matches tsgo', { skip }, async () => {
   console.log(`${formats.length} formatted messages`);
 });
 
+test('a formatted internal symbol name uses the replacement character', async () => {
+  // An internal symbol name starts with the byte tsgo makes invalid UTF-8, which it replaces with
+  // U+FFFD when it formats a message. tsc-ts stands in for that byte with a noncharacter, so a
+  // message naming an internal symbol, such as the missing parameter property of a destructuring
+  // parameter, prints the same replacement character.
+  const { formatMessage } = await import(pathToFileURL(join(compile(), 'compiler/diagnostics.js')).href);
+  assert.equal(
+    formatMessage('Property {0} is declared but its value is never read.', ['\uFFFEmissing']),
+    'Property \uFFFDmissing is declared but its value is never read.',
+  );
+  // The noncharacter can only stand in for that byte, wherever it appears in an argument.
+  assert.equal(formatMessage('Type {0}', ['\uFFFEtype\uFFFE@fn@1']), 'Type \uFFFDtype\uFFFD@fn@1');
+});
+
 /** Language, script and region subtags to combine, from the locale tables. */
 function localeCorpus() {
   const source = readFileSync(join(root, 'src/compiler/locale-data.ts'), 'utf8');
