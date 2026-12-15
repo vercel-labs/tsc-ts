@@ -40,6 +40,7 @@ import {
 } from '../compiler/tsc-compile.js';
 import { buildWithThreads } from '../compiler/tsc-build.js';
 import { watch, watchBuild, watchRestart } from '../compiler/tsc-watch.js';
+import { decodeText } from '../library/disk.js';
 
 /** What a directory entry is (`NodeSystem.getAccessibleEntries`). */
 const enum EntryKind {
@@ -98,7 +99,7 @@ class NodeSystem extends System {
   readFile(path: string): string | undefined {
     if (isNetworkPath(path)) return undefined;
     try {
-      return readFileSync(this.toOsPath(path), 'utf8');
+      return decodeText(readFileSync(this.toOsPath(path)));
     } catch {
       return undefined;
     }
