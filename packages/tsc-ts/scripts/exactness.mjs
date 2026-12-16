@@ -8,7 +8,10 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
 
 export const timeout = 900_000;
-const time = existsSync('/usr/bin/time') ? '/usr/bin/time' : undefined;
+const time =
+  spawnSync('/usr/bin/time', ['-f', '%e %M', '-o', '/dev/null', '/bin/true'], { stdio: 'ignore' }).status === 0
+    ? '/usr/bin/time'
+    : undefined;
 
 /** The value of `--name` in `args`, or `fallback`. */
 export function option(args, name, fallback) {
