@@ -448,6 +448,11 @@ export class LazyLayoutMembers extends PendingMembers {
   readonly baseTypes: Type[];
   /** The instantiated member at each position, set as members are read. */
   slots: (Symbol | undefined)[] | undefined;
+  /**
+   * The materialized properties, in layout order, once every member is in them: the slots are then
+   * dropped, since a position in `properties` is its position in the layout.
+   */
+  properties: Symbol[] | undefined;
   /** Whether every member has been instantiated into `propertiesValue`. */
   propertiesResolved: boolean;
 
@@ -458,6 +463,7 @@ export class LazyLayoutMembers extends PendingMembers {
     this.mapper = mapper;
     this.baseTypes = baseTypes;
     this.slots = undefined;
+    this.properties = undefined;
     this.propertiesResolved = false;
   }
 
@@ -480,6 +486,8 @@ export class LazyLayoutMembers extends PendingMembers {
   }
 
   getPropertyAt(index: number): Symbol | undefined {
+    const properties = this.properties;
+    if (properties !== undefined) return properties[index];
     const slots = this.slots;
     if (slots !== undefined) {
       const known = slots[index];
@@ -492,7 +500,8 @@ export class LazyLayoutMembers extends PendingMembers {
         ? this.mapper !== undefined
           ? instantiateSymbol(this.c, symbol, this.mapper)
           : symbol
-        : getPropertyOfTypeEx(this.c, this.baseTypes[baseIndex]!, symbol.name, true, false);
+        : (getBaseLayoutMember(this.c, this.baseTypes[baseIndex]!, symbol.name) ??
+          getPropertyOfTypeEx(this.c, this.baseTypes[baseIndex]!, symbol.name, true, false));
     if (member === undefined) return undefined;
     const target = slots !== undefined ? slots : this.allocateSlots();
     target[index] = member;
@@ -503,14 +512,23 @@ export class LazyLayoutMembers extends PendingMembers {
     if (this.propertiesResolved) return;
     const count = this.layout.symbols.length;
     let properties: Symbol[] | undefined;
+    let complete = true;
     for (let i = 0; i < count; i++) {
       const member = this.getPropertyAt(i);
-      if (member === undefined) continue;
+      if (member === undefined) {
+        complete = false;
+        continue;
+      }
       if (properties === undefined) properties = [];
       properties.push(member);
     }
     t.propertiesValue = properties ?? emptySymbols;
     this.propertiesResolved = true;
+    if (complete) {
+      // The properties are the layout in order, so a position in them is its position in the layout.
+      this.properties = t.propertiesValue;
+      this.slots = undefined;
+    }
   }
 
   materializeTable(t: StructuredType): void {
@@ -518,6 +536,22 @@ export class LazyLayoutMembers extends PendingMembers {
     this.materialize(t);
     t.membersValue = new Map(t.propertiesValue.map((p) => [p.name, p]));
   }
+}
+
+/**
+ * The property `name` of `base`, read from the base's own layout when it has one: the same symbol
+ * `getPropertyOfType` would return, without reducing the apparent type and looking the name up again.
+ */
+function getBaseLayoutMember(c: Checker, base: Type, name: string): Symbol | undefined {
+  if ((base.flags & TypeFlags.Object) === 0) return undefined;
+  const resolved =
+    (base.objectFlags & ObjectFlags.MembersResolved) !== 0
+      ? (base as StructuredType)
+      : resolveStructuredTypeMembers(c, base);
+  const pending = resolved.pendingMembers;
+  if (!(pending instanceof LazyLayoutMembers)) return undefined;
+  const index = pending.layout.find(name);
+  return index < 0 ? undefined : pending.getPropertyAt(index);
 }
 
 // ---- Lazily instantiated members
