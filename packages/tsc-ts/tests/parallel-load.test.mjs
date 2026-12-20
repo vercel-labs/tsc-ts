@@ -21,7 +21,7 @@ const load = (path) => import(pathToFileURL(join(out, path)).href);
 const { createNodeSystem, parseThreadOfCommandLine } = await load('drivers/node-system.js');
 const { executeCommandLine } = await load('compiler/tsc-cli.js');
 const { CheckedProgram } = await load('compiler/program-checker.js');
-const { ParseQueue, parallelParse } = await load('compiler/parallel-parse.js');
+const { ParseQueue, parallelParse, clearPreparedFiles } = await load('compiler/parallel-parse.js');
 const { PackageJsonLookup } = await load('compiler/package-json.js');
 const { useLazyJSDocTable } = await load('compiler/parser.js');
 const { parseLocale } = await load('compiler/diagnostics.js');
@@ -35,6 +35,9 @@ const { Program } = await load('compiler/program.js');
 const Root = 0;
 const Library = 2;
 const AutomaticTypes = 3;
+
+assignSymbolIdsAtCreation();
+useLazyJSDocTable();
 
 function project() {
   const dir = tempDir('tsc-ts-parallel-load-project-');
@@ -108,6 +111,7 @@ function describe(program) {
 }
 
 test('the program takes what parse threads found loading their files and is the same program', () => {
+  clearPreparedFiles();
   const dir = project();
   const args = ['-p', dir];
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), args);
@@ -115,8 +119,6 @@ test('the program takes what parse threads found loading their files and is the 
   const expected = describe(plain.program);
 
   // Load every file ahead on one parse thread object, as startParallelParse hands them out.
-  assignSymbolIdsAtCreation();
-  useLazyJSDocTable();
   const thread = parseThreadOfCommandLine(args, join(dir, 'tsconfig.json'), bundledLibs);
   const queue = new ParseQueue();
   for (const name of ['src/a.ts', 'src/b.tsx', 'src/ref.ts']) queue.push(Root, join(dir, name), 0);
@@ -171,8 +173,6 @@ test('the program takes what parse threads found loading their files and is the 
 // the loader took before the program loaded.
 function loadBatchByBatch(dir, libraries) {
   const args = ['-p', dir];
-  assignSymbolIdsAtCreation();
-  useLazyJSDocTable();
   const sys = createNodeSystem(bundledLibs, '');
   const fs = new CachedFileSystem(new SystemFileSystem(sys));
   const errors = [];
@@ -211,7 +211,7 @@ function loadBatchByBatch(dir, libraries) {
 
 test('a program loaded batch by batch while files are prepared is the same program', () => {
   const dir = project();
-  clearPrepared();
+  clearPreparedFiles();
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), ['-p', dir]);
   assert.equal(plain.kind, 'compile');
   const expected = describe(plain.program);
@@ -249,7 +249,7 @@ test('a program loaded batch by batch is the same program when files are reached
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
   }
-  clearPrepared();
+  clearPreparedFiles();
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), ['-p', dir]);
   assert.equal(plain.kind, 'compile');
   const expected = describe(plain.program);
@@ -281,7 +281,7 @@ test('walking ahead does not wait for a JavaScript file past maxNodeModuleJsDept
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
   }
-  clearPrepared();
+  clearPreparedFiles();
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), ['-p', dir]);
   assert.equal(plain.kind, 'compile');
   const expected = describe(plain.program);
@@ -291,15 +291,6 @@ test('walking ahead does not wait for a JavaScript file past maxNodeModuleJsDept
   assert.equal(takenAhead, program.getSourceFiles().length);
   assert.equal(describe(program), expected);
 });
-
-function clearPrepared() {
-  parallelParse.files.clear();
-  parallelParse.used = 0;
-  parallelParse.missed = 0;
-  parallelParse.unprepared = 0;
-  parallelParse.taken.clear();
-  parallelParse.packageJsons.length = 0;
-}
 
 test('a source file of a referenced project loaded ahead queues the file it is redirected to', () => {
   const dir = tempDir('tsc-ts-parallel-load-references-');
@@ -322,11 +313,7 @@ test('a source file of a referenced project loaded ahead queues the file it is r
     writeFileSync(join(dir, name), text);
   }
   const args = ['-p', join(dir, 'app')];
-  parallelParse.files.clear();
-  parallelParse.used = 0;
-  parallelParse.missed = 0;
-  parallelParse.unprepared = 0;
-  parallelParse.packageJsons.length = 0;
+  clearPreparedFiles();
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), args);
   assert.equal(plain.kind, 'compile');
   const expected = describe(plain.program);
@@ -430,18 +417,11 @@ test('a program with a redirect to another copy of a package takes the parse thr
     writeFileSync(join(dir, name), text);
   }
   const args = ['-p', dir];
-  parallelParse.files.clear();
-  parallelParse.used = 0;
-  parallelParse.missed = 0;
-  parallelParse.unprepared = 0;
-  parallelParse.taken.clear();
-  parallelParse.packageJsons.length = 0;
+  clearPreparedFiles();
   const plain = executeCommandLine(createNodeSystem(bundledLibs, ''), args);
   assert.equal(plain.kind, 'compile');
   const expected = describe(plain.program);
 
-  assignSymbolIdsAtCreation();
-  useLazyJSDocTable();
   const thread = parseThreadOfCommandLine(args, join(dir, 'tsconfig.json'), bundledLibs);
   const queue = new ParseQueue();
   queue.push(Root, join(dir, 'src/main.ts'), 0);

@@ -15,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { scriptcDist, scriptcProtocolSkip, tscTs, tscTsMissing } from './toolchain.mjs';
 import { tempDir } from './temp.mjs';
@@ -36,8 +36,9 @@ function toolchain(marker) {
   const manifestPath = join(root, 'bin/scriptc.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const scope = dirname(dirname(source));
-  manifest.llvm_package = join(scope, `llvm-${manifest.target}`);
-  manifest.runtime_pack = join(scope, `runtime-${manifest.target}`);
+  const platform = basename(dirname(source)).slice('cli-'.length);
+  manifest.llvm_package = join(scope, `llvm-${platform}`);
+  manifest.runtime_pack = join(scope, `runtime-${platform}`);
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   const link = (from, to, skipName) => {
     mkdirSync(to, { recursive: true });
