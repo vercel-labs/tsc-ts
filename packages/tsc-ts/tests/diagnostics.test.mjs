@@ -117,8 +117,23 @@ test('a formatted internal symbol name uses the replacement character', async ()
     formatMessage('Property {0} is declared but its value is never read.', ['\uFFFEmissing']),
     'Property \uFFFDmissing is declared but its value is never read.',
   );
-  // The noncharacter can only stand in for that byte, wherever it appears in an argument.
-  assert.equal(formatMessage('Type {0}', ['\uFFFEtype\uFFFE@fn@1']), 'Type \uFFFDtype\uFFFD@fn@1');
+  // A generated name embeds another internal name after its marker, and every prefix in it is the byte.
+  assert.equal(formatMessage('Type {0}', ['\uFFFE@\uFFFEtype@1']), 'Type \uFFFD@\uFFFDtype@1');
+});
+
+test('a U+FFFE from user source is not an internal symbol name prefix', async () => {
+  // `const s: "\uFFFE" = 1;` prints the literal's text, which tsgo leaves alone: U+FFFE is valid UTF-8
+  // there, and only the invalid prefix byte of a generated internal symbol name becomes U+FFFD.
+  const { formatMessage } = await import(pathToFileURL(join(compile(), 'compiler/diagnostics.js')).href);
+  assert.equal(
+    formatMessage("Type '{0}' is not assignable to type '{1}'.", ['1', '"\uFFFE"']),
+    "Type '1' is not assignable to type '\"\uFFFE\"'.",
+  );
+  // Only an argument that starts with the prefix is a generated internal symbol name.
+  assert.equal(formatMessage('Type {0}', ['a\uFFFEb']), 'Type a\uFFFEb');
+  assert.equal(formatMessage('Type {0}', ['"a\uFFFEb"']), 'Type "a\uFFFEb"');
+  // A lone surrogate in user source is not valid UTF-8 either, so tsgo replaces it.
+  assert.equal(formatMessage('Type {0}', ['a\uD800b']), 'Type a\uFFFDb');
 });
 
 /** Language, script and region subtags to combine, from the locale tables. */

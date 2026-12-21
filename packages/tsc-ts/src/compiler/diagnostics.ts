@@ -132,14 +132,19 @@ const internalSymbolNamePrefixCode = internalSymbolNamePrefix.charCodeAt(0);
 
 /**
  * An argument as tsgo makes it valid UTF-8: a lone surrogate becomes U+FFFD, and so does the
- * noncharacter standing in for the invalid byte that starts an internal symbol name (0xFE in tsgo,
- * which its `ToValidUTF8` replaces when it formats a message).
+ * noncharacter standing in for the invalid byte of an internal symbol name (0xFE in tsgo, which its
+ * `ToValidUTF8` replaces when it formats a message). A U+FFFE from user source, such as the text of a
+ * string literal type, is valid UTF-8 there and stays.
  */
 function toWellFormed(text: string): string {
+  // Only a name that starts with the prefix is generated, and only a generated name holds prefixes that
+  // stand for that byte: names embed other internal names after their markers (`\uFFFE@` and a name), so
+  // every prefix in a generated name is one of the byte's.
+  const internalName = text.charCodeAt(0) === internalSymbolNamePrefixCode;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     if (c === internalSymbolNamePrefixCode) {
-      text = text.slice(0, i) + '�' + text.slice(i + 1);
+      if (internalName) text = text.slice(0, i) + '�' + text.slice(i + 1);
       continue;
     }
     if (c < 0xd800 || c > 0xdfff) continue;
