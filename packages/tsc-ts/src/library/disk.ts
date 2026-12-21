@@ -24,6 +24,12 @@ export function diskReadFile(path: string): string | undefined {
   } catch {
     return undefined;
   }
+  return decodeText(bytes);
+}
+
+// Decodes a file's bytes as text: a UTF-16 byte order mark selects UTF-16, and a UTF-8 one is dropped, so
+// positions and line text match the file without its mark, as tsc reads it.
+export function decodeText(bytes: Uint8Array): string {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe)
     return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return utf16be(bytes.subarray(2));
