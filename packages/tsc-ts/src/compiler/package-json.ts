@@ -739,7 +739,8 @@ interface Comparator {
 /** Alternatives (`||`) of comparator sets that must all hold. */
 export type VersionRange = readonly (readonly Comparator[])[];
 
-const TYPESCRIPT_VERSION: Version = { major: 7, minor: 0, patch: 2, prerelease: [] };
+/** The compiler version `typesVersions` keys and `types@` conditions are matched against. */
+const TYPESCRIPT_VERSION: Version = compilerVersion();
 const VERSION_ZERO: Version = { major: 0, minor: 0, patch: 0, prerelease: ['0'] };
 const PRERELEASE_ZERO: readonly string[] = ['0'];
 
@@ -985,6 +986,13 @@ function parsePartial(text: string): PartialVersion | undefined {
 
 function isWildcard(text: string): boolean {
   return text === '*' || text === 'x' || text === 'X';
+}
+
+/** `typeScriptVersion` as a version ranges compare against, prerelease included. */
+function compilerVersion(): Version {
+  const parsed = parsePartial(typeScriptVersion);
+  if (parsed === undefined) throw new Error('Invalid compiler version ' + typeScriptVersion);
+  return parsed.version;
 }
 
 export function versionRangeMatches(range: VersionRange, version: Version): boolean {

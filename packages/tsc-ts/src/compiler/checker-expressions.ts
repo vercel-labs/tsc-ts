@@ -1625,7 +1625,7 @@ function isPropertyWithoutInitializer(node: Node): boolean {
   return (
     node.kind === SyntaxKind.PropertyDeclaration &&
     !hasSyntacticModifier(node, ModifierFlags.Abstract) &&
-    (node as PropertyDeclaration).postfixToken === undefined &&
+    (node as PropertyDeclaration).postfixToken?.kind !== SyntaxKind.ExclamationToken &&
     getInitializer(node) === undefined
   );
 }

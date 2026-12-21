@@ -64,8 +64,10 @@ import {
   IndexInfo,
   IntrinsicType,
   LiteralType,
+  MemberLayout,
   MemberNames,
   NamedMemberOrder,
+  ResolvingObjectType,
   NodeLinks,
   ObjectFlags,
   ObjectType,
@@ -413,6 +415,12 @@ export class Checker implements TypeChecking {
   signatureCount = 0;
   /** Transient symbols the checker created (statistics), as tsgo's `Checker.SymbolCount`. */
   symbolCount = 0;
+  /** The class or interface types whose members are being resolved (`resolveObjectTypeMembers`). */
+  readonly resolvingObjectTypeStack: ResolvingObjectType[] = [];
+  /** The member layouts of instantiations, by source and base types (`getMemberLayout`). */
+  readonly memberLayoutCache = new Map<string, MemberLayout>();
+  /** The id of the next `MemberLayout`. */
+  memberLayoutCount = 0;
   /** Positions of members by name in the tables and lists that lazily instantiated members come from. */
   readonly memberPositionsInLists = new Map<Symbol[], Map<string, number>>();
   /** The property names of the last instantiation of each such list whose table is built on demand. */
@@ -1270,6 +1278,7 @@ export function disposeChecker(c: Checker): void {
   }
   c.mergedSymbolIds.clear();
   c.sharedSymbolCopies.clear();
+  c.memberLayoutCache.clear();
   c.memberPositionsInLists.clear();
   c.memberNamesOfLists.clear();
   c.namedMemberOrdersOfLists.clear();
