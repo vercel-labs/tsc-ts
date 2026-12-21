@@ -100,6 +100,28 @@ const cases = [
     ],
   },
   {
+    // Only an exclamation token exempts a property from strict initialization: an optional
+    // auto-accessor has no initializer either, so it reports TS2564 and TS2565 like a required one.
+    name: 'optional auto-accessors are checked for initialization',
+    source: [
+      'class A {',
+      '  accessor y?: string;',
+      '  constructor() { this.y.length; }',
+      '}',
+      'class B {',
+      '  accessor z!: string;',
+      '  accessor w?: string = "";',
+      '  constructor() { this.z.length; }',
+      '}',
+    ],
+    expected: [
+      "/input.ts 2564 21 1 Property 'y' has no initializer and is not definitely assigned in the constructor.",
+      "/input.ts 1276 22 1 An 'accessor' property cannot be declared optional.",
+      "/input.ts 2565 56 1 Property 'y' is used before being assigned.",
+      "/input.ts 1276 115 1 An 'accessor' property cannot be declared optional.",
+    ],
+  },
+  {
     name: 'unresolved names with suggestions',
     source: ['const count = 1;', 'cuont;'],
     expected: ["/input.ts 2552 17 5 Cannot find name 'cuont'. Did you mean 'count'?"],
