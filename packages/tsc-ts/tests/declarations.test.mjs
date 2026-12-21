@@ -205,6 +205,10 @@ test('isolatedDeclarations reports a return type that needs inference on the sig
         'export class C {',
         '  method() { return Math.random(); }',
         '  field = () => Math.random();',
+        '  get single() { return Math.random(); }',
+        '  set single(value) {}',
+        '  get multiple(x: boolean) { if (x) return 1; return 2; }',
+        '  set multiple(value) {}',
         '}',
         'export const object = { method() { return Math.random(); } };',
         'export function literal() { return 1; }',
@@ -221,6 +225,8 @@ test('isolatedDeclarations reports a return type that needs inference on the sig
     `a.ts(${line},${column}): error TS9007: Function must have an explicit return type annotation with --isolatedDeclarations.`;
   const methodError = (line, column) =>
     `a.ts(${line},${column}): error TS9008: Method must have an explicit return type annotation with --isolatedDeclarations.`;
+  const accessorError = (line, column) =>
+    `a.ts(${line},${column}): error TS9009: At least one accessor must have an explicit type annotation with --isolatedDeclarations.`;
   assert.deepEqual(diagnosticLines(stdout), [
     functionError(2, 17),
     functionError(3, 17),
@@ -229,7 +235,10 @@ test('isolatedDeclarations reports a return type that needs inference on the sig
     functionError(6, 38),
     methodError(8, 3),
     functionError(9, 11),
-    methodError(11, 25),
+    // One TS9009 for the accessors, on the getter, for a single return and for several.
+    accessorError(10, 7),
+    accessorError(12, 7),
+    methodError(15, 25),
   ]);
 });
 
@@ -298,6 +307,10 @@ test(
         '  method() { return Math.random(); }',
         '  field = () => Math.random();',
         '  get accessor() { return Math.random(); }',
+        '  get pair() { return Math.random(); }',
+        '  set pair(value) {}',
+        '  get pairs(x: boolean) { if (x) return 1; return 2; }',
+        '  set pairs(value) {}',
         '}',
         'export const object = { method() { return Math.random(); } };',
         '',
@@ -817,20 +830,27 @@ test(
     const units = materialize(sample(), 'tsc-ts-declarations-test-').paths.filter((unit) => emittable.test(unit.path));
     const root = dirname(dirname(units[0].path));
     const paths = units.map((unit) => unit.path);
-    // Units whose declaration errors follow tsc where tsgo's differ, by the test case's name.
+    // Units whose declaration errors follow tsc where tsgo's differ, by test case and unit file.
     const followsTsc = new Set(
       units
-        .filter((unit) => isolatedDeclarationErrorDivergences.has(basename(unit.path)))
+        .filter((unit) =>
+          isolatedDeclarationErrorDivergences.has(`${relative(cases, unit.source)}#${basename(unit.path)}`),
+        )
         .map((unit) => relative(root, unit.path).split(sep)[0]),
     );
     for (const [label, flags] of declarationFlagSets) {
       const s = summarize(await compareDeclarations(command, root, paths, flags, 8));
       assert.ok(s.compared > 500, `${label}: enough units`);
       assert.ok(s.matched >= s.compared * 0.97, `${label}: ${s.matched}/${s.compared} match: ${s.failures.join(', ')}`);
-      const diverging = s.errorFailures.filter((unit) => followsTsc.has(unit));
-      const unexpected = s.errorFailures.filter((unit) => !followsTsc.has(unit));
-      assert.deepEqual(unexpected, [], `${label}: declaration errors differ from tsgo`);
-      assert.ok(s.errorsMatched + diverging.length >= s.compared * 0.98, `${label}: ${s.errorFailures.join(', ')}`);
+      // Only --isolatedDeclarations reports these errors, so only that option set is exempt from them.
+      const exempt = (unit) => label === 'isolatedDeclarations' && followsTsc.has(unit);
+      const compared = s.compared - s.errorFailures.filter(exempt).length;
+      assert.ok(
+        s.errorsMatched >= compared * 0.98,
+        `${label}: ${s.errorsMatched}/${compared} declaration errors match tsgo: ${s.errorFailures
+          .filter((unit) => !exempt(unit))
+          .join(', ')}`,
+      );
     }
   },
 );

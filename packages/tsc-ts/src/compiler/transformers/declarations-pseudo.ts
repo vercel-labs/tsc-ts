@@ -290,10 +290,8 @@ export class PseudoChecker {
     if (getter !== undefined) {
       const result = this.createReturnFromSignature(getter);
       if (result instanceof InferredType && result.errorNodes.length === 0) {
-        // The error is reported on the accessors.
-        const errorNodes = [getter];
-        if (accessors.setAccessor !== undefined) errorNodes.push(accessors.setAccessor);
-        return new InferredType(result.expression, result.isSignatureReturn, errorNodes);
+        // The error is reported once on the getter, as tsc does, whichever accessor reached here.
+        return new InferredType(result.expression, result.isSignatureReturn, [getter]);
       }
       return result;
     }
