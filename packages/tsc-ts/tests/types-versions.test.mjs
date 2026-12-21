@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { tempDir } from './temp.mjs';
+import { pathToFileURL } from 'node:url';
+import { compileSources, tempDir } from './temp.mjs';
 import { typescriptLib, tscTs, tscTsMissing } from './toolchain.mjs';
 
 const tsgo = resolve('../tsgo/dist/tsgo');
@@ -95,6 +96,19 @@ const cases = [
     resolved: 'new.d.ts',
   },
 ];
+
+test('versionRangeIncludesTypeScript compares the compiler version including prerelease', async () => {
+  const out = compileSources('tsc-ts-types-versions-unit-', ['compiler/package-json.ts']);
+  const { versionRangeIncludesTypeScript } = await import(pathToFileURL(join(out, 'compiler/package-json.js')).href);
+  assert.equal(versionRangeIncludesTypeScript('<=7.0'), false);
+  assert.equal(versionRangeIncludesTypeScript('~7.0'), false);
+  assert.equal(versionRangeIncludesTypeScript('>=7.1'), true);
+  assert.equal(versionRangeIncludesTypeScript('<7.1'), false);
+  assert.equal(versionRangeIncludesTypeScript('>=7.1.1-rc'), true);
+  assert.equal(versionRangeIncludesTypeScript('>7.1.1-rc'), false);
+  assert.equal(versionRangeIncludesTypeScript('=7.1.1'), false);
+  assert.equal(versionRangeIncludesTypeScript('=7.1.1-rc'), true);
+});
 
 test(
   'typesVersions keys and types@ conditions match the compiler version like tsgo',
