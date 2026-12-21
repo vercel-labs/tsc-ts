@@ -730,6 +730,19 @@ const cases = [
     ],
   },
   {
+    name: 'a TypeScript class extends a generic class without type arguments',
+    source: [
+      'class Base<T> {}',
+      'class NeedsOne extends Base {}',
+      'class Defaulted<T, U = string> {}',
+      'class NeedsOneOrTwo extends Defaulted {}',
+    ],
+    expected: [
+      "/input.ts 2314 40 4 Generic type 'Base<T>' requires 1 type argument(s).",
+      "/input.ts 2707 110 9 Generic type 'Defaulted<T, U>' requires between 1 and 2 type arguments.",
+    ],
+  },
+  {
     // Both array literals pass the same list of element types to subtype reduction, which exceeds
     // its complexity limit on the first; the second reports it again rather than taking the first
     // expression's error type from a cache.
