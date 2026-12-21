@@ -39,28 +39,26 @@ function rescannedLiterals(output) {
     .map((line) => line.slice(line.lastIndexOf(' ') + 1));
 }
 
-test(
-  'a regular expression body spans a line or paragraph separator',
-  { skip: !existsSync(oracle) && 'needs upstream sources and the scan oracle' },
-  async () => {
-    const out = compileSources('tsc-ts-scan-regex-', ['drivers/scan.ts']);
-    const driver = [process.execPath, join(out, 'drivers/scan.js')];
-    const file = join(tempDir('tsc-ts-scan-regex-case-'), 'case.ts');
-    writeFileSync(file, source);
+test('a regular expression body spans a line or paragraph separator', async () => {
+  const out = compileSources('tsc-ts-scan-regex-', ['drivers/scan.ts']);
+  const driver = [process.execPath, join(out, 'drivers/scan.js')];
+  const file = join(tempDir('tsc-ts-scan-regex-case-'), 'case.ts');
+  writeFileSync(file, source);
+  // A separator inside the body leaves the literal whole; a line feed or carriage return ends it.
+  const literals = rescannedLiterals(await run([...driver, file, '--rescan', '--full']));
+  for (const value of ['"/x\\u2028y/"', '"/x\\u2029y/"', '"/[x\\u2028y]/"', '"/x\\u2028y/g"']) {
+    assert.ok(literals.includes(value), `${value} is one literal: ${JSON.stringify(literals)}`);
+  }
+  assert.equal(
+    literals.filter((value) => value === '"/x"').length,
+    2,
+    `a line feed and a carriage return end the body: ${JSON.stringify(literals)}`,
+  );
+  if (existsSync(oracle)) {
     // Tokens, values, flags and scanner errors, in the modes that rescan a slash token.
     for (const flags of [['--rescan'], ['--rescan', '--full'], ['--rescan', '--trivia']]) {
       const [mine, theirs] = await Promise.all([run([...driver, file, ...flags]), run([oracle, file, ...flags])]);
       assert.equal(mine, theirs, `scan ${flags.join(' ')}`);
     }
-    // A separator inside the body leaves the literal whole; a line feed or carriage return ends it.
-    const literals = rescannedLiterals(await run([...driver, file, '--rescan', '--full']));
-    for (const value of ['"/x\\u2028y/"', '"/x\\u2029y/"', '"/[x\\u2028y]/"', '"/x\\u2028y/g"']) {
-      assert.ok(literals.includes(value), `${value} is one literal: ${JSON.stringify(literals)}`);
-    }
-    assert.equal(
-      literals.filter((value) => value === '"/x"').length,
-      2,
-      `a line feed and a carriage return end the body: ${JSON.stringify(literals)}`,
-    );
-  },
-);
+  }
+});
