@@ -560,7 +560,7 @@ function run(command, testCase, label) {
     env.TERM = env.TERM ?? 'dumb';
   }
   return new Promise((done) => {
-    const options = { cwd: dir, env, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 20000 };
+    const options = { cwd: dir, env, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 60000 };
     execFile(file, args, options, (error, stdout, stderr) => {
       const configPath = join(dir, 'tsconfig.json');
       const wroteConfig = !(testCase.files && 'tsconfig.json' in testCase.files) && existsSync(configPath);

@@ -68,7 +68,6 @@ import type { SourceFile } from './ast.js';
 import { lastSymbolIdValue } from './symbol.js';
 import { shareMergedGlobals } from './checker-symbols.js';
 import { availableCpus, cgroupMemoryLimit } from './cgroup.js';
-import { readFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { checkerAssociation } from './checker-association.js';
 import { getDirectoryPath } from './path.js';
@@ -147,16 +146,11 @@ const shareStop = shareStopHook();
  */
 const shareWindowMs = 300;
 
-/** With TSC_TS_CHECKERS_TRACE: the process's resident and peak resident set in MB (Linux), else 0. */
+/** With TSC_TS_CHECKERS_TRACE: the process's resident and peak resident set in MB. */
 export function residentMB(): number[] {
-  try {
-    const status = readFileSync('/proc/self/status', 'utf8');
-    const rss = /VmRSS:\s+(\d+)/.exec(status);
-    const hwm = /VmHWM:\s+(\d+)/.exec(status);
-    return [rss === null ? 0 : Math.round(Number(rss[1]) / 1024), hwm === null ? 0 : Math.round(Number(hwm[1]) / 1024)];
-  } catch {
-    return [0, 0];
-  }
+  const current = process.memoryUsage().rss / 1024 / 1024;
+  const peak = process.resourceUsage().maxRSS / 1024;
+  return [Math.round(current), Math.round(Math.max(current, peak))];
 }
 
 /**
@@ -1229,15 +1223,9 @@ export function retires(schedule: Int32Array, index: number, limit: number, resi
   return true;
 }
 
-/** The process's resident memory in bytes (Linux), or 0 where it is unknown. */
+/** The process's resident memory in bytes. */
 function residentBytes(): number {
-  try {
-    // VmRSS is in kB, so this holds on kernels with any page size (statm counts pages).
-    const rss = /VmRSS:\s+(\d+)/.exec(readFileSync('/proc/self/status', 'utf8'));
-    return rss === null ? 0 : Number(rss[1]) * 1024;
-  } catch {
-    return 0;
-  }
+  return process.memoryUsage().rss;
 }
 
 /**
