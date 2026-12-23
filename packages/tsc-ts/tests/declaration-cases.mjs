@@ -7,6 +7,45 @@ import { run } from './parser-cases.mjs';
 import { baseFlags, tsgo } from './emit-cases.mjs';
 import { tempDir } from './temp.mjs';
 
+/**
+ * Units whose declaration errors follow tsc rather than tsgo: a single return whose type the
+ * checker infers leaves the signature unannotated, which tsc 5.9 reports on the signature
+ * (TS9007/TS9008/TS9009) while tsgo 7.1 reports the returned expression (TS9013/TS9039).
+ * 'declarations match tsgo on test cases' exempts them from its error comparison, under
+ * --isolatedDeclarations only, by `<test case path under the cases root>#<unit file name>`: a case
+ * can hold several files, and a name such as `file.tsx` or `lib.js` is shared by many cases.
+ */
+export const isolatedDeclarationErrorDivergences = new Set([
+  'compiler/abstractPropertyInConstructor.ts#abstractPropertyInConstructor.ts',
+  'compiler/constDeclarations-scopes.ts#constDeclarations-scopes.ts',
+  'compiler/constructorWithIncompleteTypeAnnotation.ts#constructorWithIncompleteTypeAnnotation.ts',
+  'compiler/declFileTypeAnnotationVisibilityErrorTypeLiteral.ts#declFileTypeAnnotationVisibilityErrorTypeLiteral.ts',
+  'compiler/declarationEmitTypeParameterNameShadowedInternally.ts#declarationEmitTypeParameterNameShadowedInternally.ts',
+  'compiler/defineVariables_useDefineForClassFields.ts#defineVariables_useDefineForClassFields.ts',
+  'compiler/jsxChildrenGenericContextualTypes.tsx#jsxChildrenGenericContextualTypes.tsx',
+  'compiler/noUnusedLocals_potentialPredicateUnusedParam.ts#noUnusedLocals_potentialPredicateUnusedParam.ts',
+  'compiler/schemaCallableReturnMetadata.ts#schemaCallableReturnMetadata.ts',
+  'compiler/simpleRecursionWithBaseCase1.ts#simpleRecursionWithBaseCase1.ts',
+  'compiler/sourceMapValidationDestructuringForOfArrayBindingPatternDefaultValues.ts#sourceMapValidationDestructuringForOfArrayBindingPatternDefaultValues.ts',
+  'compiler/sourceMapValidationDestructuringVariableStatementArrayBindingPatternDefaultValues3.ts#sourceMapValidationDestructuringVariableStatementArrayBindingPatternDefaultValues3.ts',
+  'conformance/classes/classDeclarations/classAbstractKeyword/classAbstractSuperCalls.ts#classAbstractSuperCalls.ts',
+  'conformance/classes/members/accessibility/protectedClassPropertyAccessibleWithinSubclass.ts#protectedClassPropertyAccessibleWithinSubclass.ts',
+  'conformance/classes/members/privateNames/privateNameInInExpression.ts#privateNameInInExpression.ts',
+  'conformance/es6/computedProperties/computedPropertyNames41_ES5.ts#computedPropertyNames41_ES5.ts',
+  'conformance/es6/for-ofStatements/for-of17.ts#for-of17.ts',
+  'conformance/es6/newTarget/newTarget.es5.ts#newTarget.es5.ts',
+  'conformance/es6/spread/iteratorSpreadInCall7.ts#iteratorSpreadInCall7.ts',
+  'conformance/expressions/typeAssertions/constAssertions.ts#constAssertions.ts',
+  'conformance/expressions/typeGuards/typeGuardsInFunctionAndModuleBlock.ts#typeGuardsInFunctionAndModuleBlock.ts',
+  'conformance/jsdoc/declarations/jsDeclarationsReexportedCjsAlias.ts#lib.js',
+  'conformance/jsdoc/linkTagEmit1.ts#linkTagEmit1.js',
+  'conformance/jsdoc/syntaxErrors.ts#badTypeArguments.js',
+  'conformance/jsx/tsxSpreadAttributesResolution15.tsx#file.tsx',
+  'conformance/types/rest/objectRestNegative.ts#objectRestNegative.ts',
+  'conformance/types/typeParameters/typeParameterLists/propertyAccessOnTypeParameterWithConstraints.ts#propertyAccessOnTypeParameterWithConstraints.ts',
+  'conformance/types/typeRelationships/typeInference/genericCallWithObjectTypeArgsAndConstraints2.ts#genericCallWithObjectTypeArgsAndConstraints2.ts',
+]);
+
 /** Option sets compared by the corpus and the test. */
 export const declarationFlagSets = [
   ['declaration', ['--declaration', '--emitDeclarationOnly']],

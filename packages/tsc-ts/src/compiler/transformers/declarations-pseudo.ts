@@ -290,10 +290,8 @@ export class PseudoChecker {
     if (getter !== undefined) {
       const result = this.createReturnFromSignature(getter);
       if (result instanceof InferredType && result.errorNodes.length === 0) {
-        // The error is reported on the accessors.
-        const errorNodes = [getter];
-        if (accessors.setAccessor !== undefined) errorNodes.push(accessors.setAccessor);
-        return new InferredType(result.expression, result.isSignatureReturn, errorNodes);
+        // The error is reported once on the getter, as tsc does, whichever accessor reached here.
+        return new InferredType(result.expression, result.isSignatureReturn, [getter]);
       }
       return result;
     }
@@ -429,7 +427,13 @@ export class PseudoChecker {
       } else candidate = body;
     }
     if (candidate !== undefined) {
-      if (!isContextuallyTyped(candidate)) return this.typeFromExpression(candidate);
+      if (!isContextuallyTyped(candidate)) {
+        const result = this.typeFromExpression(candidate);
+        // A returned expression whose type only the checker knows leaves the signature without a
+        // return type, so the error is reported on the signature, as tsc does. A type that reports
+        // what inside it needs inference is written as it is.
+        return isBareInferred(result) ? new InferredType((result as InferredType).expression, false, [fn]) : result;
+      }
       let type: Node | undefined = undefined;
       if (candidate.kind === SyntaxKind.TypeAssertionExpression || candidate.kind === SyntaxKind.AsExpression)
         type = getType(candidate);
