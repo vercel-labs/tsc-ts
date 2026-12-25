@@ -188,14 +188,24 @@ export class Symbol implements ProgramLifetime {
   /** Assigned on first use by `getSymbolId`, or at creation while threads share the program; 0 until then. */
   id: number;
 
-  constructor(flags: SymbolFlags, name: string, internalName = false) {
+  constructor(flags: SymbolFlags, name: string) {
     this.flags = flags;
-    this.bits = internalName ? SymbolBits.InternalName : 0;
+    this.bits = 0;
     this.name = name;
     this.declaration = undefined;
     this.parent = undefined;
     this.rareFields = undefined;
     this.id = idsAtCreation ? takeSymbolId() : 0;
+  }
+
+  /**
+   * Records that the name was generated internally (`InternalSymbolName.*` or prefixed with
+   * `internalSymbolNamePrefix`) rather than taken from user source. The binder and the reference
+   * resolver call it right after construction: the constructors keep their two arguments, so every
+   * `new Symbol` call site still passes a provably int32 `flags` (scripts/check-int32-fields.mjs).
+   */
+  markInternalName(): void {
+    this.bits |= SymbolBits.InternalName;
   }
 
   get isInternalName(): boolean {

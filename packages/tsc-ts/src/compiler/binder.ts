@@ -446,7 +446,9 @@ class Binder extends NodeVisitor {
 
   newSymbol(flags: SymbolFlags, name: string, internalName = false): Symbol {
     this.symbolCount++;
-    return new Symbol(flags, name, internalName);
+    const symbol = new Symbol(flags, name);
+    if (internalName) symbol.markInternalName();
+    return symbol;
   }
 
   // Declarations

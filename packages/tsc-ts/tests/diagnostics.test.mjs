@@ -127,11 +127,13 @@ test('generated internal symbol names use U+FFFD while user U+FFFE stays intact'
 
   // Symbols whose names were generated internally carry provenance and format their prefix as U+FFFD;
   // symbols whose names came from user source keep U+FFFE intact.
-  const generated = new Symbol(0, '\uFFFEmissing', true);
+  const generated = new Symbol(0, '\uFFFEmissing');
+  generated.markInternalName();
   assert.equal(diagnosticSymbolName(generated), '\uFFFDmissing');
-  const embedded = new Symbol(0, '\uFFFE@\uFFFEtype@1', true);
+  const embedded = new Symbol(0, '\uFFFE@\uFFFEtype@1');
+  embedded.markInternalName();
   assert.equal(diagnosticSymbolName(embedded), '\uFFFD@\uFFFDtype@1');
-  const userNamed = new Symbol(0, '\uFFFEA', false);
+  const userNamed = new Symbol(0, '\uFFFEA');
   assert.equal(diagnosticSymbolName(userNamed), '\uFFFEA');
 });
 
