@@ -22,7 +22,11 @@ import {
 import { CompilerHost, FileLoader, releaseLater } from './file-loader.js';
 import { CachedFileSystem, FileSystem, type DirectoryEntries } from './file-system.js';
 import { Program, sortAndDeduplicateDiagnostics } from './program.js';
-import { ConfigParser, ParsedCommandLine as ProjectConfig } from './tsconfig.js';
+import {
+  ConfigParser,
+  getSupportedExtensionsWithJsonIfResolveJsonModule,
+  ParsedCommandLine as ProjectConfig,
+} from './tsconfig.js';
 import {
   CommandLineHost,
   parseBuildCommandLine,
@@ -33,7 +37,15 @@ import {
 import { Colors, defaultIsPretty, header, printBuildHelp, printHelp, printVersion } from './help.js';
 import { generateTSConfig } from './init.js';
 import { isIncremental, type CompilerOptions } from './options.js';
-import { combinePaths, getDirectoryPath, normalizePath } from './path.js';
+import {
+  combinePaths,
+  fileExtensionIsOneOf,
+  getCanonicalFileName,
+  getDirectoryPath,
+  isNetworkPath,
+  normalizePath,
+} from './path.js';
+import { hasExtension } from './vfs-match.js';
 import { checkerThreads } from './parallel-check.js';
 import { largeLibraries, ParseSession, parallelParse, reportPreparedFiles, spawnOnBytes } from './parallel-parse.js';
 import { getDefaultLibFileName, getLibFileName } from './program-utilities.js';
@@ -72,7 +84,7 @@ export abstract class System extends CommandLineHost {
   abstract hasEnvironmentVariable(name: string): boolean;
   abstract write(text: string): void;
   abstract fileExists(path: string): boolean;
-  /** The file's size in bytes, or `undefined` if it cannot be read. */
+  /** The size in bytes of the regular file `path`, or `undefined` if it is not one or cannot be read. */
   abstract fileSize(path: string): number | undefined;
   abstract directoryExists(path: string): boolean;
   abstract writeFile(path: string, text: string): boolean;
@@ -579,11 +591,14 @@ const commonDomGlobal =
  * parse dom eagerly. A triple-slash reference, a common DOM global, automatic type packages, or a
  * large program parses dom as before; anything else gets the lazy stub, and the loader parses dom if
  * a file it loads names a global the scan missed (`needsLazyDefaultLibrary`).
+ *
+ * A root is read only once `preScanRootSize` takes it: a root the loader's own rules reject is not
+ * read here, so the program constructs as it would without the scan and reports the root itself.
  */
 function serialLazyProgram(sys: System, config: ProjectConfig): boolean {
   let text = 0;
   for (const fileName of config.fileNames) {
-    const size = sys.fileSize(fileName);
+    const size = preScanRootSize(sys, config, fileName);
     if (size === undefined) return false;
     text += size;
     if (text > spawnOnBytes) return false;
@@ -595,6 +610,29 @@ function serialLazyProgram(sys: System, config: ProjectConfig): boolean {
     if (commonDomGlobal.test(source) || /^[ \t]*\/\/\/[ \t]*<reference/m.test(source)) return false;
   }
   return true;
+}
+
+/**
+ * The size of root file `fileName` if the scan may read it, or `undefined` if it may not. The loader
+ * takes a root whose path is not on the network and whose extension it loads, unless
+ * `allowNonTsExtensions` (`getSourceFileFromReference`); the scan also needs a regular file, whose
+ * size `fileSize` reports, so a root that names a device or a FIFO is never read.
+ */
+function preScanRootSize(sys: System, config: ProjectConfig, fileName: string): number | undefined {
+  if (isNetworkPath(fileName)) return undefined;
+  const options = config.options;
+  if (options.allowNonTsExtensions !== true) {
+    if (!hasExtension(fileName)) return undefined;
+    const canonicalFileName = getCanonicalFileName(fileName, sys.useCaseSensitiveFileNames);
+    let supported = false;
+    for (const group of getSupportedExtensionsWithJsonIfResolveJsonModule(options)) {
+      if (!fileExtensionIsOneOf(canonicalFileName, group)) continue;
+      supported = true;
+      break;
+    }
+    if (!supported) return undefined;
+  }
+  return sys.fileSize(fileName);
 }
 
 /**
