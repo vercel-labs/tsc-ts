@@ -107,33 +107,82 @@ test('formatting with arguments matches tsgo', { skip }, async () => {
   console.log(`${formats.length} formatted messages`);
 });
 
-test('a formatted internal symbol name uses the replacement character', async () => {
-  // An internal symbol name starts with the byte tsgo makes invalid UTF-8, which it replaces with
-  // U+FFFD when it formats a message. tsc-ts stands in for that byte with a noncharacter, so a
-  // message naming an internal symbol, such as the missing parameter property of a destructuring
-  // parameter, prints the same replacement character.
-  const { formatMessage } = await import(pathToFileURL(join(compile(), 'compiler/diagnostics.js')).href);
-  assert.equal(
-    formatMessage('Property {0} is declared but its value is never read.', ['\uFFFEmissing']),
-    'Property \uFFFDmissing is declared but its value is never read.',
-  );
-  // A generated name embeds another internal name after its marker, and every prefix in it is the byte.
-  assert.equal(formatMessage('Type {0}', ['\uFFFE@\uFFFEtype@1']), 'Type \uFFFD@\uFFFDtype@1');
-});
+test('generated internal symbol names use U+FFFD while user U+FFFE stays intact', async () => {
+  const out = compileSources('tsc-ts-diag-symbol-', ['compiler/diagnostics.ts', 'compiler/symbol.ts']);
+  const { formatMessage } = await import(pathToFileURL(join(out, 'compiler/diagnostics.js')).href);
+  const { diagnosticSymbolName, Symbol } = await import(pathToFileURL(join(out, 'compiler/symbol.js')).href);
 
-test('a U+FFFE from user source is not an internal symbol name prefix', async () => {
-  // `const s: "\uFFFE" = 1;` prints the literal's text, which tsgo leaves alone: U+FFFE is valid UTF-8
-  // there, and only the invalid prefix byte of a generated internal symbol name becomes U+FFFD.
-  const { formatMessage } = await import(pathToFileURL(join(compile(), 'compiler/diagnostics.js')).href);
+  // formatMessage does not rewrite U+FFFE: a user-authored property name like `n["\uFFFE\u0041"]`
+  // or string literal type `"\uFFFE"` stays as written, matching tsgo.
+  assert.equal(
+    formatMessage("Property '{0}' does not exist on type '{1}'.", ['\uFFFEA', 'Number']),
+    "Property '\uFFFEA' does not exist on type 'Number'.",
+  );
   assert.equal(
     formatMessage("Type '{0}' is not assignable to type '{1}'.", ['1', '"\uFFFE"']),
     "Type '1' is not assignable to type '\"\uFFFE\"'.",
   );
-  // Only an argument that starts with the prefix is a generated internal symbol name.
-  assert.equal(formatMessage('Type {0}', ['a\uFFFEb']), 'Type a\uFFFEb');
-  assert.equal(formatMessage('Type {0}', ['"a\uFFFEb"']), 'Type "a\uFFFEb"');
-  // A lone surrogate in user source is not valid UTF-8 either, so tsgo replaces it.
+  // A lone surrogate in user source is not valid UTF-8, so tsgo replaces it with U+FFFD.
   assert.equal(formatMessage('Type {0}', ['a\uD800b']), 'Type a\uFFFDb');
+
+  // Symbols whose names were generated internally carry provenance and format their prefix as U+FFFD;
+  // symbols whose names came from user source keep U+FFFE intact.
+  const generated = new Symbol(0, '\uFFFEmissing', true);
+  assert.equal(diagnosticSymbolName(generated), '\uFFFDmissing');
+  const embedded = new Symbol(0, '\uFFFE@\uFFFEtype@1', true);
+  assert.equal(diagnosticSymbolName(embedded), '\uFFFD@\uFFFDtype@1');
+  const userNamed = new Symbol(0, '\uFFFEA', false);
+  assert.equal(diagnosticSymbolName(userNamed), '\uFFFEA');
+});
+
+test('checker preserves user U+FFFE property names and replaces missing parameter property prefix', () => {
+  const out = compileSources('tsc-ts-diag-checker-', ['main.ts']);
+  const file = join(out, 'ufffe.ts');
+  writeFileSync(
+    file,
+    [
+      'declare global {',
+      '  interface Array<T> {} interface Boolean {} interface CallableFunction {} interface Function {}',
+      '  interface IArguments {} interface NewableFunction {} interface Number {} interface Object {}',
+      '  interface RegExp {} interface String {}',
+      '}',
+      'const n: number = 1;',
+      'n["\\uFFFE\\u0041"];',
+      'const s: "\\uFFFE" = 1;',
+      'class UnusedMissing { constructor(private {}) {} }',
+      'class UnusedUserUfffe { private "\\uFFFE\\u0041" = 1; }',
+      'export { s, UnusedMissing, UnusedUserUfffe };',
+    ].join('\n'),
+  );
+  let output = '';
+  try {
+    execFileSync(
+      process.execPath,
+      [join(out, 'main.js'), '--ignoreConfig', '--noEmit', '--noLib', '--noUnusedLocals', file],
+      {
+        encoding: 'utf8',
+        cwd: out,
+      },
+    );
+  } catch (err) {
+    output = String(err.stdout ?? '') + String(err.stderr ?? '');
+  }
+  assert.ok(
+    output.includes("Property '\uFFFEA' does not exist on type 'Number'."),
+    `expected user U+FFFE property name intact, got:\n${output}`,
+  );
+  assert.ok(
+    output.includes("Type '1' is not assignable to type '\"\uFFFE\"'."),
+    `expected user U+FFFE string literal intact, got:\n${output}`,
+  );
+  assert.ok(
+    output.includes("Property '\uFFFDmissing' is declared but its value is never read."),
+    `expected missing internal symbol name with U+FFFD, got:\n${output}`,
+  );
+  assert.ok(
+    output.includes('\'"\\uFFFE\\u0041"\' is declared but its value is never read.'),
+    `expected user U+FFFE unused private property intact, got:\n${output}`,
+  );
 });
 
 /** Language, script and region subtags to combine, from the locale tables. */

@@ -60,7 +60,7 @@ import type { Type } from './checker-types.js';
 import { getLiteralTypeFromPropertyName } from './checker-type-operators.js';
 import { getPropertyOfType } from './checker-members.js';
 import { getPropertyNameFromType, isTypeUsableAsPropertyName } from './checker-utilities.js';
-import { CheckFlags, getDeclarations, getSymbolId, type Symbol, SymbolFlags } from './symbol.js';
+import { CheckFlags, diagnosticSymbolName, getDeclarations, getSymbolId, type Symbol, SymbolFlags } from './symbol.js';
 
 // ---- References
 
@@ -422,7 +422,7 @@ function checkUnusedClassMembers(c: Checker, node: Node): void {
               createDiagnosticForNode(
                 getName(parameter),
                 Diagnostics.Property_0_is_declared_but_its_value_is_never_read,
-                [symbol.name],
+                [diagnosticSymbolName(symbol)],
               ),
             );
         }
@@ -468,7 +468,7 @@ function checkUnusedLocalsAndParameters(c: Checker, node: Node): void {
           break;
         default:
           if (declaration.kind !== SyntaxKind.TypeParameter && !isAmbientModule(declaration))
-            reportUnusedLocal(c, declaration, local.name);
+            reportUnusedLocal(c, declaration, diagnosticSymbolName(local));
       }
     }
   }

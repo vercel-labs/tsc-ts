@@ -220,7 +220,7 @@ export class MergedGlobals {
         ((source.flags | resolved.flags) & SymbolFlags.Assignment) === 0
       )
         return source;
-      result = new Symbol(resolved.flags | SymbolFlags.Transient, resolved.name);
+      result = new Symbol(resolved.flags | SymbolFlags.Transient, resolved.name, resolved.isInternalName);
       setDeclarations(result, getDeclarations(resolved).slice());
       result.parent = resolved.parent;
       result.valueDeclaration = resolved.valueDeclaration;

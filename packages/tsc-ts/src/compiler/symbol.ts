@@ -161,16 +161,20 @@ export class SymbolRareFields implements ProgramLifetime {
 }
 
 /**
- * In `Symbol.bits`, above the check flags: the value declaration is the first declaration. A const enum
- * member, so that native builds read it as a constant rather than as a module variable.
+ * In `Symbol.bits`, above the check flags: the value declaration is the first declaration, and
+ * whether the symbol's name was generated internally (`InternalSymbolName.*` or prefixed with
+ * `internalSymbolNamePrefix`) rather than taken from user source. A const enum member, so that
+ * native builds read it as a constant rather than as a module variable.
  */
 const enum SymbolBits {
+  InternalName = 1 << 29,
   ValueDeclarationIsFirst = 1 << 30,
+  Mask = InternalName | ValueDeclarationIsFirst,
 }
 
 export class Symbol implements ProgramLifetime {
   flags: SymbolFlags;
-  /** The check flags, and `SymbolBits.ValueDeclarationIsFirst`. */
+  /** The check flags, and `SymbolBits`. */
   private bits: number;
   readonly name: string;
   /**
@@ -184,9 +188,9 @@ export class Symbol implements ProgramLifetime {
   /** Assigned on first use by `getSymbolId`, or at creation while threads share the program; 0 until then. */
   id: number;
 
-  constructor(flags: SymbolFlags, name: string) {
+  constructor(flags: SymbolFlags, name: string, internalName = false) {
     this.flags = flags;
-    this.bits = 0;
+    this.bits = internalName ? SymbolBits.InternalName : 0;
     this.name = name;
     this.declaration = undefined;
     this.parent = undefined;
@@ -194,12 +198,16 @@ export class Symbol implements ProgramLifetime {
     this.id = idsAtCreation ? takeSymbolId() : 0;
   }
 
+  get isInternalName(): boolean {
+    return (this.bits & SymbolBits.InternalName) !== 0;
+  }
+
   get checkFlags(): CheckFlags {
-    return (this.bits & ~SymbolBits.ValueDeclarationIsFirst) as CheckFlags;
+    return (this.bits & ~SymbolBits.Mask) as CheckFlags;
   }
 
   set checkFlags(flags: CheckFlags) {
-    this.bits = (this.bits & SymbolBits.ValueDeclarationIsFirst) | flags;
+    this.bits = (this.bits & SymbolBits.Mask) | flags;
   }
 
   /** Makes `node` the first declaration, keeping the value declaration. */
@@ -556,6 +564,19 @@ export const enum InternalSymbolName {
   Default = 'default',
   This = 'this',
   ModuleExports = 'module.exports',
+}
+
+/**
+ * A symbol's name as a diagnostic message prints it: an internal symbol name starts with the
+ * noncharacter standing in for tsgo's invalid 0xFE byte, which tsgo's `ToValidUTF8` replaces with
+ * U+FFFD when formatting a message. A U+FFFE from user source (such as a string-literal property
+ * name) is valid UTF-8 and stays intact.
+ */
+export function diagnosticSymbolName(symbol: Symbol): string {
+  if (!symbol.isInternalName) return symbol.name;
+  return symbol.name.indexOf(internalSymbolNamePrefix) < 0
+    ? symbol.name
+    : symbol.name.replaceAll(internalSymbolNamePrefix, '\uFFFD');
 }
 
 /** `name` with a leading internal prefix replaced by `__`. */
