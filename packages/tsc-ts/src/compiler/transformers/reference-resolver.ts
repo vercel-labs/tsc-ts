@@ -221,6 +221,7 @@ export class MergedGlobals {
       )
         return source;
       result = new Symbol(resolved.flags | SymbolFlags.Transient, resolved.name);
+      if (resolved.isInternalName) result.markInternalName();
       setDeclarations(result, getDeclarations(resolved).slice());
       result.parent = resolved.parent;
       result.valueDeclaration = resolved.valueDeclaration;

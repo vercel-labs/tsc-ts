@@ -389,6 +389,8 @@ class Binder extends NodeVisitor {
   seenParseError: boolean;
   /** Whether the walk has reached the file's CommonJS module indicator. */
   seenCommonJSModuleIndicator: boolean;
+  /** Whether the last `getDeclarationName` call returned an internal generated name. */
+  private lastDeclarationNameInternal: boolean;
   symbolCount: number;
   readonly notConstEnumOnlyModules: Set<Symbol>;
   readonly expandoAssignments: ExpandoAssignment[];
@@ -421,6 +423,7 @@ class Binder extends NodeVisitor {
     this.hasFlowEffects = false;
     this.inAssignmentPattern = false;
     this.seenParseError = false;
+    this.lastDeclarationNameInternal = false;
     this.symbolCount = 0;
     this.notConstEnumOnlyModules = new Set<Symbol>();
     this.expandoAssignments = [];
@@ -441,9 +444,16 @@ class Binder extends NodeVisitor {
     return this.storedFlowValue;
   }
 
-  newSymbol(flags: SymbolFlags, name: string): Symbol {
+  /**
+   * `internalName` is required rather than defaulted: scriptc proves a write an int32 from the arguments a call
+   * passes, and a default value leaves `Symbol.flags` a double in the native build
+   * (scripts/check-int32-fields.mjs), which fails CI.
+   */
+  newSymbol(flags: SymbolFlags, name: string, internalName: boolean): Symbol {
     this.symbolCount++;
-    return new Symbol(flags, name);
+    const symbol = new Symbol(flags, name);
+    if (internalName) symbol.markInternalName();
+    return symbol;
   }
 
   // Declarations
@@ -482,8 +492,11 @@ class Binder extends NodeVisitor {
       : isDefaultExport && parent !== undefined
         ? InternalSymbolName.Default
         : this.getDeclarationName(node);
+    const internalName =
+      isComputedName || (!(isDefaultExport && parent !== undefined) && this.lastDeclarationNameInternal);
     let symbol: Symbol | undefined;
-    if (name === InternalSymbolName.Missing) symbol = this.newSymbol(SymbolFlags.None, InternalSymbolName.Missing);
+    if (internalName && name === InternalSymbolName.Missing)
+      symbol = this.newSymbol(SymbolFlags.None, InternalSymbolName.Missing, true);
     else {
       // A new symbol starts without flags, so it can't conflict with `excludes`. A conflicting
       // existing symbol gets errors on each declaration, and `node` gets a symbol of its own.
@@ -491,14 +504,14 @@ class Binder extends NodeVisitor {
       // which allows `this.method = this.method.bind(this)`.
       symbol = symbolTable.get(name);
       if (symbol === undefined) {
-        symbol = this.newSymbol(SymbolFlags.None, name);
+        symbol = this.newSymbol(SymbolFlags.None, name, internalName);
         symbolTable.set(name, symbol);
         if (isReplaceableByMethod) symbol.flags |= SymbolFlags.ReplaceableByMethod;
       } else if (isReplaceableByMethod && (symbol.flags & SymbolFlags.ReplaceableByMethod) === 0) {
         return symbol;
       } else if ((symbol.flags & excludes) !== 0) {
         if ((symbol.flags & SymbolFlags.ReplaceableByMethod) !== 0) {
-          symbol = this.newSymbol(SymbolFlags.None, name);
+          symbol = this.newSymbol(SymbolFlags.None, name, internalName);
           symbolTable.set(name, symbol);
         } else if (
           !(
@@ -508,7 +521,7 @@ class Binder extends NodeVisitor {
         ) {
           // Assignment declarations merge with variables whatever their other flags.
           this.reportDuplicate(symbol, node, includes, isDefaultExport);
-          symbol = this.newSymbol(SymbolFlags.None, name);
+          symbol = this.newSymbol(SymbolFlags.None, name, internalName);
         }
       }
     }
@@ -588,26 +601,33 @@ class Binder extends NodeVisitor {
 
   /** The symbol name of a declaration. Computed names must be literals or well-known symbols. */
   getDeclarationName(node: Node): string {
+    this.lastDeclarationNameInternal = false;
     if (node instanceof ExportAssignment)
       return (node as ExportAssignment).isExportEquals ? InternalSymbolName.ExportEquals : InternalSymbolName.Default;
     const name = getNameOfDeclaration(node);
     if (name !== undefined) {
       if (isAmbientModule(node)) {
-        if (isGlobalScopeAugmentation(node)) return InternalSymbolName.Global;
+        if (isGlobalScopeAugmentation(node)) {
+          this.lastDeclarationNameInternal = true;
+          return InternalSymbolName.Global;
+        }
         const moduleName = nodeText(name);
         // A pattern module with import attributes has its own symbol, named after the attributes node's id: it merges
         // only with pattern modules of the same pattern and identical attributes, which the checker decides. The id
         // is written at a fixed width so that names sort in declaration order.
         const attributes = (node as ModuleDeclaration).attributes;
-        if (attributes !== undefined && hasSingleStar(moduleName))
+        if (attributes !== undefined && hasSingleStar(moduleName)) {
+          this.lastDeclarationNameInternal = true;
           return (
             internalSymbolNamePrefix + '"' + moduleName + '"pattern@' + String(getNodeId(attributes)).padStart(10, '0')
           );
+        }
         return '"' + moduleName + '"';
       }
       if (name.kind === SyntaxKind.PrivateIdentifier) {
         // Private names are only allowed in classes; elsewhere there is already a parse error.
         const containingClass = getContainingClass(node);
+        this.lastDeclarationNameInternal = true;
         if (containingClass === undefined) return InternalSymbolName.Missing;
         return getSymbolNameForPrivateIdentifier(getSymbol(containingClass)!, getText(name));
       }
@@ -622,25 +642,32 @@ class Binder extends NodeVisitor {
         }
         throw new Error('Only computed properties with literal names have declaration names');
       }
+      this.lastDeclarationNameInternal = true;
       return InternalSymbolName.Missing;
     }
     switch (node.kind) {
       case SyntaxKind.Constructor:
+        this.lastDeclarationNameInternal = true;
         return InternalSymbolName.Constructor;
       case SyntaxKind.FunctionType:
       case SyntaxKind.CallSignature:
+        this.lastDeclarationNameInternal = true;
         return InternalSymbolName.Call;
       case SyntaxKind.ConstructorType:
       case SyntaxKind.ConstructSignature:
+        this.lastDeclarationNameInternal = true;
         return InternalSymbolName.New;
       case SyntaxKind.IndexSignature:
+        this.lastDeclarationNameInternal = true;
         return InternalSymbolName.Index;
       case SyntaxKind.ExportDeclaration:
+        this.lastDeclarationNameInternal = true;
         return InternalSymbolName.ExportStar;
       case SyntaxKind.SourceFile:
       case SyntaxKind.BinaryExpression:
         return InternalSymbolName.ExportEquals;
     }
+    this.lastDeclarationNameInternal = true;
     return InternalSymbolName.Missing;
   }
 
@@ -774,8 +801,9 @@ class Binder extends NodeVisitor {
     if ((symbolFlags & SymbolFlags.Value) !== 0) setValueDeclaration(symbol, node);
   }
 
-  bindAnonymousDeclaration(node: Node, symbolFlags: SymbolFlags, name: string): Symbol {
-    const symbol = this.newSymbol(symbolFlags, name);
+  /** `internalName` is required for the reason `newSymbol` gives. */
+  bindAnonymousDeclaration(node: Node, symbolFlags: SymbolFlags, name: string, internalName: boolean): Symbol {
+    const symbol = this.newSymbol(symbolFlags, name, internalName);
     if ((symbolFlags & (SymbolFlags.EnumMember | SymbolFlags.ClassMember)) !== 0)
       symbol.parent = getSymbol(this.container);
     this.addDeclarationToSymbol(symbol, node, symbolFlags);
@@ -954,10 +982,10 @@ class Binder extends NodeVisitor {
         break;
       case SyntaxKind.TypeLiteral:
       case SyntaxKind.MappedType:
-        this.bindAnonymousDeclaration(node, SymbolFlags.TypeLiteral, InternalSymbolName.Type);
+        this.bindAnonymousDeclaration(node, SymbolFlags.TypeLiteral, InternalSymbolName.Type, true);
         break;
       case SyntaxKind.ObjectLiteralExpression:
-        this.bindAnonymousDeclaration(node, SymbolFlags.ObjectLiteral, InternalSymbolName.Object);
+        this.bindAnonymousDeclaration(node, SymbolFlags.ObjectLiteral, InternalSymbolName.Object, true);
         break;
       case SyntaxKind.FunctionExpression:
       case SyntaxKind.ArrowFunction:
@@ -1022,7 +1050,7 @@ class Binder extends NodeVisitor {
         this.bindSourceFileIfExternalModule(node as SourceFile);
         break;
       case SyntaxKind.JsxAttributes:
-        this.bindAnonymousDeclaration(node, SymbolFlags.ObjectLiteral, InternalSymbolName.JSXAttributes);
+        this.bindAnonymousDeclaration(node, SymbolFlags.ObjectLiteral, InternalSymbolName.JSXAttributes, true);
         break;
       case SyntaxKind.JsxAttribute:
         this.declareSymbolAndAddToSymbolTable(node, SymbolFlags.Property, SymbolFlags.PropertyExcludes);
@@ -1176,11 +1204,11 @@ class Binder extends NodeVisitor {
   declareCommonJSVariable(name: string): void {
     const locals = this.localsOf(this.file);
     if (locals.has(name)) return;
-    const symbol = this.newSymbol(SymbolFlags.FunctionScopedVariable | SymbolFlags.ModuleExports, name);
+    const symbol = this.newSymbol(SymbolFlags.FunctionScopedVariable | SymbolFlags.ModuleExports, name, false);
     addDeclaration(symbol, this.file);
     symbol.valueDeclaration = this.file;
     if (name === 'module') {
-      const exportsProperty = this.newSymbol(SymbolFlags.ModuleExports | SymbolFlags.Property, 'exports');
+      const exportsProperty = this.newSymbol(SymbolFlags.ModuleExports | SymbolFlags.Property, 'exports', false);
       copyDeclarations(exportsProperty, symbol);
       exportsProperty.valueDeclaration = this.file;
       exportsProperty.parent = symbol;
@@ -2012,7 +2040,7 @@ class Binder extends NodeVisitor {
   }
 
   bindSourceFileAsExternalModule(file: SourceFile): void {
-    this.bindAnonymousDeclaration(file, SymbolFlags.ValueModule, '"' + removeFileExtension(file.fileName) + '"');
+    this.bindAnonymousDeclaration(file, SymbolFlags.ValueModule, '"' + removeFileExtension(file.fileName) + '"', false);
   }
 
   bindModuleDeclaration(node: ModuleDeclaration): void {
@@ -2130,7 +2158,12 @@ class Binder extends NodeVisitor {
     const containerSymbol = getSymbol(this.container);
     if (containerSymbol === undefined)
       // `export *` in a block.
-      this.bindAnonymousDeclaration(node, SymbolFlags.ExportStar, this.getDeclarationName(node));
+      this.bindAnonymousDeclaration(
+        node,
+        SymbolFlags.ExportStar,
+        this.getDeclarationName(node),
+        this.lastDeclarationNameInternal,
+      );
     else if (node.exportClause === undefined)
       // All `export *` declarations go in one symbol.
       this.declareSymbol(getExports(containerSymbol), containerSymbol, node, SymbolFlags.ExportStar, SymbolFlags.None);
@@ -2149,7 +2182,7 @@ class Binder extends NodeVisitor {
     const containerSymbol = getSymbol(this.container);
     if (containerSymbol === undefined) {
       // An export assignment in a block.
-      this.bindAnonymousDeclaration(node, SymbolFlags.Value, this.getDeclarationName(node));
+      this.bindAnonymousDeclaration(node, SymbolFlags.Value, this.getDeclarationName(node), false);
       return;
     }
     // `export default x` aliases x; anything else exported as default is a property.
@@ -2176,14 +2209,16 @@ class Binder extends NodeVisitor {
       this.emitFlags |= NodeFlags.HasAsyncFunctions;
     setFlowNode(node, this.currentFlowValue());
     let bindingName: string = InternalSymbolName.Function;
+    let internalName = true;
     if (node instanceof FunctionExpression) {
       const name = (node as FunctionExpression).name;
       if (name !== undefined) {
         this.checkStrictModeFunctionName(node);
         bindingName = name.text;
+        internalName = false;
       }
     }
-    this.bindAnonymousDeclaration(node, SymbolFlags.Function, bindingName);
+    this.bindAnonymousDeclaration(node, SymbolFlags.Function, bindingName, internalName);
   }
 
   bindClassLikeDeclaration(node: Node): void {
@@ -2196,12 +2231,13 @@ class Binder extends NodeVisitor {
         node,
         SymbolFlags.Class,
         name !== undefined ? getText(name) : InternalSymbolName.Class,
+        name === undefined,
       );
     }
     // Every class has a static `prototype` property; declaring another one is an error, checked
     // here because the class may merge with a namespace that exports `prototype`.
     const symbol = getSymbol(node)!;
-    const prototypeSymbol = this.newSymbol(SymbolFlags.Property | SymbolFlags.Prototype, 'prototype');
+    const prototypeSymbol = this.newSymbol(SymbolFlags.Property | SymbolFlags.Prototype, 'prototype', false);
     const exports = getExports(symbol);
     const existing = exports.get('prototype');
     if (existing !== undefined)
@@ -2214,15 +2250,16 @@ class Binder extends NodeVisitor {
     if (!this.file.isDeclarationFile && (node.flags & NodeFlags.Ambient) === 0 && isAsyncFunction(node))
       this.emitFlags |= NodeFlags.HasAsyncFunctions;
     if (isObjectLiteralOrClassExpressionMethodOrAccessor(node)) setFlowNode(node, this.currentFlowValue());
-    if (hasDynamicName(node)) this.bindAnonymousDeclaration(node, symbolFlags, InternalSymbolName.Computed);
+    if (hasDynamicName(node)) this.bindAnonymousDeclaration(node, symbolFlags, InternalSymbolName.Computed, true);
     else this.declareSymbolAndAddToSymbolTable(node, symbolFlags, symbolExcludes);
   }
 
   /** Binds `(…) => T` like `{ (…): T }`: a type literal symbol whose only member is the signature. */
   bindFunctionOrConstructorType(node: Node): void {
-    const symbol = this.newSymbol(SymbolFlags.Signature, this.getDeclarationName(node));
+    const declName = this.getDeclarationName(node);
+    const symbol = this.newSymbol(SymbolFlags.Signature, declName, this.lastDeclarationNameInternal);
     this.addDeclarationToSymbol(symbol, node, SymbolFlags.Signature);
-    const typeLiteralSymbol = this.newSymbol(SymbolFlags.TypeLiteral, InternalSymbolName.Type);
+    const typeLiteralSymbol = this.newSymbol(SymbolFlags.TypeLiteral, InternalSymbolName.Type, true);
     this.addDeclarationToSymbol(typeLiteralSymbol, node, SymbolFlags.TypeLiteral);
     getMembers(typeLiteralSymbol).set(symbol.name, symbol);
   }
@@ -2257,7 +2294,7 @@ class Binder extends NodeVisitor {
     const name = node.name;
     if (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern) {
       const index = getParameters(node.parent!)!.nodes.indexOf(node);
-      this.bindAnonymousDeclaration(node, SymbolFlags.FunctionScopedVariable, '__' + index);
+      this.bindAnonymousDeclaration(node, SymbolFlags.FunctionScopedVariable, '__' + index, false);
     } else
       this.declareSymbolAndAddToSymbolTable(node, SymbolFlags.FunctionScopedVariable, SymbolFlags.ParameterExcludes);
     // A parameter property also declares a property of the class.
@@ -2291,7 +2328,7 @@ class Binder extends NodeVisitor {
         SymbolFlags.TypeParameter,
         SymbolFlags.TypeParameterExcludes,
       );
-    else this.bindAnonymousDeclaration(node, SymbolFlags.TypeParameter, this.getDeclarationName(node));
+    else this.bindAnonymousDeclaration(node, SymbolFlags.TypeParameter, this.getDeclarationName(node), false);
   }
 
   // JavaScript
@@ -2358,7 +2395,12 @@ class Binder extends NodeVisitor {
     );
     if (symbol === undefined) return;
     if (hasDynamicName(node)) {
-      this.bindAnonymousDeclaration(node, SymbolFlags.Property | SymbolFlags.Assignment, InternalSymbolName.Computed);
+      this.bindAnonymousDeclaration(
+        node,
+        SymbolFlags.Property | SymbolFlags.Assignment,
+        InternalSymbolName.Computed,
+        true,
+      );
       this.addLateBoundAssignmentDeclarationToSymbol(node, symbol);
       return;
     }
@@ -2379,7 +2421,7 @@ class Binder extends NodeVisitor {
     const exports = getExports(symbol);
     let assignmentSymbol = exports.get(InternalSymbolName.AssignmentDeclaration);
     if (assignmentSymbol === undefined) {
-      assignmentSymbol = this.newSymbol(SymbolFlags.None, InternalSymbolName.AssignmentDeclaration);
+      assignmentSymbol = this.newSymbol(SymbolFlags.None, InternalSymbolName.AssignmentDeclaration, true);
       exports.set(InternalSymbolName.AssignmentDeclaration, assignmentSymbol);
     }
     addDeclaration(assignmentSymbol, node);

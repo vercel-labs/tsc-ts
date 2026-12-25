@@ -38,7 +38,7 @@ import { checkComputedPropertyName } from './checker-expressions.js';
 import { hasDynamicName, hasLateBindableName } from './checker-utilities.js';
 import { isSignatureAssignableTo, isTypeIdenticalTo, isTypeRelatedTo } from './relations.js';
 import { getEffectiveDeclarationFlags } from './checker-declarations.js';
-import { getDeclarations, type Symbol, SymbolFlags } from './symbol.js';
+import { diagnosticSymbolName, getDeclarations, type Symbol, SymbolFlags } from './symbol.js';
 
 /** Checks the overloads of a function or method declaration's local and export symbols. */
 export function checkFunctionOrMethodSymbols(c: Checker, node: Node): void {
@@ -192,7 +192,7 @@ class OverloadChecker {
       else if (d.kind === SyntaxKind.FunctionDeclaration)
         message = Diagnostics.Function_with_bodies_can_only_merge_with_classes_that_are_ambient;
       else continue;
-      const err = c.error(getNameOfDeclaration(d) ?? d, message, this.symbol.name);
+      const err = c.error(getNameOfDeclaration(d) ?? d, message, diagnosticSymbolName(this.symbol));
       for (const r of classes)
         err.addRelatedInfo(
           createDiagnosticForNode(r, Diagnostics.Consider_adding_a_declare_modifier_to_this_class, []),

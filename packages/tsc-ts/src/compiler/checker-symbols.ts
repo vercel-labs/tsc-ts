@@ -104,6 +104,7 @@ import {
   setDeclarations,
   Symbol,
   SymbolFlags,
+  diagnosticSymbolName,
   type SymbolTable,
   tryGetAmbientModuleNameFromSymbolName,
 } from './symbol.js';
@@ -1497,14 +1498,14 @@ export function getGlobalType(c: Checker, name: string, arity: number, reportErr
         c.error(
           getGlobalTypeDeclaration(symbol),
           Diagnostics.Global_type_0_must_have_1_type_parameter_s,
-          symbol.name,
+          diagnosticSymbolName(symbol),
           String(arity),
         );
     } else if (reportErrors)
       c.error(
         getGlobalTypeDeclaration(symbol),
         Diagnostics.Global_type_0_must_be_a_class_or_interface_type,
-        symbol.name,
+        diagnosticSymbolName(symbol),
       );
   }
   return arity !== 0 ? c.emptyGenericType : c.emptyObjectType;
@@ -1550,7 +1551,7 @@ export function getGlobalTypeAliasSymbol(
         c.error(
           getDeclarationOfKind(symbol, SyntaxKind.TypeAliasDeclaration),
           Diagnostics.Global_type_0_must_have_1_type_parameter_s,
-          symbol.name,
+          diagnosticSymbolName(symbol),
           String(arity),
         );
       }
