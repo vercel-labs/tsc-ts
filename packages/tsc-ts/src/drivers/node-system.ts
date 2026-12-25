@@ -132,10 +132,15 @@ class NodeSystem extends System {
     }
   }
 
+  /**
+   * The size in bytes of the regular file `path`. `undefined` for anything else, so a device or a FIFO
+   * is never sized, and the serial lazy-library pre-scan never reads one (`preScanRootSize`).
+   */
   fileSize(path: string): number | undefined {
     if (isNetworkPath(path)) return undefined;
     try {
-      return statSync(this.toOsPath(path)).size;
+      const stat = statSync(this.toOsPath(path));
+      return stat.isFile() ? stat.size : undefined;
     } catch {
       return undefined;
     }
