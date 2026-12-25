@@ -444,7 +444,12 @@ class Binder extends NodeVisitor {
     return this.storedFlowValue;
   }
 
-  newSymbol(flags: SymbolFlags, name: string, internalName = false): Symbol {
+  /**
+   * `internalName` is required rather than defaulted: scriptc proves a write an int32 from the arguments a call
+   * passes, and a default value leaves `Symbol.flags` a double in the native build
+   * (scripts/check-int32-fields.mjs), which fails CI.
+   */
+  newSymbol(flags: SymbolFlags, name: string, internalName: boolean): Symbol {
     this.symbolCount++;
     const symbol = new Symbol(flags, name);
     if (internalName) symbol.markInternalName();
@@ -796,7 +801,8 @@ class Binder extends NodeVisitor {
     if ((symbolFlags & SymbolFlags.Value) !== 0) setValueDeclaration(symbol, node);
   }
 
-  bindAnonymousDeclaration(node: Node, symbolFlags: SymbolFlags, name: string, internalName = false): Symbol {
+  /** `internalName` is required for the reason `newSymbol` gives. */
+  bindAnonymousDeclaration(node: Node, symbolFlags: SymbolFlags, name: string, internalName: boolean): Symbol {
     const symbol = this.newSymbol(symbolFlags, name, internalName);
     if ((symbolFlags & (SymbolFlags.EnumMember | SymbolFlags.ClassMember)) !== 0)
       symbol.parent = getSymbol(this.container);
@@ -1198,11 +1204,11 @@ class Binder extends NodeVisitor {
   declareCommonJSVariable(name: string): void {
     const locals = this.localsOf(this.file);
     if (locals.has(name)) return;
-    const symbol = this.newSymbol(SymbolFlags.FunctionScopedVariable | SymbolFlags.ModuleExports, name);
+    const symbol = this.newSymbol(SymbolFlags.FunctionScopedVariable | SymbolFlags.ModuleExports, name, false);
     addDeclaration(symbol, this.file);
     symbol.valueDeclaration = this.file;
     if (name === 'module') {
-      const exportsProperty = this.newSymbol(SymbolFlags.ModuleExports | SymbolFlags.Property, 'exports');
+      const exportsProperty = this.newSymbol(SymbolFlags.ModuleExports | SymbolFlags.Property, 'exports', false);
       copyDeclarations(exportsProperty, symbol);
       exportsProperty.valueDeclaration = this.file;
       exportsProperty.parent = symbol;
@@ -2034,7 +2040,7 @@ class Binder extends NodeVisitor {
   }
 
   bindSourceFileAsExternalModule(file: SourceFile): void {
-    this.bindAnonymousDeclaration(file, SymbolFlags.ValueModule, '"' + removeFileExtension(file.fileName) + '"');
+    this.bindAnonymousDeclaration(file, SymbolFlags.ValueModule, '"' + removeFileExtension(file.fileName) + '"', false);
   }
 
   bindModuleDeclaration(node: ModuleDeclaration): void {
@@ -2176,7 +2182,7 @@ class Binder extends NodeVisitor {
     const containerSymbol = getSymbol(this.container);
     if (containerSymbol === undefined) {
       // An export assignment in a block.
-      this.bindAnonymousDeclaration(node, SymbolFlags.Value, this.getDeclarationName(node));
+      this.bindAnonymousDeclaration(node, SymbolFlags.Value, this.getDeclarationName(node), false);
       return;
     }
     // `export default x` aliases x; anything else exported as default is a property.
@@ -2231,7 +2237,7 @@ class Binder extends NodeVisitor {
     // Every class has a static `prototype` property; declaring another one is an error, checked
     // here because the class may merge with a namespace that exports `prototype`.
     const symbol = getSymbol(node)!;
-    const prototypeSymbol = this.newSymbol(SymbolFlags.Property | SymbolFlags.Prototype, 'prototype');
+    const prototypeSymbol = this.newSymbol(SymbolFlags.Property | SymbolFlags.Prototype, 'prototype', false);
     const exports = getExports(symbol);
     const existing = exports.get('prototype');
     if (existing !== undefined)
@@ -2288,7 +2294,7 @@ class Binder extends NodeVisitor {
     const name = node.name;
     if (name.kind === SyntaxKind.ObjectBindingPattern || name.kind === SyntaxKind.ArrayBindingPattern) {
       const index = getParameters(node.parent!)!.nodes.indexOf(node);
-      this.bindAnonymousDeclaration(node, SymbolFlags.FunctionScopedVariable, '__' + index);
+      this.bindAnonymousDeclaration(node, SymbolFlags.FunctionScopedVariable, '__' + index, false);
     } else
       this.declareSymbolAndAddToSymbolTable(node, SymbolFlags.FunctionScopedVariable, SymbolFlags.ParameterExcludes);
     // A parameter property also declares a property of the class.
@@ -2322,7 +2328,7 @@ class Binder extends NodeVisitor {
         SymbolFlags.TypeParameter,
         SymbolFlags.TypeParameterExcludes,
       );
-    else this.bindAnonymousDeclaration(node, SymbolFlags.TypeParameter, this.getDeclarationName(node));
+    else this.bindAnonymousDeclaration(node, SymbolFlags.TypeParameter, this.getDeclarationName(node), false);
   }
 
   // JavaScript
